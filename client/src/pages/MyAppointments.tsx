@@ -261,7 +261,7 @@ const MyAppointments: React.FC = () => {
                        } else {
                          params.set('q', [app.business?.name, app.business?.address].filter(Boolean).join(', '));
                        }
-                       const target = ['https:', '', '://waze.com', 'ul'].join('/') + '?' + params.toString();
+                       const target = ['https:', '', '://www.waze.com', 'ul'].join('/') + '?' + params.toString();
                        window.open(target, '_blank', 'noopener,noreferrer');
                      }}
                      className="inline-flex items-center justify-center bg-sky-100 hover:bg-sky-200 text-sky-700 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md transition-all active:scale-95 shadow-2xs cursor-pointer"
