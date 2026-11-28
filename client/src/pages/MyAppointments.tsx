@@ -252,20 +252,20 @@ const MyAppointments: React.FC = () => {
                       <div className="flex items-center gap-1.5">
                         <span className="text-gray-700 text-right truncate max-w-[150px]">{app.business?.address}</span>
                         {!isHistory && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const dest =
-                                typeof app.business?.latitude === 'number' && typeof app.business?.longitude === 'number'
-                                  ? `ll=${app.business.latitude},${app.business.longitude}&navigate=yes`
-                                  : `q=${encodeURIComponent([app.business?.name, app.business?.address].filter(Boolean).join(', '))}&navigate=yes`;
-                              window.open(`https://waze.com{dest}`, '_blank', 'noopener,noreferrer');
-                            }}
-                            className="inline-flex items-center justify-center bg-sky-100 hover:bg-sky-200 text-sky-700 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md transition-all active:scale-95 shadow-2xs cursor-pointer"
-                          >
-                            🚙 ניווט בוויז
-                          </button>
-
+                         <button
+                         type="button"
+                         onClick={() => {
+                           const dest =
+                             typeof app.business?.latitude === 'number' && typeof app.business?.longitude === 'number'
+                               ? 'll=' + app.business.latitude + ',' + app.business.longitude + '&navigate=yes'
+                               : 'q=' + encodeURIComponent([app.business?.name, app.business?.address].filter(Boolean).join(', ')) + '&navigate=yes';
+                           window.open('https://waze.com?' + dest, '_blank', 'noopener,noreferrer');
+                         }}
+                         className="inline-flex items-center justify-center bg-sky-100 hover:bg-sky-200 text-sky-700 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md transition-all active:scale-95 shadow-2xs cursor-pointer"
+                       >
+                         🚙 ניווט בוויז
+                       </button>
+                       
                         )}
                       </div>
                     </div>
