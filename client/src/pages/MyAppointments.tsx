@@ -279,7 +279,7 @@ const MyAppointments: React.FC = () => {
                             }}
                             className="inline-flex items-center justify-center bg-sky-100 hover:bg-sky-200 text-sky-700 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md transition-all active:scale-95 shadow-2xs cursor-pointer"
                           >
-                            🚙 ניווט בוויז
+                            🚙 ניווט בוויז שלא עובד
                           </button>
 
 
