@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "dependencies": {
+    "@fontsource/assistant": "^5.3.0",
     "@simplewebauthn/browser": "^14.0.0",
     "@types/node": "^16.18.126",
     "@types/react": "^19.2.17",

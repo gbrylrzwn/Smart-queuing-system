@@ -1,4 +1,4 @@
-const CACHE_NAME = 'smart-queue-v2';
+const CACHE_NAME = 'smart-queue-v3';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

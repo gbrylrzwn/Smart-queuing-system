@@ -6,7 +6,8 @@ module.exports = {
     theme: {
       extend: {
         fontFamily: {
-          sans: ['Rubik', 'Varela Round', 'Segoe UI', 'sans-serif'],
+          sans: ['Assistant', 'Segoe UI', 'Tahoma', 'sans-serif'],
+
 
         },
         colors: {
