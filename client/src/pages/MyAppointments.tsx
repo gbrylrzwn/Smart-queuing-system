@@ -192,9 +192,11 @@ const MyAppointments: React.FC = () => {
               const addressQuery = encodeURIComponent(
                 [app.business?.name, app.business?.address].filter(Boolean).join(', ')
               );
-              const wazeUrl = hasCoords
-              ? ['https:/', '://waze.com', `ul?ll=${app.business.latitude},${app.business.longitude}&navigate=yes`].join('/')
-              : ['https:/', '://waze.com', `ul?q=${addressQuery}&navigate=yes`].join('/');
+              const wazeQuery = hasCoords
+              ? `ll=${app.business.latitude},${app.business.longitude}&navigate=yes`
+              : `q=${addressQuery}&navigate=yes`;
+            const wazeUrl = `https://waze.com{wazeQuery}`;
+            
             
               
               
