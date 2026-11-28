@@ -144,8 +144,8 @@ const MyAppointments: React.FC = () => {
             aria-selected={activeTab === 'active'}
             onClick={() => setActiveTab('active')}
             className={`py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${activeTab === 'active'
-                ? 'bg-gray-900 text-white shadow-sm'
-                : 'text-gray-500 hover:bg-gray-50'
+              ? 'bg-gray-900 text-white shadow-sm'
+              : 'text-gray-500 hover:bg-gray-50'
               }`}
           >
             תורים פעילים
@@ -156,8 +156,8 @@ const MyAppointments: React.FC = () => {
             aria-selected={activeTab === 'history'}
             onClick={() => setActiveTab('history')}
             className={`py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${activeTab === 'history'
-                ? 'bg-gray-900 text-white shadow-sm'
-                : 'text-gray-500 hover:bg-gray-50'
+              ? 'bg-gray-900 text-white shadow-sm'
+              : 'text-gray-500 hover:bg-gray-50'
               }`}
           >
             היסטוריית תורים
@@ -252,21 +252,35 @@ const MyAppointments: React.FC = () => {
                       <div className="flex items-center gap-1.5">
                         <span className="text-gray-700 text-right truncate max-w-[150px]">{app.business?.address}</span>
                         {!isHistory && (
-                     <button
-                     type="button"
-                     onClick={() => {
-                      const address = [app.business?.name, app.business?.address].filter(Boolean).join(', ');
-                      const query = typeof app.business?.latitude === 'number' && typeof app.business?.longitude === 'number'
-                        ? `ll=${app.business.latitude},${app.business.longitude}`
-                        : `q=${encodeURIComponent(address)}`;
-                      
-                      window.open(`https://waze.com{query}&navigate=yes`, '_blank', 'noopener,noreferrer');
-                    }}
-                    
-                     className="inline-flex items-center justify-center bg-sky-100 hover:bg-sky-200 text-sky-700 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md transition-all active:scale-95 shadow-2xs cursor-pointer"
-                   >
-                     🚙 ניווט בוויז
-                   </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const address = [
+                                app.business?.name,
+                                app.business?.address
+                              ].filter(Boolean).join(', ');
+
+                              const hasCoordinates =
+                                typeof app.business?.latitude === 'number' &&
+                                typeof app.business?.longitude === 'number';
+
+                              const query = hasCoordinates
+                                ? `ll=${app.business.latitude},${app.business.longitude}`
+                                : `q=${encodeURIComponent(address)}`;
+
+                              const wazeUrl = `https://waze.com/ul?${query}&navigate=yes`;
+
+                              window.open(
+                                wazeUrl,
+                                '_blank',
+                                'noopener,noreferrer'
+                              );
+                            }}
+                            className="inline-flex items-center justify-center bg-sky-100 hover:bg-sky-200 text-sky-700 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md transition-all active:scale-95 shadow-2xs cursor-pointer"
+                          >
+                            🚙 ניווט בוויז
+                          </button>
 
 
                         )}
