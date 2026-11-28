@@ -255,15 +255,14 @@ const MyAppointments: React.FC = () => {
                      <button
                      type="button"
                      onClick={() => {
-                       const params = new URLSearchParams({ navigate: 'yes' });
-                       if (typeof app.business?.latitude === 'number' && typeof app.business?.longitude === 'number') {
-                         params.set('ll', [app.business.latitude, app.business.longitude].join(','));
-                       } else {
-                         params.set('q', [app.business?.name, app.business?.address].filter(Boolean).join(', '));
-                       }
-                       const target = ['https:', '', '://www.waze.com', 'ul'].join('/') + '?' + params.toString();
-                       window.open(target, '_blank', 'noopener,noreferrer');
-                     }}
+                      const address = [app.business?.name, app.business?.address].filter(Boolean).join(', ');
+                      const query = typeof app.business?.latitude === 'number' && typeof app.business?.longitude === 'number'
+                        ? `ll=${app.business.latitude},${app.business.longitude}`
+                        : `q=${encodeURIComponent(address)}`;
+                      
+                      window.open(`https://waze.com{query}&navigate=yes`, '_blank', 'noopener,noreferrer');
+                    }}
+                    
                      className="inline-flex items-center justify-center bg-sky-100 hover:bg-sky-200 text-sky-700 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md transition-all active:scale-95 shadow-2xs cursor-pointer"
                    >
                      🚙 ניווט בוויז
