@@ -6,7 +6,7 @@ import { showConfirm } from '../components/common/GlobalAlertModal';
 
 const MyAppointments: React.FC = () => {
   const navigate = useNavigate();
-  
+
   const [appointments, setAppointments] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -48,17 +48,17 @@ const MyAppointments: React.FC = () => {
 
   const handleDeleteCard = (appointmentId: number) => {
     const handleDeleteCard = async (appointmentId: number) => {
-        const ok = await showConfirm({
-          title: 'הסרת כרטיסייה מהתצוגה',
-          message: 'האם להסיר כרטיסייה זו מרשימת התצוגה שלך?',
-          confirmText: 'כן, הסר',
-          cancelText: 'ביטול',
-          isDanger: true,
-        });
-        if (!ok) return;
-        setAppointments((prev) => prev.filter((item) => item.id !== appointmentId));
-      };
-    
+      const ok = await showConfirm({
+        title: 'הסרת כרטיסייה מהתצוגה',
+        message: 'האם להסיר כרטיסייה זו מרשימת התצוגה שלך?',
+        confirmText: 'כן, הסר',
+        cancelText: 'ביטול',
+        isDanger: true,
+      });
+      if (!ok) return;
+      setAppointments((prev) => prev.filter((item) => item.id !== appointmentId));
+    };
+
     setAppointments((prev) => prev.filter((item) => item.id !== appointmentId));
   };
 
@@ -124,8 +124,8 @@ const MyAppointments: React.FC = () => {
       <Navbar />
 
       <main className="flex-1 max-w-md w-full mx-auto px-4 py-8 flex flex-col items-center relative">
-        <button 
-          onClick={() => navigate('/')} 
+        <button
+          onClick={() => navigate('/')}
           className="absolute top-6 left-4 w-10 h-10 bg-white rounded-full flex items-center justify-center text-gray-800 shadow-md border border-gray-100 hover:bg-gray-50 active:scale-95 transition-all text-base font-black z-30 cursor-pointer"
           title="חזרה לדף הבית"
         >
@@ -143,11 +143,10 @@ const MyAppointments: React.FC = () => {
             role="tab"
             aria-selected={activeTab === 'active'}
             onClick={() => setActiveTab('active')}
-            className={`py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
-              activeTab === 'active'
+            className={`py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${activeTab === 'active'
                 ? 'bg-gray-900 text-white shadow-sm'
                 : 'text-gray-500 hover:bg-gray-50'
-            }`}
+              }`}
           >
             תורים פעילים
           </button>
@@ -156,11 +155,10 @@ const MyAppointments: React.FC = () => {
             role="tab"
             aria-selected={activeTab === 'history'}
             onClick={() => setActiveTab('history')}
-            className={`py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
-              activeTab === 'history'
+            className={`py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${activeTab === 'history'
                 ? 'bg-gray-900 text-white shadow-sm'
                 : 'text-gray-500 hover:bg-gray-50'
-            }`}
+              }`}
           >
             היסטוריית תורים
           </button>
@@ -187,25 +185,24 @@ const MyAppointments: React.FC = () => {
             {visibleAppointments.map((app) => {
               const appDate = new Date(app.date).toLocaleDateString('he-IL');
               const isCanceled = app.status === 'CANCELED';
-              const isHistory = isHistoryAppointment(app); 
+              const isHistory = isHistoryAppointment(app);
               const hasCoords = typeof app.business?.latitude === 'number' && typeof app.business?.longitude === 'number';
               const addressQuery = encodeURIComponent(
                 [app.business?.name, app.business?.address].filter(Boolean).join(', ')
               );
               const wazeQuery = hasCoords
-              ? `ll=${app.business.latitude},${app.business.longitude}&navigate=yes`
-              : `q=${addressQuery}&navigate=yes`;
-            const wazeUrl = `https://waze.com{wazeQuery}`;
-            
-            
-              
-              
+                ? `ll=${app.business.latitude},${app.business.longitude}&navigate=yes`
+                : `q=${addressQuery}&navigate=yes`;
+              const wazeUrl = `https://waze.com{wazeQuery}`;
+
+
+
+
               return (
-                <div 
-                  key={app.id} 
-                  className={`bg-white rounded-2xl border border-gray-100 shadow-sm p-5 relative transition-all flex flex-col justify-between text-right w-full ${
-                    isCanceled ? 'opacity-50 bg-gray-50/50' : 'hover:shadow-md'
-                  }`}
+                <div
+                  key={app.id}
+                  className={`bg-white rounded-2xl border border-gray-100 shadow-sm p-5 relative transition-all flex flex-col justify-between text-right w-full ${isCanceled ? 'opacity-50 bg-gray-50/50' : 'hover:shadow-md'
+                    }`}
                   dir="rtl"
                 >
                   <div className="flex items-start justify-between gap-4 w-full" dir="rtl">
@@ -255,9 +252,20 @@ const MyAppointments: React.FC = () => {
                       <div className="flex items-center gap-1.5">
                         <span className="text-gray-700 text-right truncate max-w-[150px]">{app.business?.address}</span>
                         {!isHistory && (
-                          <a href={wazeUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center justify-center bg-sky-100 hover:bg-sky-200 text-sky-700 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md transition-all active:scale-95 shadow-2xs cursor-pointer">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const dest =
+                                typeof app.business?.latitude === 'number' && typeof app.business?.longitude === 'number'
+                                  ? `ll=${app.business.latitude},${app.business.longitude}&navigate=yes`
+                                  : `q=${encodeURIComponent([app.business?.name, app.business?.address].filter(Boolean).join(', '))}&navigate=yes`;
+                              window.open(`https://waze.com{dest}`, '_blank', 'noopener,noreferrer');
+                            }}
+                            className="inline-flex items-center justify-center bg-sky-100 hover:bg-sky-200 text-sky-700 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md transition-all active:scale-95 shadow-2xs cursor-pointer"
+                          >
                             🚙 ניווט בוויז
-                          </a>
+                          </button>
+
                         )}
                       </div>
                     </div>
