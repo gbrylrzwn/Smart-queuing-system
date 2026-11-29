@@ -941,24 +941,6 @@ if (myBusiness && (myBusiness.subscriptionStatus === 'SUSPENDED' || isTrialExpir
 
                                                                         <button
                                                                             type="button"
-                                                                            onClick={() => {
-                                                                                const cleanDate = new Date(app.date).toISOString().slice(0, 10).replace(/-/g, '');
-                                                                                const startClean = (app.startTime || '09:00').replace(':', '') + '00';
-                                                                                const endClean = (app.endTime || '10:00').replace(':', '') + '00';
-                                                                                const title = encodeURIComponent(`תור: ${app.client?.name || 'לקוח/ה'} - ${app.service?.name || 'טיפול'}`);
-                                                                                const details = encodeURIComponent(`לקוח: ${app.client?.name || ''}\nטלפון: ${app.client?.phone || ''}\nשירות: ${app.service?.name || ''}`);
-                                                                                const locationStr = encodeURIComponent(myBusiness?.address || '');
-                                                                                const calBase = 'https://' + 'calendar.google.com' + '/calendar/render?action=TEMPLATE';
-                                                                                const gCalUrl = `${calBase}&text=${title}&dates=${cleanDate}T${startClean}/${cleanDate}T${endClean}&details=${details}&location=${locationStr}`;
-                                                                                window.open(gCalUrl, '_blank');
-                                                                            }}
-                                                                            className="px-2 py-0.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[10px] font-black rounded-lg transition-all cursor-pointer"
-                                                                        >
-                                                                            📅 הוסף ליומן Google
-                                                                        </button>
-
-                                                                        <button
-                                                                            type="button"
                                                                             onClick={async () => {
                                                                                 const ok = await showConfirm({
                                                                                     title: 'ביטול תור',
