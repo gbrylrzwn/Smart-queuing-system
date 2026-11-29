@@ -925,10 +925,10 @@ export class BusinessController {
   public static async getMyNotifications(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const userId = Number((req as any).user?.userId || (req as any).user?.id);
-      const startOfToday = new Date();
-      startOfToday.setHours(0, 0, 0, 0);
+      const now = new Date();
+      const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
 
-      // מחיקת התראות ישנות שנוצרו לפני היום
+      // 1. מחיקה מיידית ממסד הנתונים של כל התראה שנוצרה לפני היום
       await prisma.notification.deleteMany({
         where: {
           userId,
@@ -939,19 +939,19 @@ export class BusinessController {
       const allNotifications = await prisma.notification.findMany({
         where: { userId },
         orderBy: { createdAt: 'desc' },
-        take: 20,
+        take: 30,
       });
 
-      // סינון ומחיקה אוטומטית של תזכורות המזכירות תאריך תור שכבר חלף (למשל 24.11 או 24.11.2026)
+      // 2. סינון ומחיקה אוטומטית של כל התראה/תזכורת שתאריך התור שבה (DD.MM.YYYY או DD.MM) כבר עבר
       const expiredIds: number[] = [];
       const activeNotifications = allNotifications.filter((n: any) => {
         const text = `${n.title || ''} ${n.message || ''}`;
         const dateMatch = text.match(/(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?/);
-        if (dateMatch && (text.includes('תזכורת') || text.includes('תור'))) {
+        if (dateMatch) {
           const day = Number(dateMatch[1]);
           const month = Number(dateMatch[2]) - 1;
           const year = dateMatch[3] ? Number(dateMatch[3]) : startOfToday.getFullYear();
-          const targetDate = new Date(year, month, day);
+          const targetDate = new Date(year, month, day, 23, 59, 59, 999);
           if (!isNaN(targetDate.getTime()) && targetDate < startOfToday) {
             expiredIds.push(n.id);
             return false;
@@ -971,6 +971,7 @@ export class BusinessController {
       next(error);
     }
   }
+
 
 
   public static async markNotificationsRead(req: Request, res: Response, next: NextFunction): Promise<void> {

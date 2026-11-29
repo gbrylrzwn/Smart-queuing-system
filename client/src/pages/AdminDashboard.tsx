@@ -23,6 +23,8 @@ const AdminDashboard: React.FC = () => {
 
     const [savingSettings, setSavingSettings] = useState<boolean>(false);
     const [searchTerm, setSearchTerm] = useState<string>('');
+    const [selectedSubBiz, setSelectedSubBiz] = useState<any | null>(null);
+
     const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'TRIAL' | 'SUSPENDED'>('ALL');
 
     const [loading, setLoading] = useState<boolean>(true);
@@ -221,8 +223,8 @@ const AdminDashboard: React.FC = () => {
                                     type="button"
                                     onClick={() => setActiveTab('BUSINESSES')}
                                     className={`px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${activeTab === 'BUSINESSES'
-                                            ? 'bg-white text-gray-900 shadow-xs'
-                                            : 'text-gray-500 hover:text-gray-800'
+                                        ? 'bg-white text-gray-900 shadow-xs'
+                                        : 'text-gray-500 hover:text-gray-800'
                                         }`}
                                 >
                                     🏢 ניהול עסקים ומנויים
@@ -231,8 +233,8 @@ const AdminDashboard: React.FC = () => {
                                     type="button"
                                     onClick={() => setActiveTab('FINANCIAL')}
                                     className={`px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${activeTab === 'FINANCIAL'
-                                            ? 'bg-indigo-600 text-white shadow-xs'
-                                            : 'text-gray-500 hover:text-gray-800'
+                                        ? 'bg-indigo-600 text-white shadow-xs'
+                                        : 'text-gray-500 hover:text-gray-800'
                                         }`}
                                 >
                                     💰 דוח הכנסות ורווחיות
@@ -420,8 +422,8 @@ const AdminDashboard: React.FC = () => {
                                                     type="button"
                                                     onClick={() => setStatusFilter(tab.key as any)}
                                                     className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${statusFilter === tab.key
-                                                            ? 'bg-white text-indigo-700 shadow-xs'
-                                                            : 'text-gray-500 hover:text-gray-800'
+                                                        ? 'bg-white text-indigo-700 shadow-xs'
+                                                        : 'text-gray-500 hover:text-gray-800'
                                                         }`}
                                                 >
                                                     {tab.label}
@@ -468,15 +470,16 @@ const AdminDashboard: React.FC = () => {
                                                         <td className="py-4 px-4">
                                                             <span
                                                                 className={`px-2.5 py-1 rounded-full text-[11px] font-black ${isActive
-                                                                        ? 'bg-emerald-100 text-emerald-800'
-                                                                        : isSuspended
-                                                                            ? 'bg-red-100 text-red-800'
-                                                                            : 'bg-amber-100 text-amber-800'
+                                                                    ? 'bg-emerald-100 text-emerald-800'
+                                                                    : isSuspended
+                                                                        ? 'bg-red-100 text-red-800'
+                                                                        : 'bg-amber-100 text-amber-800'
                                                                     }`}
                                                             >
                                                                 {isActive ? '✅ פעיל (משלם)' : isSuspended ? '⛔ מושעה' : '⏳ ניסיון (Trial)'}
                                                             </span>
                                                         </td>
+
                                                         <td className="py-4 px-4">
                                                             <div className="flex items-center gap-1.5">
                                                                 <input
@@ -586,6 +589,138 @@ const AdminDashboard: React.FC = () => {
                                     </table>
                                 </div>
                             </div>
+                            {selectedSubBiz && (() => {
+                                const endRaw = selectedSubBiz.trialEndsAt || selectedSubBiz.subscriptionEndsAt || selectedSubBiz.nextBillingDate || null;
+                                const endDate = endRaw ? new Date(endRaw) : null;
+                                const diffMs = endDate && !isNaN(endDate.getTime()) ? endDate.getTime() - Date.now() : null;
+                                const remDays = diffMs !== null ? Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24))) : null;
+                                const remHours = diffMs !== null && diffMs > 0 ? Math.floor((diffMs % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60)) : 0;
+
+                                return (
+                                    <div
+                                        className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+                                        dir="rtl"
+                                        onClick={() => setSelectedSubBiz(null)}
+                                    >
+                                        <div
+                                            className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-5 text-right"
+                                            onClick={(e) => e.stopPropagation()}
+                                        >
+                                            <div className="flex items-start justify-between border-b border-slate-100 pb-4">
+                                                <div>
+                                                    <span className="text-[11px] font-black text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-full">
+                                                        📋 פרטי מנוי ותקופת פעילות
+                                                    </span>
+                                                    <h3 className="text-lg font-black text-slate-900 mt-2">{selectedSubBiz.name}</h3>
+                                                    <p className="text-xs text-slate-500">
+                                                        בעל העסק: {selectedSubBiz.owner?.name} • {selectedSubBiz.owner?.phone}
+                                                    </p>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setSelectedSubBiz(null)}
+                                                    className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-black text-xs flex items-center justify-center cursor-pointer"
+                                                >
+                                                    ✕
+                                                </button>
+                                            </div>
+
+                                            <div className="grid grid-cols-2 gap-3 text-xs">
+                                                <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100">
+                                                    <p className="text-[11px] font-bold text-slate-400">סטטוס נוכחי</p>
+                                                    <p className="font-black text-slate-900 mt-1">
+                                                        {selectedSubBiz.subscriptionStatus === 'ACTIVE'
+                                                            ? '✅ מנוי פעיל'
+                                                            : selectedSubBiz.subscriptionStatus === 'SUSPENDED'
+                                                                ? '⛔ מושעה'
+                                                                : '⏳ תקופת ניסיון'}
+                                                    </p>
+                                                </div>
+                                                <div className="bg-indigo-50/70 p-3.5 rounded-2xl border border-indigo-100">
+                                                    <p className="text-[11px] font-bold text-indigo-600">זמן שנותר לתקופה</p>
+                                                    <p className="font-black text-indigo-950 mt-1">
+                                                        {diffMs === null
+                                                            ? 'לא הוגדר תאריך יעד'
+                                                            : diffMs <= 0
+                                                                ? '⚠️ התקופה הסתיימה'
+                                                                : `${remDays} ימים ו-${remHours} שעות`}
+                                                    </p>
+                                                </div>
+                                                <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100">
+                                                    <p className="text-[11px] font-bold text-slate-400">תאריך הצטרפות</p>
+                                                    <p className="font-black text-slate-800 mt-1">
+                                                        {selectedSubBiz.createdAt
+                                                            ? new Date(selectedSubBiz.createdAt).toLocaleDateString('he-IL')
+                                                            : 'לא זמין'}
+                                                    </p>
+                                                </div>
+                                                <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100">
+                                                    <p className="text-[11px] font-bold text-slate-400">תאריך סיום תקופה</p>
+                                                    <p className="font-black text-slate-800 mt-1">
+                                                        {endDate && !isNaN(endDate.getTime())
+                                                            ? endDate.toLocaleDateString('he-IL')
+                                                            : 'ללא הגבלה'}
+                                                    </p>
+                                                </div>
+                                                <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100">
+                                                    <p className="text-[11px] font-bold text-slate-400">תעריף חודשי</p>
+                                                    <p className="font-black text-slate-800 mt-1">₪{selectedSubBiz.monthlyFee ?? 99} / חודש</p>
+                                                </div>
+                                                <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100">
+                                                    <p className="text-[11px] font-bold text-slate-400">ניצול מכסת SMS</p>
+                                                    <p className="font-black text-slate-800 mt-1">
+                                                        {selectedSubBiz.smsUsedThisMonth ?? 0} / {selectedSubBiz.smsQuota ?? 150}
+                                                    </p>
+                                                </div>
+                                            </div>
+
+                                            <div className="pt-2 border-t border-slate-100 space-y-2">
+                                                <p className="text-[11px] font-black text-slate-500">פעולות ניהול מהירות למנוי:</p>
+                                                <div className="flex flex-wrap gap-2">
+                                                    {[7, 14, 30].map((extraDays) => (
+                                                        <button
+                                                            key={extraDays}
+                                                            type="button"
+                                                            disabled={updatingId === selectedSubBiz.id}
+                                                            onClick={async () => {
+                                                                const baseTime =
+                                                                    endDate && endDate.getTime() > Date.now()
+                                                                        ? endDate.getTime()
+                                                                        : Date.now();
+                                                                const nextTrialEnd = new Date(
+                                                                    baseTime + extraDays * 24 * 60 * 60 * 1000
+                                                                ).toISOString();
+                                                                await handleUpdateSubscription(selectedSubBiz.id, {
+                                                                    subscriptionStatus: 'TRIAL',
+                                                                    trialEndsAt: nextTrialEnd,
+                                                                });
+                                                                setSelectedSubBiz(null);
+                                                            }}
+                                                            className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-[11px] font-black cursor-pointer"
+                                                        >
+                                                            +{extraDays} ימי ניסיון
+                                                        </button>
+                                                    ))}
+                                                    <button
+                                                        type="button"
+                                                        disabled={updatingId === selectedSubBiz.id}
+                                                        onClick={async () => {
+                                                            await handleUpdateSubscription(selectedSubBiz.id, {
+                                                                subscriptionStatus: 'ACTIVE',
+                                                            });
+                                                            setSelectedSubBiz(null);
+                                                        }}
+                                                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[11px] font-black cursor-pointer"
+                                                    >
+                                                        ✅ הפעל מנוי קבוע
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                );
+                            })()}
+
                         </>
                     )}
                     {activeTab === 'FINANCIAL' && financialData && (
@@ -750,10 +885,10 @@ const AdminDashboard: React.FC = () => {
                                                     <td className="py-3.5 px-4">
                                                         <span
                                                             className={`px-2.5 py-1 rounded-full text-[10px] font-black ${item.subscriptionStatus === 'ACTIVE'
-                                                                    ? 'bg-emerald-100 text-emerald-800'
-                                                                    : item.subscriptionStatus === 'SUSPENDED'
-                                                                        ? 'bg-red-100 text-red-800'
-                                                                        : 'bg-amber-100 text-amber-800'
+                                                                ? 'bg-emerald-100 text-emerald-800'
+                                                                : item.subscriptionStatus === 'SUSPENDED'
+                                                                    ? 'bg-red-100 text-red-800'
+                                                                    : 'bg-amber-100 text-amber-800'
                                                                 }`}
                                                         >
                                                             {item.subscriptionStatus === 'ACTIVE'

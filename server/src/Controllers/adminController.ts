@@ -61,13 +61,24 @@ export class AdminController {
       if (!AdminController.verifySuperAdmin(req, res)) return;
 
       const businessId = Number(req.params.id);
-      const { subscriptionStatus, smsQuota, resetSmsCounter, monthlyFee } = req.body;
+      const { subscriptionStatus, smsQuota, resetSmsCounter, monthlyFee, trialEndsAt } = req.body;
 
       const dataToUpdate: any = {};
-      if (subscriptionStatus) dataToUpdate.subscriptionStatus = subscriptionStatus;
+      if (subscriptionStatus) {
+        dataToUpdate.subscriptionStatus = subscriptionStatus;
+        if (subscriptionStatus === 'TRIAL' && !trialEndsAt) {
+          const settings = await prisma.systemSettings.findUnique({ where: { id: 1 } });
+          const fallbackDays = settings?.defaultTrialDays ?? 14;
+          dataToUpdate.trialEndsAt = new Date(Date.now() + fallbackDays * 24 * 60 * 60 * 1000);
+        }
+      }
+      if (trialEndsAt !== undefined) {
+        dataToUpdate.trialEndsAt = trialEndsAt ? new Date(trialEndsAt) : null;
+      }
       if (typeof smsQuota === 'number' && smsQuota >= 0) dataToUpdate.smsQuota = smsQuota;
       if (resetSmsCounter === true) dataToUpdate.smsUsedThisMonth = 0;
       if (typeof monthlyFee === 'number' && monthlyFee >= 0) dataToUpdate.monthlyFee = monthlyFee;
+
 
       const updated = await prisma.business.update({
         where: { id: businessId },
