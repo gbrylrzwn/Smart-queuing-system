@@ -356,17 +356,29 @@ const Dashboard: React.FC = () => {
         setStaffServiceIds(member.services ? member.services.map((s: any) => s.id) : []);
     };
 
-    if (myBusiness && myBusiness.subscriptionStatus === 'SUSPENDED') {
-        const supportMessage = `שלום, המנוי של העסק "${myBusiness.name}" (מזהה #${myBusiness.id}) מושעה כרגע. אשמח להסדיר תשלום ולהפעיל את המנוי מחדש.`;
-        const whatsappSupportUrl = `https://wa.me{encodeURIComponent(supportMessage)}`;
+    const isTrialExpired =
+    myBusiness?.subscriptionStatus === 'TRIAL' &&
+    myBusiness?.trialEndsAt &&
+    new Date(myBusiness.trialEndsAt).getTime() < Date.now();
 
-        return (
-            <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4" dir="rtl">
+if (myBusiness && (myBusiness.subscriptionStatus === 'SUSPENDED' || isTrialExpired)) {
+    const supportMessage = isTrialExpired
+        ? `שלום, תקופת הניסיון של העסק "${myBusiness.name}" (מזהה #${myBusiness.id}) הסתיימה. אשמח להסדיר תשלום ולהפעיל מנוי קבוע.`
+        : `שלום, המנוי של העסק "${myBusiness.name}" (מזהה #${myBusiness.id}) ממתין להסדרה ואישור. אשמח להפעיל את המנוי.`;
+    const waBase = 'https://' + 'wa.me/';
+    const whatsappSupportUrl = `${waBase}${platformSupportPhone}?text=${encodeURIComponent(supportMessage)}`;
+
+    return (
+        <div className="min-h-screen bg-gray-50 flex flex-col font-sans" dir="rtl">
+            <Navbar />
+            <div className="flex-1 flex items-center justify-center p-4">
                 <div className="max-w-md w-full bg-white rounded-3xl p-8 shadow-xl border border-red-100 text-center space-y-5">
                     <div className="w-16 h-16 bg-red-50 text-red-600 rounded-2xl flex items-center justify-center text-3xl mx-auto">
                         🔒
                     </div>
-                    <h2 className="text-xl font-black text-gray-900">המנוי של העסק ממתין להסדרת תשלום</h2>
+                    <h2 className="text-xl font-black text-gray-900">
+                        {isTrialExpired ? 'תקופת הניסיון הסתיימה' : 'המנוי של העסק ממתין להסדרת תשלום'}
+                    </h2>
                     <p className="text-xs text-gray-600 leading-relaxed">
                         הגישה ללוח הבקרה של <strong>{myBusiness.name}</strong> הושהתה זמנית. להפעלת המנוי מחדש ופתיחת היומן ללקוחות, לחץ על הכפתור מטה ליצירת קשר מיידי עם הנהלת המערכת.
                     </p>
@@ -380,30 +392,10 @@ const Dashboard: React.FC = () => {
                     </a>
                 </div>
             </div>
-        );
-    }
+        </div>
+    );
+}
 
-    if (myBusiness?.subscriptionStatus === 'SUSPENDED') {
-        return (
-            <div className="min-h-screen bg-gray-50 flex flex-col font-sans" dir="rtl">
-                <Navbar />
-                <div className="flex-1 flex items-center justify-center p-6">
-                    <div className="max-w-md w-full bg-white rounded-3xl p-8 shadow-sm border border-red-100 text-center space-y-4">
-                        <div className="w-16 h-16 bg-red-50 text-red-600 rounded-2xl flex items-center justify-center text-3xl mx-auto">
-                            ⛔
-                        </div>
-                        <h1 className="text-2xl font-black text-gray-900">חשבון העסק מושעה זמנית</h1>
-                        <p className="text-sm text-gray-600 leading-relaxed">
-                            הגישה לניהול היומן ולקבלת תורים חדשים עבור <span className="font-bold">{myBusiness.name}</span> הושהתה על ידי הנהלת המערכת.
-                        </p>
-                        <p className="text-xs text-gray-400">
-                            לפרטים ולהסדרת המנוי אנא פנה לתמיכה הטכנית של המערכת.
-                        </p>
-                    </div>
-                </div>
-            </div>
-        );
-    }
 
     return (
         <div className="min-h-screen bg-gray-50 flex flex-col font-sans" dir="rtl">

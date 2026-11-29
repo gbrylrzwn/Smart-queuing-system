@@ -928,7 +928,6 @@ export class BusinessController {
       const now = new Date();
       const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
 
-      // 1. מחיקה מיידית ממסד הנתונים של כל התראה שנוצרה לפני היום
       await prisma.notification.deleteMany({
         where: {
           userId,
@@ -942,15 +941,14 @@ export class BusinessController {
         take: 30,
       });
 
-      // 2. סינון ומחיקה אוטומטית של כל התראה/תזכורת שתאריך התור שבה (DD.MM.YYYY או DD.MM) כבר עבר
       const expiredIds: number[] = [];
       const activeNotifications = allNotifications.filter((n: any) => {
         const text = `${n.title || ''} ${n.message || ''}`;
         const dateMatch = text.match(/(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?/);
         if (dateMatch) {
-          const day = Number(dateMatch[1]);
-          const month = Number(dateMatch[2]) - 1;
-          const year = dateMatch[3] ? Number(dateMatch[3]) : startOfToday.getFullYear();
+          const day = Number(dateMatch.at(1));
+          const month = Number(dateMatch.at(2)) - 1;
+          const year = dateMatch.at(3) ? Number(dateMatch.at(3)) : startOfToday.getFullYear();
           const targetDate = new Date(year, month, day, 23, 59, 59, 999);
           if (!isNaN(targetDate.getTime()) && targetDate < startOfToday) {
             expiredIds.push(n.id);
@@ -971,6 +969,7 @@ export class BusinessController {
       next(error);
     }
   }
+
 
 
 
