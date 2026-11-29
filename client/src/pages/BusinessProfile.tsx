@@ -519,7 +519,7 @@ const BusinessProfile: React.FC = () => {
                                 <span className="text-[9px] font-black -mt-0.5">חודש</span>
                             </button>
 
-                            <div className="flex-1 flex justify-between gap-1 overflow-hidden" dir="rtl">
+                            <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto pb-1.5" dir="rtl">
                                 {getWeeklyDays().map((day) => {
                                     const isSelected = selectedDate === day.fullDate;
                                     return (
@@ -533,6 +533,7 @@ const BusinessProfile: React.FC = () => {
                                     );
                                 })}
                             </div>
+
                         </div>
 
                         <div id="calendar-popup-modal" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs hidden" dir="rtl">
@@ -589,10 +590,10 @@ const BusinessProfile: React.FC = () => {
                                                     if (m) m.classList.add('hidden');
                                                 }}
                                                 className={`h-11 sm:h-12 w-full min-w-0 rounded-lg sm:rounded-xl flex flex-col items-center justify-center p-0.5 border relative overflow-hidden ${isSelected
-                                                        ? 'bg-cyan-500 border-cyan-500 text-white shadow-md'
-                                                        : hasHoliday
-                                                            ? 'bg-red-50 border-red-100 text-gray-800'
-                                                            : 'bg-white border-gray-100 text-gray-700 shadow-2xs'
+                                                    ? 'bg-cyan-500 border-cyan-500 text-white shadow-md'
+                                                    : hasHoliday
+                                                        ? 'bg-red-50 border-red-100 text-gray-800'
+                                                        : 'bg-white border-gray-100 text-gray-700 shadow-2xs'
                                                     }`}
                                             >
                                                 <span className="text-[11px] sm:text-xs font-black font-mono leading-none">
@@ -633,7 +634,7 @@ const BusinessProfile: React.FC = () => {
                                     <button type="button" onClick={() => setShowWaitlistModal(true)} className="px-4 py-2 bg-red-500 text-white text-xs font-bold rounded-full">🔔 היכנס לרשימת המתנה</button>
                                 </div>
                             ) : (
-                            
+
                                 <div className="space-y-5" dir="rtl">
                                     {(() => {
                                         const isToday = selectedDate === new Date().toISOString().split('T')[0];

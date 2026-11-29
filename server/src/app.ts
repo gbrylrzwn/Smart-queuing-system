@@ -4,6 +4,7 @@ import { NotificationService } from './Services/notificationService';
 import dotenv from 'dotenv';
 import express, { Application, Request, Response } from 'express';
 import cors from 'cors';
+import compression from 'compression';
 import googleCalendarRoutes from './Routes/googleCalendarRoutes';
 import smartBiRoutes from './Routes/smartBiRoutes';
 import helmet from 'helmet';
@@ -22,9 +23,9 @@ import passkeyRoutes from './Routes/passkeyRoutes';
 import aiRoutes from './Routes/aiRoutes';
 import invoiceRoutes from './Routes/invoiceRoutes';
 import path from 'path';
+
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
-
 
 const app: Application = express();
 
@@ -32,6 +33,7 @@ const app: Application = express();
 app.set('trust proxy', 1);
 
 app.use(helmet());
+app.use(compression());
 
 const cleanClientUrl = process.env.CLIENT_URL?.replace(/\/$/, '');
 const allowedOrigins = [
@@ -66,13 +68,16 @@ const apiLimiter = rateLimit({
   message: { error: 'יותר מדי בקשות נשלחו מכתובת זו. אנא נסה שוב בעוד מספר דקות.' },
 });
 
-
 app.use('/api', apiLimiter);
 
 connectDB();
 
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
+
+// מטמון זיכרון ל-30 שניות למניעת עומס שאילתות מיותר תחת עומס משתמשים
+let cachedMaintenanceMode = false;
+let lastSettingsCheck = 0;
 
 app.use(async (req: Request, res: Response, next) => {
   if (
@@ -83,8 +88,13 @@ app.use(async (req: Request, res: Response, next) => {
     return next();
   }
   try {
-    const settings = await prisma.systemSettings.findUnique({ where: { id: 1 } });
-    if (settings?.maintenanceMode) {
+    const now = Date.now();
+    if (now - lastSettingsCheck > 30_000) {
+      const settings = await prisma.systemSettings.findUnique({ where: { id: 1 } });
+      cachedMaintenanceMode = Boolean(settings?.maintenanceMode);
+      lastSettingsCheck = now;
+    }
+    if (cachedMaintenanceMode) {
       res.status(503).json({
         error: 'המערכת נמצאת כעת בתחזוקה יזומה. נשוב לפעילות בהקדם!',
         maintenanceMode: true,
@@ -105,7 +115,6 @@ app.use('/api/smart-bi', smartBiRoutes);
 app.use('/api/passkey', passkeyRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/invoices', invoiceRoutes);
-
 
 app.use(errorHandler);
 

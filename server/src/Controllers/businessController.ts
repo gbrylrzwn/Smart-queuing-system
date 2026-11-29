@@ -925,16 +925,53 @@ export class BusinessController {
   public static async getMyNotifications(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const userId = Number((req as any).user?.userId || (req as any).user?.id);
-      const notifications = await prisma.notification.findMany({
+      const startOfToday = new Date();
+      startOfToday.setHours(0, 0, 0, 0);
+
+      // מחיקת התראות ישנות שנוצרו לפני היום
+      await prisma.notification.deleteMany({
+        where: {
+          userId,
+          createdAt: { lt: startOfToday },
+        },
+      });
+
+      const allNotifications = await prisma.notification.findMany({
         where: { userId },
         orderBy: { createdAt: 'desc' },
-        take: 20
+        take: 20,
       });
-      res.status(200).json({ notifications });
+
+      // סינון ומחיקה אוטומטית של תזכורות המזכירות תאריך תור שכבר חלף (למשל 24.11 או 24.11.2026)
+      const expiredIds: number[] = [];
+      const activeNotifications = allNotifications.filter((n: any) => {
+        const text = `${n.title || ''} ${n.message || ''}`;
+        const dateMatch = text.match(/(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?/);
+        if (dateMatch && (text.includes('תזכורת') || text.includes('תור'))) {
+          const day = Number(dateMatch[1]);
+          const month = Number(dateMatch[2]) - 1;
+          const year = dateMatch[3] ? Number(dateMatch[3]) : startOfToday.getFullYear();
+          const targetDate = new Date(year, month, day);
+          if (!isNaN(targetDate.getTime()) && targetDate < startOfToday) {
+            expiredIds.push(n.id);
+            return false;
+          }
+        }
+        return true;
+      });
+
+      if (expiredIds.length > 0) {
+        await prisma.notification.deleteMany({
+          where: { id: { in: expiredIds } },
+        });
+      }
+
+      res.status(200).json({ notifications: activeNotifications });
     } catch (error) {
       next(error);
     }
   }
+
 
   public static async markNotificationsRead(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
