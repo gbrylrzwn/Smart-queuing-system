@@ -9,6 +9,7 @@ generator client {
 // 1. הגדרת רשימת התפקידים המותרים במערכת (Enum)
 enum Role {
   CLIENT
+  STAFF
   BUSINESS_OWNER
   SUPER_ADMIN
 }
@@ -50,6 +51,10 @@ model User {
   reliabilityScore Int            @default(100)
   passkeys         Passkey[]
   reviews          Review[]
+  clientPackages   ClientPackage[]
+    staffProfile     Staff?         @relation("StaffUserAccount")
+
+
 }
 
 // טבלת העסקים במערכת
@@ -88,6 +93,9 @@ model Business {
   flashDiscountPercent Int               @default(0)
   reviews              Review[]
     invoices             Invoice[]
+    servicePackages ServicePackage[]
+clientPackages  ClientPackage[]
+
 
 }
 
@@ -104,6 +112,9 @@ model Staff {
   blockedTimes BlockedTime[]
 
   createdAt DateTime @default(now())
+    userId       Int?                @unique
+  user         User?               @relation("StaffUserAccount", fields: [userId], references: [id], onDelete: SetNull)
+
 }
 
 model StaffWorkingHours {
@@ -138,6 +149,9 @@ model Service {
   business        Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
   appointments    Appointment[]
   staff           Staff[]
+  servicePackages ServicePackage[]
+clientPackages  ClientPackage[]
+
 }
 
 // טבלת התורים במערכת - מעודכן עם שיוך לאיש צוות
@@ -163,6 +177,9 @@ model Appointment {
   clientConfirmed Boolean           @default(false)
   confirmToken    String?           @unique @default(uuid())
   review          Review?
+  clientPackageId Int?
+clientPackage   ClientPackage?    @relation(fields: [clientPackageId], references: [id], onDelete: SetNull)
+
 }
 
 model Favorite {
@@ -314,3 +331,41 @@ model Invoice {
 
   @@unique([businessId, invoiceNumber])
 }
+model ServicePackage {
+  id             Int             @id @default(autoincrement())
+  businessId     Int
+  business       Business        @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  serviceId      Int?
+  service        Service?        @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  name           String
+  totalSessions  Int
+  price          Float
+  validityDays   Int?
+  isActive       Boolean         @default(true)
+  createdAt      DateTime        @default(now())
+  clientPackages ClientPackage[]
+
+  @@index([businessId])
+}
+
+model ClientPackage {
+  id                Int            @id @default(autoincrement())
+  clientId          Int
+  client            User           @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  businessId        Int
+  business          Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  servicePackageId  Int?
+  servicePackage    ServicePackage? @relation(fields: [servicePackageId], references: [id], onDelete: SetNull)
+  serviceId         Int?
+  service           Service?       @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  title             String
+  totalSessions     Int
+  remainingSessions Int
+  pricePaid         Float          @default(0)
+  expiresAt         DateTime?
+  createdAt         DateTime       @default(now())
+  appointments      Appointment[]
+
+  @@index([clientId, businessId])
+}
+

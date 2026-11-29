@@ -164,7 +164,8 @@ const Navbar: React.FC = () => {
                             </button>
 
                             <Link
-                                to={user?.role === 'SUPER_ADMIN' ? '/admin' : user?.role === 'BUSINESS_OWNER' ? '/business-home' : '/'}
+                                to={user?.role === 'SUPER_ADMIN' ? '/admin' : user?.role === 'BUSINESS_OWNER' ? '/business-home' : user?.role === 'STAFF' ? '/staff-dashboard' : '/'}
+
                                 className="flex items-center hover:opacity-95 transition-opacity truncate"
                             >
                                 <SmartQueueLogo size="sm" />
@@ -291,8 +292,8 @@ const Navbar: React.FC = () => {
                                 <div className="flex items-center gap-3">
                                     <div
                                         className={`w-10 h-10 rounded-2xl flex items-center justify-center text-white text-xs font-black shadow-md ${user.role === 'SUPER_ADMIN'
-                                                ? 'bg-gradient-to-tr from-indigo-600 to-purple-600 shadow-indigo-500/20'
-                                                : 'bg-gradient-to-tr from-blue-500 to-indigo-600 shadow-blue-500/20'
+                                            ? 'bg-gradient-to-tr from-indigo-600 to-purple-600 shadow-indigo-500/20'
+                                            : 'bg-gradient-to-tr from-blue-500 to-indigo-600 shadow-blue-500/20'
                                             }`}
                                     >
                                         {user.role === 'SUPER_ADMIN' ? 'ADMIN' : user.name ? user.name.charAt(0).toUpperCase() : 'U'}
@@ -524,21 +525,21 @@ const Navbar: React.FC = () => {
                                         <span>מרכז שליטה ראשי</span>
                                     </button>
                                 )}
-                               
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setIsDrawerOpen(false);
-                                            setIsAiOpen(true);
-                                        }}
-                                        className="w-full text-right px-4 py-3 text-sm font-bold text-blue-700 bg-blue-50/80 hover:bg-blue-100/80 rounded-xl transition-all flex items-center gap-3 group cursor-pointer"
-                                    >
-                                        <svg className="w-4 h-4 text-blue-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                                            <path strokeLinecap="round" strokeLinejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
-                                        </svg>
-                                        <span>עוזר חכם (AI)</span>
-                                    </button>
-                                
+
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setIsDrawerOpen(false);
+                                        setIsAiOpen(true);
+                                    }}
+                                    className="w-full text-right px-4 py-3 text-sm font-bold text-blue-700 bg-blue-50/80 hover:bg-blue-100/80 rounded-xl transition-all flex items-center gap-3 group cursor-pointer"
+                                >
+                                    <svg className="w-4 h-4 text-blue-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+                                    </svg>
+                                    <span>עוזר חכם (AI)</span>
+                                </button>
+
                                 {user && biometricCap.supported && (
                                     <button
                                         type="button"
@@ -653,8 +654,8 @@ const Navbar: React.FC = () => {
                                         onClick={handleConfirmDeleteAccount}
                                         disabled={smsCode.length !== 4 || loadingAction}
                                         className={`flex-1 font-bold text-xs py-2 rounded-xl text-white shadow-sm transition-all ${smsCode.length === 4 && !loadingAction
-                                                ? 'bg-red-600 hover:bg-red-700'
-                                                : 'bg-gray-300 cursor-not-allowed'
+                                            ? 'bg-red-600 hover:bg-red-700'
+                                            : 'bg-gray-300 cursor-not-allowed'
                                             }`}
                                     >
                                         {loadingAction ? 'מוחק...' : 'מחק חשבון סופית'}

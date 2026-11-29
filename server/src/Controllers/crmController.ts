@@ -10,7 +10,7 @@ export class CrmController {
     try {
       const businessId = Number(req.params.businessId);
       const clientId = Number(req.params.clientId);
-      const userId = (req as any).user?.id;
+      const userId = Number((req as any).user?.userId || (req as any).user?.id);
 
       const business = await prisma.business.findUnique({ where: { id: businessId } });
       if (!business || business.ownerId !== userId) {
@@ -18,20 +18,20 @@ export class CrmController {
         return;
       }
 
-      const [client, appointments, notes, forms] = await Promise.all([
+      const [client, appointments, notes, forms, clientPackages, servicePackages] = await Promise.all([
         prisma.user.findUnique({
           where: { id: clientId },
           select: { id: true, name: true, phone: true, email: true, createdAt: true },
         }),
         prisma.appointment.findMany({
-            where: { businessId, clientId },
-            include: {
-              service: true,
-              staff: true,
-            },
-            orderBy: [{ date: 'desc' }, { startTime: 'desc' }],
-          }),
-  
+          where: { businessId, clientId },
+          include: {
+            service: true,
+            staff: true,
+            clientPackage: true,
+          },
+          orderBy: [{ date: 'desc' }, { startTime: 'desc' }],
+        }),
         prisma.clientNote.findMany({
           where: { businessId, clientId },
           orderBy: { createdAt: 'desc' },
@@ -39,6 +39,16 @@ export class CrmController {
         prisma.signedForm.findMany({
           where: { businessId, clientId },
           orderBy: { signedAt: 'desc' },
+        }),
+        prisma.clientPackage.findMany({
+          where: { businessId, clientId },
+          include: { service: { select: { id: true, name: true } } },
+          orderBy: { createdAt: 'desc' },
+        }),
+        prisma.servicePackage.findMany({
+          where: { businessId, isActive: true },
+          include: { service: { select: { id: true, name: true } } },
+          orderBy: { createdAt: 'desc' },
         }),
       ]);
 
@@ -52,11 +62,14 @@ export class CrmController {
         appointments,
         notes,
         forms,
+        clientPackages,
+        servicePackages,
       });
     } catch (error) {
       next(error);
     }
   }
+
 
   /**
    * הוספת הערת מטפל פרטית לתיק הלקוח

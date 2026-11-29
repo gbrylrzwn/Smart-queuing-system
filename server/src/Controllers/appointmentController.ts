@@ -266,6 +266,8 @@ export class AppointmentController {
         serviceId: parsedServiceIds[0],
         serviceIds: parsedServiceIds,
         staffId: staffId ? Number(staffId) : null,
+        clientPackageId: req.body.clientPackageId ? Number(req.body.clientPackageId) : null,
+
         dateStr: String(date),
         startTime: String(startTime)
       });
@@ -446,10 +448,28 @@ export class AppointmentController {
         }
       }
 
-      const updatedAppointment = await prisma.appointment.update({
-        where: { id: appointmentId },
-        data: { status: 'CANCELED' }
+      if (appointment.status === 'CANCELED') {
+        res.status(400).json({ error: 'תור זה כבר בוטל בעבר.' });
+        return;
+      }
+
+      const updatedAppointment = await prisma.$transaction(async (tx) => {
+        const canceled = await tx.appointment.update({
+          where: { id: appointmentId },
+          data: { status: 'CANCELED' },
+        });
+
+        // החזרת ניקוב אוטומטית לכרטיסיית הלקוח אם התור מומש מתוך כרטיסייה
+        if (appointment.clientPackageId) {
+          await tx.clientPackage.update({
+            where: { id: appointment.clientPackageId },
+            data: { remainingSessions: { increment: 1 } },
+          });
+        }
+
+        return canceled;
       });
+
 
       const ownerUser = await prisma.user.findUnique({ where: { id: appointment.business.ownerId } });
       const dateStr = new Date(appointment.date).toLocaleDateString('he-IL');

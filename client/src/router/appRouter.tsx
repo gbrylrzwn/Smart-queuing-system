@@ -25,6 +25,8 @@ import BusinessInvoices from '../pages/BusinessInvoices';
 import PrivacyPolicy from '../pages/PrivacyPolicy';
 import SystemGuide from '../pages/SystemGuide';
 import StatusPage from '../pages/StatusPage';
+import StaffDashboard from '../pages/StaffDashboard';
+
 
 const MaintenanceBanner: React.FC = () => (
   <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-6 text-center" dir="rtl">
@@ -137,6 +139,9 @@ const AppRouter: React.FC = () => {
           <Route path="/create-business" element={<CreateBusiness />} />
           <Route path="/business-home" element={<BusinessHome />} />
           <Route path="/financial-analytics" element={<FinancialDashboard />} />
+        </Route>
+        <Route element={<ProtectedRoute allowedRoles={['STAFF']} />}>
+          <Route path="/staff-dashboard" element={<StaffDashboard />} />
         </Route>
 
         <Route element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']} />}>

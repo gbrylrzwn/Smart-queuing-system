@@ -14,11 +14,18 @@ const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
   clientId,
   onClose,
 }) => {
-  const [activeTab, setActiveTab] = useState<'HISTORY' | 'NOTES' | 'FORMS'>('HISTORY');
+  const [activeTab, setActiveTab] = useState<'HISTORY' | 'PACKAGES' | 'NOTES' | 'FORMS'>('HISTORY');
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [newNote, setNewNote] = useState<string>('');
   const [savingNote, setSavingNote] = useState<boolean>(false);
+
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
+  const [customTitle, setCustomTitle] = useState<string>('');
+  const [customSessions, setCustomSessions] = useState<string>('10');
+  const [customPrice, setCustomPrice] = useState<string>('');
+  const [customValidityDays, setCustomValidityDays] = useState<string>('');
+  const [assigningPkg, setAssigningPkg] = useState<boolean>(false);
 
   const fetchClientFile = async () => {
     try {
@@ -36,6 +43,42 @@ const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
   useEffect(() => {
     fetchClientFile();
   }, [businessId, clientId]);
+  const handleAssignPackage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      setAssigningPkg(true);
+      if (selectedTemplateId) {
+        await axiosClient.post('/crm/packages/assign', {
+          businessId,
+          clientId,
+          servicePackageId: Number(selectedTemplateId),
+        });
+      } else {
+        if (!customTitle.trim() || Number(customSessions) < 1) {
+          alert('יש להזין שם כרטיסייה וכמות טיפולים תקינה.');
+          return;
+        }
+        await axiosClient.post('/crm/packages/assign', {
+          businessId,
+          clientId,
+          title: customTitle.trim(),
+          totalSessions: Number(customSessions),
+          pricePaid: Number(customPrice || 0),
+          validityDays: customValidityDays ? Number(customValidityDays) : null,
+        });
+      }
+      setSelectedTemplateId('');
+      setCustomTitle('');
+      setCustomSessions('10');
+      setCustomPrice('');
+      setCustomValidityDays('');
+      await fetchClientFile();
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'נכשלנו בהנפקת הכרטיסייה.');
+    } finally {
+      setAssigningPkg(false);
+    }
+  };
 
   const handleAddNote = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,6 +117,9 @@ const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
     window.open(waBase + intlPhone + '?text=' + encodeURIComponent(text), '_blank');
   };
 
+  const activePackagesCount = (data?.clientPackages || []).filter(
+    (p: any) => p.remainingSessions > 0 && (!p.expiresAt || new Date(p.expiresAt) > new Date())
+  ).length;
   return (
     <div
       dir="rtl"
@@ -89,7 +135,6 @@ const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
           <div className="p-12 text-center text-sm font-black text-gray-600">טוען תיק לקוח דיגיטלי...</div>
         ) : (
           <>
-            {/* כותרת כרטיס לקוח */}
             <div className="p-6 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-gray-50/70">
               <div className="flex items-center gap-3">
                 <div className="w-12 h-12 rounded-2xl bg-indigo-600 text-white font-black text-lg flex items-center justify-center">
@@ -122,12 +167,12 @@ const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
                 </button>
               </div>
             </div>
-            {/* סרגל לשוניות התיק */}
-            <div className="px-6 pt-3 border-b border-gray-100 flex items-center gap-2 bg-white">
+
+            <div className="px-6 pt-3 border-b border-gray-100 flex items-center gap-2 overflow-x-auto bg-white">
               <button
                 type="button"
                 onClick={() => setActiveTab('HISTORY')}
-                className={`px-4 py-2.5 text-xs font-black border-b-2 transition-all cursor-pointer ${
+                className={`px-4 py-2.5 text-xs font-black border-b-2 transition-all cursor-pointer shrink-0 ${
                   activeTab === 'HISTORY'
                     ? 'border-indigo-600 text-indigo-700'
                     : 'border-transparent text-gray-500 hover:text-gray-800'
@@ -137,8 +182,19 @@ const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => setActiveTab('PACKAGES')}
+                className={`px-4 py-2.5 text-xs font-black border-b-2 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'PACKAGES'
+                    ? 'border-indigo-600 text-indigo-700'
+                    : 'border-transparent text-gray-500 hover:text-gray-800'
+                }`}
+              >
+                🎟️ כרטיסיות ומנויים ({activePackagesCount})
+              </button>
+              <button
+                type="button"
                 onClick={() => setActiveTab('NOTES')}
-                className={`px-4 py-2.5 text-xs font-black border-b-2 transition-all cursor-pointer ${
+                className={`px-4 py-2.5 text-xs font-black border-b-2 transition-all cursor-pointer shrink-0 ${
                   activeTab === 'NOTES'
                     ? 'border-indigo-600 text-indigo-700'
                     : 'border-transparent text-gray-500 hover:text-gray-800'
@@ -149,7 +205,7 @@ const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('FORMS')}
-                className={`px-4 py-2.5 text-xs font-black border-b-2 transition-all cursor-pointer ${
+                className={`px-4 py-2.5 text-xs font-black border-b-2 transition-all cursor-pointer shrink-0 ${
                   activeTab === 'FORMS'
                     ? 'border-indigo-600 text-indigo-700'
                     : 'border-transparent text-gray-500 hover:text-gray-800'
@@ -159,7 +215,6 @@ const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
               </button>
             </div>
 
-            {/* גוף התיק */}
             <div className="p-6 overflow-y-auto flex-1 space-y-4">
               {activeTab === 'HISTORY' && (
                 <div className="space-y-2.5">
@@ -178,9 +233,16 @@ const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
                           <p className="text-[11px] text-gray-600 font-bold mt-0.5">
                             טיפול: {app.service?.name || 'שירות'} {app.staff?.name ? `(מטפל/ת: ${app.staff.name})` : ''}
                           </p>
+                          {app.clientPackage && (
+                            <span className="inline-block mt-1 px-2 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-100 rounded-md text-[10px] font-black">
+                              🎟️ מומש מתוך כרטיסייה: {app.clientPackage.title}
+                            </span>
+                          )}
                         </div>
                         <div className="text-left">
-                          <span className="text-xs font-black text-indigo-600 block">₪{app.service?.price || 0}</span>
+                          <span className="text-xs font-black text-indigo-600 block">
+                            {app.clientPackage ? 'מכוסה בכרטיסייה' : `₪${app.service?.price || 0}`}
+                          </span>
                           <span className="text-[10px] font-bold text-gray-500">{app.status}</span>
                         </div>
                       </div>
@@ -188,7 +250,125 @@ const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
                   )}
                 </div>
               )}
+              {activeTab === 'PACKAGES' && (
+                <div className="space-y-5">
+                  <form
+                    onSubmit={handleAssignPackage}
+                    className="p-4 rounded-2xl bg-indigo-50/60 border border-indigo-100 space-y-3"
+                  >
+                    <p className="text-xs font-black text-indigo-950">➕ הנפקת / מכירת כרטיסיית טיפולים חדשה ללקוח</p>
 
+                    {(data.servicePackages || []).length > 0 && (
+                      <div>
+                        <label className="block text-[11px] font-bold text-gray-600 mb-1">
+                          בחר מתוך חבילות העסק המוגדרות (אופציונלי):
+                        </label>
+                        <select
+                          value={selectedTemplateId}
+                          onChange={(e) => setSelectedTemplateId(e.target.value)}
+                          className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-black text-gray-900 bg-white"
+                        >
+                          <option value="">-- או הזן פרטי כרטיסייה מותאמת אישית למטה --</option>
+                          {data.servicePackages.map((tpl: any) => (
+                            <option key={tpl.id} value={tpl.id}>
+                              {tpl.name} ({tpl.totalSessions} טיפולים • ₪{tpl.price})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {!selectedTemplateId && (
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                        <input
+                          type="text"
+                          value={customTitle}
+                          onChange={(e) => setCustomTitle(e.target.value)}
+                          placeholder="שם הכרטיסייה (למשל: 10 תספורות)"
+                          className="sm:col-span-2 px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold bg-white"
+                        />
+                        <input
+                          type="number"
+                          min={1}
+                          max={200}
+                          value={customSessions}
+                          onChange={(e) => setCustomSessions(e.target.value)}
+                          placeholder="כמות טיפולים"
+                          className="px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold bg-white text-center"
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          value={customPrice}
+                          onChange={(e) => setCustomPrice(e.target.value)}
+                          placeholder="מחיר ששולם (₪)"
+                          className="px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold bg-white text-center"
+                        />
+                        <input
+                          type="number"
+                          min={1}
+                          value={customValidityDays}
+                          onChange={(e) => setCustomValidityDays(e.target.value)}
+                          placeholder="תוקף בימים (ריק = ללא הגבלה)"
+                          className="sm:col-span-4 px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold bg-white"
+                        />
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={assigningPkg}
+                      className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl cursor-pointer shadow-xs"
+                    >
+                      {assigningPkg ? 'מנפיק כרטיסייה...' : '🎟️ הנפק כרטיסייה ללקוח'}
+                    </button>
+                  </form>
+
+                  <div className="space-y-2.5">
+                    {(data.clientPackages || []).length === 0 ? (
+                      <p className="text-center text-gray-400 text-xs font-bold py-6">
+                        ללקוח זה אין עדיין כרטיסיות טיפולים בעסק.
+                      </p>
+                    ) : (
+                      data.clientPackages.map((pkg: any) => {
+                        const isExpired = pkg.expiresAt && new Date(pkg.expiresAt) <= new Date();
+                        const isDepleted = pkg.remainingSessions <= 0;
+                        return (
+                          <div
+                            key={pkg.id}
+                            className={`p-4 rounded-2xl border flex items-center justify-between ${
+                              isExpired || isDepleted
+                                ? 'bg-gray-50 border-gray-200 opacity-70'
+                                : 'bg-emerald-50/50 border-emerald-200'
+                            }`}
+                          >
+                            <div>
+                              <p className="text-xs font-black text-gray-900">{pkg.title}</p>
+                              <p className="text-[11px] text-gray-600 font-bold mt-0.5">
+                                שולם: ₪{pkg.pricePaid} •{' '}
+                                {pkg.expiresAt
+                                  ? `בתוקף עד ${new Date(pkg.expiresAt).toLocaleDateString('he-IL')}`
+                                  : 'ללא הגבלת תוקף'}
+                              </p>
+                            </div>
+                            <div className="text-left">
+                              <span
+                                className={`px-3 py-1 rounded-full text-xs font-black ${
+                                  isExpired || isDepleted
+                                    ? 'bg-gray-200 text-gray-600'
+                                    : 'bg-emerald-600 text-white'
+                                }`}
+                              >
+                                נותרו {pkg.remainingSessions} / {pkg.totalSessions}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
               {activeTab === 'NOTES' && (
                 <div className="space-y-4">
                   <form onSubmit={handleAddNote} className="flex gap-2">

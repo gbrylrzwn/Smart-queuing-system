@@ -20,6 +20,7 @@ const AdminDashboard: React.FC = () => {
     const [launchFreezeMode, setLaunchFreezeMode] = useState<boolean>(false);
     const [defaultBusinessStatus, setDefaultBusinessStatus] = useState<'TRIAL' | 'SUSPENDED'>('TRIAL');
     const [defaultTrialDays, setDefaultTrialDays] = useState<string>('14');
+    const [policyTargetBizId, setPolicyTargetBizId] = useState<string>('NEW_ONLY');
 
     const [savingSettings, setSavingSettings] = useState<boolean>(false);
     const [searchTerm, setSearchTerm] = useState<string>('');
@@ -95,12 +96,15 @@ const AdminDashboard: React.FC = () => {
         try {
             setUpdatingId(businessId);
             const token = localStorage.getItem('token');
-            await axiosClient.put(
+            const res = await axiosClient.put(
                 `/admin/businesses/${businessId}/subscription`,
                 payload,
                 token ? { headers: { Authorization: `Bearer ${token}` } } : undefined
             );
             await fetchAllAdminData();
+            if (selectedSubBiz && selectedSubBiz.id === businessId && res.data?.business) {
+                setSelectedSubBiz(res.data.business);
+            }
             alert('הגדרות המנוי והתעריף עודכנו בהצלחה.');
         } catch (err: any) {
             alert(err.response?.data?.error || 'נכשלנו בעדכון הגדרות המנוי.');
@@ -109,14 +113,7 @@ const AdminDashboard: React.FC = () => {
         }
     };
 
-    const handleSaveCustomFee = async (businessId: number) => {
-        const parsedFee = Number(feeEdits[businessId]);
-        if (isNaN(parsedFee) || parsedFee < 0) {
-            alert('יש להזין תעריף חודשי תקין (0 ומעלה).');
-            return;
-        }
-        await handleUpdateSubscription(businessId, { monthlyFee: parsedFee });
-    };
+    
     const handleSaveSupportPhone = async () => {
         try {
             setSavingSettings(true);
@@ -146,21 +143,44 @@ const AdminDashboard: React.FC = () => {
         }
     };
 
+    const handleSaveCustomFee = async (businessId: number) => {
+        const parsedFee = Number(feeEdits[businessId]);
+        if (isNaN(parsedFee) || parsedFee < 0) {
+            alert('יש להזין תעריף חודשי תקין (0 ומעלה).');
+            return;
+        }
+        await handleUpdateSubscription(businessId, { monthlyFee: parsedFee });
+    };
+
     const handleSaveOnboardingPolicy = async () => {
         try {
             setSavingSettings(true);
             const days = Math.max(1, Number(defaultTrialDays) || 14);
-            await axiosClient.put('/admin/settings', {
-                defaultBusinessStatus,
-                defaultTrialDays: days,
-            });
-            alert('מדיניות הרישום לעסקים חדשים נשמרה בהצלחה!');
+
+            if (policyTargetBizId === 'NEW_ONLY') {
+                await axiosClient.put('/admin/settings', {
+                    defaultBusinessStatus,
+                    defaultTrialDays: days,
+                });
+                alert('מדיניות ברירת המחדל לעסקים חדשים שנרשמים נשמרה בהצלחה!');
+            } else {
+                const targetId = Number(policyTargetBizId);
+                const trialEndsAt =
+                    defaultBusinessStatus === 'TRIAL'
+                        ? new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString()
+                        : null;
+
+                await handleUpdateSubscription(targetId, {
+                    subscriptionStatus: defaultBusinessStatus,
+                    trialEndsAt,
+                });
+            }
         } catch (err: any) {
-            alert(err.response?.data?.error || 'נכשלנו בשמירת מדיניות הרישום.');
+            alert(err.response?.data?.error || 'נכשלנו בעדכון המדיניות.');
         } finally {
             setSavingSettings(false);
         }
-    };
+    }
 
     const handleToggleMaintenance = async () => {
         try {
@@ -324,18 +344,31 @@ const AdminDashboard: React.FC = () => {
 
                     <div className="bg-white p-4 sm:px-6 rounded-2xl border border-gray-100 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                         <div>
-                            <p className="text-xs font-black text-gray-900">🔐 מדיניות ברירת מחדל לעסקים חדשים שנרשמים</p>
+                            <p className="text-xs font-black text-gray-900">🔐 ניהול מדיניות גישה ותקופת ניסיון</p>
                             <p className="text-[11px] text-gray-500">
-                                קבע האם עסק חדש יקבל תקופת ניסיון אוטומטית או ייכנס להקפאה עד אישור ותשלום מולך.
+                                בחר אם להחיל כברירת מחדל על עסקים חדשים שנרשמים או לשייך ישירות לעסק קיים ספציפי.
                             </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
+                            <select
+                                value={policyTargetBizId}
+                                onChange={(e) => setPolicyTargetBizId(e.target.value)}
+                                className="px-3 py-2 border border-indigo-200 rounded-xl text-xs font-black text-indigo-900 bg-indigo-50/50 focus:outline-none focus:border-indigo-500"
+                            >
+                                <option value="NEW_ONLY">🌐 ברירת מחדל לעסקים חדשים שנרשמים</option>
+                                {businesses.map((b: any) => (
+                                    <option key={b.id} value={String(b.id)}>
+                                        🏢 עסק ספציפי: {b.name} (#{b.id})
+                                    </option>
+                                ))}
+                            </select>
+
                             <select
                                 value={defaultBusinessStatus}
                                 onChange={(e) => setDefaultBusinessStatus(e.target.value as 'TRIAL' | 'SUSPENDED')}
                                 className="px-3 py-2 border border-gray-200 rounded-xl text-xs font-black text-gray-900 bg-gray-50 focus:outline-none focus:border-indigo-500"
                             >
-                                <option value="TRIAL">🎁 תקופת ניסיון אוטומטית (TRIAL)</option>
+                                <option value="TRIAL">🎁 תקופת ניסיון (TRIAL)</option>
                                 <option value="SUSPENDED">🔒 חסימה עד אישור ותשלום (SUSPENDED)</option>
                             </select>
 
@@ -359,10 +392,15 @@ const AdminDashboard: React.FC = () => {
                                 onClick={handleSaveOnboardingPolicy}
                                 className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl transition-all cursor-pointer"
                             >
-                                {savingSettings ? 'שומר...' : 'שמור מדיניות'}
+                                {savingSettings
+                                    ? 'מעדכן...'
+                                    : policyTargetBizId === 'NEW_ONLY'
+                                        ? 'שמור ברירת מחדל'
+                                        : 'החל על העסק הנבחר'}
                             </button>
                         </div>
                     </div>
+
 
                     {activeTab === 'BUSINESSES' && (
                         <>

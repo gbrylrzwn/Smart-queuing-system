@@ -6,6 +6,7 @@ import Navbar from '../components/layout/Navbar';
 import { showConfirm } from '../components/common/GlobalAlertModal';
 import ClientProfileModal from '../components/business/ClientProfileModal';
 import SmartBiPanel from '../components/business/SmartBiPanel';
+import StaffAccessModal from '../components/business/StaffAccessModal';
 
 const Dashboard: React.FC = () => {
     const navigate = useNavigate();
@@ -44,6 +45,8 @@ const Dashboard: React.FC = () => {
     const [staffHours, setStaffHours] = useState<any[]>([]);
     const [staffBreaks, setStaffBreaks] = useState<any[]>([]);
     const [savingSchedule, setSavingSchedule] = useState<boolean>(false);
+    const [accessStaffMember, setAccessStaffMember] = useState<any | null>(null);
+
 
     const openStaffScheduleModal = (member: any) => {
         setScheduleStaff(member);
@@ -357,44 +360,44 @@ const Dashboard: React.FC = () => {
     };
 
     const isTrialExpired =
-    myBusiness?.subscriptionStatus === 'TRIAL' &&
-    myBusiness?.trialEndsAt &&
-    new Date(myBusiness.trialEndsAt).getTime() < Date.now();
+        myBusiness?.subscriptionStatus === 'TRIAL' &&
+        myBusiness?.trialEndsAt &&
+        new Date(myBusiness.trialEndsAt).getTime() < Date.now();
 
-if (myBusiness && (myBusiness.subscriptionStatus === 'SUSPENDED' || isTrialExpired)) {
-    const supportMessage = isTrialExpired
-        ? `שלום, תקופת הניסיון של העסק "${myBusiness.name}" (מזהה #${myBusiness.id}) הסתיימה. אשמח להסדיר תשלום ולהפעיל מנוי קבוע.`
-        : `שלום, המנוי של העסק "${myBusiness.name}" (מזהה #${myBusiness.id}) ממתין להסדרה ואישור. אשמח להפעיל את המנוי.`;
-    const waBase = 'https://' + 'wa.me/';
-    const whatsappSupportUrl = `${waBase}${platformSupportPhone}?text=${encodeURIComponent(supportMessage)}`;
+    if (myBusiness && (myBusiness.subscriptionStatus === 'SUSPENDED' || isTrialExpired)) {
+        const supportMessage = isTrialExpired
+            ? `שלום, תקופת הניסיון של העסק "${myBusiness.name}" (מזהה #${myBusiness.id}) הסתיימה. אשמח להסדיר תשלום ולהפעיל מנוי קבוע.`
+            : `שלום, המנוי של העסק "${myBusiness.name}" (מזהה #${myBusiness.id}) ממתין להסדרה ואישור. אשמח להפעיל את המנוי.`;
+        const waBase = 'https://' + 'wa.me/';
+        const whatsappSupportUrl = `${waBase}${platformSupportPhone}?text=${encodeURIComponent(supportMessage)}`;
 
-    return (
-        <div className="min-h-screen bg-gray-50 flex flex-col font-sans" dir="rtl">
-            <Navbar />
-            <div className="flex-1 flex items-center justify-center p-4">
-                <div className="max-w-md w-full bg-white rounded-3xl p-8 shadow-xl border border-red-100 text-center space-y-5">
-                    <div className="w-16 h-16 bg-red-50 text-red-600 rounded-2xl flex items-center justify-center text-3xl mx-auto">
-                        🔒
+        return (
+            <div className="min-h-screen bg-gray-50 flex flex-col font-sans" dir="rtl">
+                <Navbar />
+                <div className="flex-1 flex items-center justify-center p-4">
+                    <div className="max-w-md w-full bg-white rounded-3xl p-8 shadow-xl border border-red-100 text-center space-y-5">
+                        <div className="w-16 h-16 bg-red-50 text-red-600 rounded-2xl flex items-center justify-center text-3xl mx-auto">
+                            🔒
+                        </div>
+                        <h2 className="text-xl font-black text-gray-900">
+                            {isTrialExpired ? 'תקופת הניסיון הסתיימה' : 'המנוי של העסק ממתין להסדרת תשלום'}
+                        </h2>
+                        <p className="text-xs text-gray-600 leading-relaxed">
+                            הגישה ללוח הבקרה של <strong>{myBusiness.name}</strong> הושהתה זמנית. להפעלת המנוי מחדש ופתיחת היומן ללקוחות, לחץ על הכפתור מטה ליצירת קשר מיידי עם הנהלת המערכת.
+                        </p>
+                        <a
+                            href={whatsappSupportUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="block w-full py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm rounded-2xl shadow-md transition-all"
+                        >
+                            💬 צור קשר להסדרת מנוי בווצאפ
+                        </a>
                     </div>
-                    <h2 className="text-xl font-black text-gray-900">
-                        {isTrialExpired ? 'תקופת הניסיון הסתיימה' : 'המנוי של העסק ממתין להסדרת תשלום'}
-                    </h2>
-                    <p className="text-xs text-gray-600 leading-relaxed">
-                        הגישה ללוח הבקרה של <strong>{myBusiness.name}</strong> הושהתה זמנית. להפעלת המנוי מחדש ופתיחת היומן ללקוחות, לחץ על הכפתור מטה ליצירת קשר מיידי עם הנהלת המערכת.
-                    </p>
-                    <a
-                        href={whatsappSupportUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="block w-full py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm rounded-2xl shadow-md transition-all"
-                    >
-                        💬 צור קשר להסדרת מנוי בווצאפ
-                    </a>
                 </div>
             </div>
-        </div>
-    );
-}
+        );
+    }
 
 
     return (
@@ -522,31 +525,31 @@ if (myBusiness && (myBusiness.subscriptionStatus === 'SUSPENDED' || isTrialExpir
                                     </button>
 
                                     <button
-    type="button"
-    onClick={async () => {
-        const smartUrl = `${window.location.origin}/business/${myBusiness.id}`;
-        const msg = `היי! מוזמנים לקבוע תור אונליין בקליק אחד אצל ${myBusiness.name}: ${smartUrl}`;
-        const ua = navigator.userAgent || '';
-        const isMobile = /iPhone|iPad|iPod|Android/i.test(ua);
-        const isIOS = /iPhone|iPad|iPod/i.test(ua);
+                                        type="button"
+                                        onClick={async () => {
+                                            const smartUrl = `${window.location.origin}/business/${myBusiness.id}`;
+                                            const msg = `היי! מוזמנים לקבוע תור אונליין בקליק אחד אצל ${myBusiness.name}: ${smartUrl}`;
+                                            const ua = navigator.userAgent || '';
+                                            const isMobile = /iPhone|iPad|iPod|Android/i.test(ua);
+                                            const isIOS = /iPhone|iPad|iPod/i.test(ua);
 
-        if (isMobile) {
-            const sep = isIOS ? '&' : '?';
-            window.location.href = `sms:${sep}body=${encodeURIComponent(msg)}`;
-            return;
-        }
+                                            if (isMobile) {
+                                                const sep = isIOS ? '&' : '?';
+                                                window.location.href = `sms:${sep}body=${encodeURIComponent(msg)}`;
+                                                return;
+                                            }
 
-        try {
-            await navigator.clipboard.writeText(msg);
-            alert('הקישור וההזמנה הועתקו ללוח בהצלחה! כעת ניתן להדביק ולשלוח בכל מקום.');
-        } catch {
-            alert(`העתק את הקישור לשיתוף:\n${smartUrl}`);
-        }
-    }}
-    className="px-3 py-2 rounded-xl text-xs font-black bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 transition-all cursor-pointer"
->
-    💬 SMS / העתק הזמנה
-</button>
+                                            try {
+                                                await navigator.clipboard.writeText(msg);
+                                                alert('הקישור וההזמנה הועתקו ללוח בהצלחה! כעת ניתן להדביק ולשלוח בכל מקום.');
+                                            } catch {
+                                                alert(`העתק את הקישור לשיתוף:\n${smartUrl}`);
+                                            }
+                                        }}
+                                        className="px-3 py-2 rounded-xl text-xs font-black bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 transition-all cursor-pointer"
+                                    >
+                                        💬 SMS / העתק הזמנה
+                                    </button>
 
 
                                     <button
@@ -1119,6 +1122,17 @@ if (myBusiness && (myBusiness.subscriptionStatus === 'SUSPENDED' || isTrialExpir
                                                     )}
                                                     <span className="text-xs font-bold text-gray-800 text-right">{member.name}</span>
                                                 </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setAccessStaffMember(member)}
+                                                    className={`text-[10px] font-black px-2 py-1 rounded-lg cursor-pointer ${member.userId
+                                                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                            : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                                                        }`}
+                                                >
+                                                    {member.userId ? '🔐 פעיל' : '🔑 גישה'}
+                                                </button>
+
                                                 <div className="flex gap-1.5 items-center">
                                                     <button type="button" onClick={() => openStaffScheduleModal(member)} className="text-[10px] bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-lg hover:bg-indigo-100 font-black cursor-pointer">⏰ משמרות והפסקות</button>
                                                     <button type="button" onClick={() => startEditStaff(member)} className="text-[10px] text-blue-500 hover:underline font-black p-1 cursor-pointer">ערוך</button>
@@ -1144,6 +1158,15 @@ if (myBusiness && (myBusiness.subscriptionStatus === 'SUSPENDED' || isTrialExpir
                     onClose={() => setSelectedClientIdForCrm(null)}
                 />
             )}
+                        {accessStaffMember && myBusiness && (
+                <StaffAccessModal
+                    staff={accessStaffMember}
+                    businessName={myBusiness.name}
+                    onClose={() => setAccessStaffMember(null)}
+                    onUpdated={() => window.location.reload()}
+                />
+            )}
+
             {showSmartBiModal && myBusiness && (
                 <SmartBiPanel
                     myBusiness={myBusiness}

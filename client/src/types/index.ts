@@ -3,7 +3,7 @@
 /**
  * 1. הגדרת התפקידים במערכת בהתאמה מלאה ל-Enum בשרת
  */
-export type UserRole = 'CLIENT' | 'BUSINESS_OWNER' | 'SUPER_ADMIN';
+export type UserRole = 'CLIENT' | 'STAFF' | 'BUSINESS_OWNER' | 'SUPER_ADMIN';
 
 /**
  * 2. הגדרת מצבי הסטטוס של תור בהתאמה מלאה ל-Enum בשרת

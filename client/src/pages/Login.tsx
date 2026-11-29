@@ -49,6 +49,18 @@ const Login: React.FC = () => {
                 navigate('/admin', { replace: true });
             } else if (user.role === 'BUSINESS_OWNER') {
                 navigate('/business-home', { replace: true });
+                if (redirectPath && redirectPath.startsWith('/')) {
+                    navigate(redirectPath, { replace: true });
+                  } else if (user.role === 'SUPER_ADMIN') {
+                    navigate('/admin', { replace: true });
+                  } else if (user.role === 'BUSINESS_OWNER') {
+                    navigate('/business-home', { replace: true });
+                  } else if (user.role === 'STAFF') {
+                    navigate('/staff-dashboard', { replace: true });
+                  } else {
+                    navigate('/', { replace: true });
+                  }
+            
             } else {
                 navigate('/', { replace: true });
             }

@@ -23,6 +23,8 @@ import passkeyRoutes from './Routes/passkeyRoutes';
 import aiRoutes from './Routes/aiRoutes';
 import invoiceRoutes from './Routes/invoiceRoutes';
 import path from 'path';
+import staffRoutes from './Routes/staffRoutes';
+
 
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
@@ -115,6 +117,7 @@ app.use('/api/smart-bi', smartBiRoutes);
 app.use('/api/passkey', passkeyRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/invoices', invoiceRoutes);
+app.use('/api/staff', staffRoutes);
 
 app.use(errorHandler);
 

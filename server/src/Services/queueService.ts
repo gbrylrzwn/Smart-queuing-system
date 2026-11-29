@@ -222,10 +222,11 @@ export class QueueService {
     serviceId: number;
     serviceIds?: number[];
     staffId?: number | null;
+    clientPackageId?: number | null;
     dateStr: string;
     startTime: string;
   }): Promise<any> {
-    const { userId, businessId, serviceId, serviceIds, staffId, dateStr, startTime } = data;
+    const { userId, businessId, serviceId, serviceIds, staffId, dateStr, startTime, clientPackageId } = data;
     const idsToCalc = serviceIds && serviceIds.length > 0 ? serviceIds : [Number(serviceId)];
 
     const [year, month, day] = dateStr.split('-').map(Number);
@@ -332,25 +333,56 @@ export class QueueService {
         }
       }
 
-      return await tx.appointment.create({
-        data: {
-          clientId: userId,
-          businessId,
-          serviceId: Number(idsToCalc[0]),
-          staffId: assignedStaffId,
-          staffName: assignedStaffName,
-          date: targetDate,
-          startTime,
-          endTime: endTimeStr,
-          status: 'CONFIRMED',
-          confirmToken: crypto.randomUUID(),
-
-        },
-        include: {
-          business: true,
-          service: true
-        }
-      });
+           // 4. אימות וניכוי ניקוב מכרטיסיית לקוח בתוך הטרנזקציה האטומית
+           let validatedPackageId: number | null = null;
+           if (clientPackageId) {
+             const pkg = await tx.clientPackage.findFirst({
+               where: {
+                 id: Number(clientPackageId),
+                 clientId: userId,
+                 businessId,
+                 remainingSessions: { gt: 0 },
+                 OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+               },
+             });
+     
+             if (!pkg) {
+               throw new Error('הכרטיסייה שנבחרה אינה תקפה, פגה תוקף או שנגמרו בה הניקובים.');
+             }
+     
+             if (pkg.serviceId && !idsToCalc.map(Number).includes(pkg.serviceId)) {
+               throw new Error('הכרטיסייה שנבחרה אינה תקפה עבור השירות שהוזמן.');
+             }
+     
+             await tx.clientPackage.update({
+               where: { id: pkg.id },
+               data: { remainingSessions: { decrement: 1 } },
+             });
+     
+             validatedPackageId = pkg.id;
+           }
+     
+           return await tx.appointment.create({
+             data: {
+               clientId: userId,
+               businessId,
+               serviceId: Number(idsToCalc.at(0)),
+               staffId: assignedStaffId,
+               staffName: assignedStaffName,
+               clientPackageId: validatedPackageId,
+               date: targetDate,
+               startTime,
+               endTime: endTimeStr,
+               status: 'CONFIRMED',
+               confirmToken: crypto.randomUUID(),
+             },
+             include: {
+               business: true,
+               service: true,
+               clientPackage: true,
+             },
+           });
+     
     });
   }
 

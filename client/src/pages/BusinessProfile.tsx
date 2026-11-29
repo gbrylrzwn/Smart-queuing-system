@@ -282,6 +282,17 @@ const BusinessProfile: React.FC = () => {
         }
         return list;
     };
+    const [myBusinessPackages, setMyBusinessPackages] = useState<any[]>([]);
+    const [selectedClientPackageId, setSelectedClientPackageId] = useState<number | null>(null);
+
+    useEffect(() => {
+        if (!id || !localStorage.getItem('token')) return;
+        axiosClient
+            .get(`/crm/packages/my?businessId=${id}`)
+            .then((res) => setMyBusinessPackages(res.data?.packages || []))
+            .catch(() => setMyBusinessPackages([]));
+    }, [id]);
+
     const handleFinalBook = async () => {
         if (bookingLoading) return;
         try {
@@ -292,6 +303,7 @@ const BusinessProfile: React.FC = () => {
                 serviceId: selectedServices,
                 serviceIds: selectedServices,
                 staffId: selectedStaffId,
+                clientPackageId: selectedClientPackageId,
                 date: selectedDate,
                 startTime: selectedSlot
             });
@@ -737,13 +749,42 @@ const BusinessProfile: React.FC = () => {
                             <div className="flex justify-between items-center border-b border-gray-50 pb-3 w-full"><span className="text-xs text-gray-400 font-bold">תאריך</span><span className="text-sm font-black text-gray-800">{selectedDate ? new Date(selectedDate).toLocaleDateString('he-IL') : ''}</span></div>
                             <div className="flex justify-between items-center border-b border-gray-50 pb-3 w-full"><span className="text-xs text-gray-400 font-bold">שעת הגעה</span><span className="text-sm font-black text-cyan-600">{selectedSlot}</span></div>
                             <div className="flex justify-between items-center border-b border-gray-50 pb-3 w-full"><span className="text-xs text-gray-400 font-bold">טיפול מבוחר</span><span className="text-xs font-bold text-gray-700 truncate max-w-[180px]">{totals.name}</span></div>
-                            <div className="flex justify-between items-center pt-1 w-full"><span className="text-xs text-gray-400 font-bold">לתשלום</span><span className="text-base font-black text-gray-900">₪{totals.price}</span></div>
+
+                            {myBusinessPackages.length > 0 && (
+                                <div className="p-3 rounded-2xl bg-indigo-50/70 border border-indigo-100 space-y-2">
+                                    <label className="block text-[11px] font-black text-indigo-900">
+                                        🎟️ ברשותך כרטיסייה פעילה (אופציונלי למימוש):
+                                    </label>
+                                    <select
+                                        value={selectedClientPackageId ?? ''}
+                                        onChange={(e) =>
+                                            setSelectedClientPackageId(e.target.value ? Number(e.target.value) : null)
+                                        }
+                                        className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-xl text-xs font-bold text-gray-800"
+                                    >
+                                        <option value="">תשלום רגיל במקום (₪{totals.price})</option>
+                                        {myBusinessPackages.map((pkg: any) => (
+                                            <option key={pkg.id} value={pkg.id}>
+                                                ממש ניקוב מכרטיסייה: {pkg.title} (נותרו {pkg.remainingSessions}/{pkg.totalSessions})
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                            )}
+
+                            <div className="flex justify-between items-center pt-1 w-full">
+                                <span className="text-xs text-gray-400 font-bold">לתשלום</span>
+                                <span className="text-base font-black text-gray-900">
+                                    {selectedClientPackageId ? '₪0 (מכוסה בכרטיסייה)' : `₪${totals.price}`}
+                                </span>
+                            </div>
                         </div>
                         <div className="flex flex-col gap-2.5 w-full max-w-[260px] pt-4">
                             <button onClick={handleFinalBook} disabled={bookingLoading} className="w-full py-3 bg-red-500 hover:bg-red-600 text-white text-sm font-bold rounded-full shadow-lg text-center cursor-pointer">{bookingLoading ? 'משריין מקום...' : 'לסיום וקביעת התור'}</button>
                         </div>
                     </div>
                 )}
+
 
                 {currentStep === 5 && (
                     <div className="text-center py-8 space-y-5 flex flex-col items-center w-full">
