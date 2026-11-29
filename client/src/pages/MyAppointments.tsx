@@ -277,11 +277,18 @@ const MyAppointments: React.FC = () => {
                                 'noopener,noreferrer'
                               );
                             }}
-                            className="inline-flex items-center justify-center bg-sky-100 hover:bg-sky-200 text-sky-700 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md transition-all active:scale-95 shadow-2xs cursor-pointer"
+                            className="inline-flex items-center justify-center gap-1 bg-sky-100 hover:bg-sky-200 text-sky-700 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md transition-all active:scale-95 shadow-2xs cursor-pointer"
                           >
-                            🚙 ניווט בוויז שלא עובד
+                            <svg
+                              viewBox="0 0 24 24"
+                              fill="currentColor"
+                              className="w-3 h-3 shrink-0"
+                              aria-hidden="true"
+                            >
+                              <path d="M12 2C6.8 2 2.6 5.9 2.6 10.7c0 2.3 1 4.4 2.6 5.9-.3.9-.9 1.7-1.7 2.2-.3.2-.4.6-.2.9.1.2.4.3.6.3 1.7 0 3.3-.6 4.6-1.6 1.1.4 2.3.6 3.5.6 5.2 0 9.4-3.9 9.4-8.7S17.2 2 12 2zm-2.8 7.5c.6 0 1 .4 1 1s-.4 1-1 1-1-.4-1-1 .4-1 1-1zm5.6 0c.6 0 1 .4 1 1s-.4 1-1 1-1-.4-1-1 .4-1 1-1zm-2.8 5.2c-1.8 0-3.3-1.1-3.9-2.6-.1-.3 0-.7.4-.8.3-.1.7 0 .8.4.4 1 1.4 1.7 2.7 1.7s2.3-.7 2.7-1.7c.1-.3.5-.5.8-.4.3.1.5.5.4.8-.6 1.5-2.1 2.6-3.9 2.6z" />
+                            </svg>
+                            ניווט בוויז
                           </button>
-
 
                         )}
                       </div>
