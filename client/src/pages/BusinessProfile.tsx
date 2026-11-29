@@ -574,7 +574,7 @@ const BusinessProfile: React.FC = () => {
                                         const isSelected = selectedDate === day.fullDate;
                                         const hasHoliday = day.hebData?.holiday !== '';
                                         return (
-                                            <button key={day.fullDate} type="button" onClick={() => { setSelectedDate(day.fullDate); const m = document.getElementById('calendar-popup-modal'); if (m) m.classList.add('hidden'); }} className={`h-12 w-11 mx-auto rounded-xl flex flex-col items-center justify-center p-0.5 border relative ${isSelected ? 'bg-cyan-500 border-cyan-500 text-white shadow-md scale-105' : hasHoliday ? 'bg-red-50 border-red-100 text-gray-800' : 'bg-white border-gray-100 text-gray-700 shadow-2xs'}`}>
+                                            <button key={day.fullDate} type="button" onClick={() => { setSelectedDate(day.fullDate); const m = document.getElementById('calendar-popup-modal'); if (m) m.classList.add('hidden'); }} className={`h-12 w-full min-w-0 rounded-xl flex flex-col items-center justify-center p-0.5 border relative ${isSelected ? 'bg-cyan-500 border-cyan-500 text-white shadow-md scale-105' : hasHoliday ? 'bg-red-50 border-red-100 text-gray-800' : 'bg-white border-gray-100 text-gray-700 shadow-2xs'}`}>
                                                 <span className="text-xs font-black font-mono">
                                                     {calendarMode === 'hebrew' ? day.hebData?.hebDayShort : day.dayNum}
                                                 </span>
