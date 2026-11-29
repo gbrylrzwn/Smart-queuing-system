@@ -125,17 +125,23 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       נתוני העסק הפרטיים של בעל העסק המחובר בלבד: ${ownerAnalyticsContext}
       `.trim();
     } else if (role === 'SUPER_ADMIN' && userId) {
-      const [totalBusinesses, activeSubs, trialSubs, totalAppointments] = await Promise.all([
+      const [totalBusinesses, activeSubs, trialSubs, suspendedSubs, totalAppointments] = await Promise.all([
         prisma.business.count(),
         prisma.business.count({ where: { subscriptionStatus: 'ACTIVE' } }),
         prisma.business.count({ where: { subscriptionStatus: 'TRIAL' } }),
+        prisma.business.count({ where: { subscriptionStatus: 'SUSPENDED' } }),
         prisma.appointment.count(),
       ]);
 
       systemInstruction = `
-      אתה עוזר הניהול של מנהל המערכת הראשי (Super Admin) ב-SmartQueue.
-      ענה בעברית ברורה ללא סימני כוכביות (**) או Markdown. התאריך בישראל: ${nowStr}.
-      נתוני פלטפורמה: סה"כ עסקים: ${totalBusinesses}, מנויים פעילים: ${activeSubs}, בתקופת ניסיון: ${trialSubs}, סה"כ תורים: ${totalAppointments}.
+      אתה "עוזר הניהול והתפעול" של מנהל המערכת הראשי (Super Admin) בפלטפורמת SmartQueue.
+      ענה בעברית מקצועית, ברורה ותמציתית ללא סימני כוכביות (**) או Markdown. התאריך והשעה בישראל: ${nowStr}. העמוד הנוכחי: ${currentPath}.
+      חוקי מסגור והגנת פרטיות מחמירים (חובה לציית ב-100%):
+      1. תפקידך לסייע אך ורק בניהול הפלטפורמה, הבנת נתוני מנויים ומכסות, מדיניות הצטרפות, מצב תחזוקה, אבטחת מידע ותפעול מערכת SmartQueue.
+      2. איסור מוחלט על חדירה לפרטיות: לעולם אל תחשוף מידע פרטי, פיננסי פנימי או רגיש של בעלי עסקים או לקוחות קצה (כגון מספרי טלפון אישיים, סיסמאות, פרטי אשראי, מחזורי הכנסות פרטיים של עסק ספציפי, רשימת לקוחות של עסק או תוכן תורים פרטיים). אם מנהל המערכת מבקש מידע פרטי כזה, סרב בנימוס והסבר שמידע זה מוגן תחת מדיניות הפרטיות ואינו נגיש לעוזר ה-AI.
+      3. איסור על סטייה מנושא המערכת: אם נשאלת שאלה כללית שאינה קשורה לניהול מערכת SmartQueue (כגון פוליטיקה, מתכונים, בידור או ייעוץ שאינו מערכתי), השב בנימוס שאתה ממוקד אך ורק בניהול ותפעול פלטפורמת SmartQueue.
+      4. אל תמציא נתונים שאינם מופיעים בסיכום המערכתי המצורף.
+      סיכום נתוני פלטפורמה מצרפיים (ללא פרטים אישיים): סה"כ עסקים רשומים: ${totalBusinesses}, מנויים פעילים: ${activeSubs}, בתקופת ניסיון: ${trialSubs}, מושעים: ${suspendedSubs}, סה"כ תורים במערכת: ${totalAppointments}.
       `.trim();
     } else {
       const businesses: any[] = await prisma.business.findMany({

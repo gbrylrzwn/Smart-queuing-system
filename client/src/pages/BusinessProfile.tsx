@@ -12,22 +12,22 @@ const BusinessProfile: React.FC = () => {
     const [searchParams] = useSearchParams();
     const location = useLocation();
     const { user, loading: authLoading, logout } = useAuth();
-  
+
     useEffect(() => {
-      if (authLoading) return;
-  
-      if (user && user.role !== 'CLIENT') {
-        logout();
-        navigate(`/login?redirect=${encodeURIComponent(location.pathname)}`, { replace: true });
-        return;
-      }
-  
-      if (!user) {
-        navigate(`/login?redirect=${encodeURIComponent(location.pathname)}`, { replace: true });
-      }
+        if (authLoading) return;
+
+        if (user && user.role !== 'CLIENT') {
+            logout();
+            navigate(`/login?redirect=${encodeURIComponent(location.pathname)}`, { replace: true });
+            return;
+        }
+
+        if (!user) {
+            navigate(`/login?redirect=${encodeURIComponent(location.pathname)}`, { replace: true });
+        }
     }, [authLoading, user, location.pathname, logout, navigate]);
-    
-    
+
+
 
     const [business, setBusiness] = useState<Business | null>(null);
     const [loading, setLoading] = useState<boolean>(true);
@@ -54,6 +54,8 @@ const BusinessProfile: React.FC = () => {
     const [selectedSlot, setSelectedSlot] = useState<string | null>(null);
 
     const [availableSlots, setAvailableSlots] = useState<string[]>([]);
+    const [shabbatMessage, setShabbatMessage] = useState<string | null>(null);
+
     const [slotsLoading, setSlotsLoading] = useState<boolean>(false);
     const [bookingLoading, setBookingLoading] = useState<boolean>(false);
 
@@ -114,6 +116,8 @@ const BusinessProfile: React.FC = () => {
                     );
                     const freshSlots: string[] = res.data.slots || [];
                     setAvailableSlots(freshSlots);
+                    setShabbatMessage(res.data?.isShabbatNow ? (res.data.message || '🕯️ לא ניתן לקבוע תורים בשבת') : null);
+
                     setSelectedSlot(prev => (prev && !freshSlots.includes(prev) ? null : prev));
                 } catch { }
             }
@@ -416,10 +420,10 @@ const BusinessProfile: React.FC = () => {
                                     >
                                         <div
                                             className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-black transition-all border-2 mb-1.5 ${isActive
-                                                    ? 'bg-cyan-500 border-cyan-500 text-white shadow-md scale-110'
-                                                    : isCompleted
-                                                        ? 'bg-slate-900 border-slate-900 text-white group-hover:bg-cyan-600 group-hover:border-cyan-600'
-                                                        : 'bg-white border-gray-200 text-gray-400'
+                                                ? 'bg-cyan-500 border-cyan-500 text-white shadow-md scale-110'
+                                                : isCompleted
+                                                    ? 'bg-slate-900 border-slate-900 text-white group-hover:bg-cyan-600 group-hover:border-cyan-600'
+                                                    : 'bg-white border-gray-200 text-gray-400'
                                                 }`}
                                         >
                                             {isCompleted ? '✓' : item.step}
@@ -432,10 +436,10 @@ const BusinessProfile: React.FC = () => {
                                         </span>
                                         <span
                                             className={`text-[11px] leading-tight mt-0.5 transition-colors ${isActive
-                                                    ? 'font-black text-gray-900'
-                                                    : isCompleted
-                                                        ? 'font-bold text-gray-700 group-hover:text-cyan-600'
-                                                        : 'font-medium text-gray-400'
+                                                ? 'font-black text-gray-900'
+                                                : isCompleted
+                                                    ? 'font-bold text-gray-700 group-hover:text-cyan-600'
+                                                    : 'font-medium text-gray-400'
                                                 }`}
                                         >
                                             {item.label}
@@ -564,22 +568,38 @@ const BusinessProfile: React.FC = () => {
                                     <button type="button" onClick={() => setCurrentCalendarDate(new Date(currentCalendarDate.setMonth(currentCalendarDate.getMonth() + 1)))} className="w-8 h-8 bg-white rounded-xl flex items-center justify-center text-xs font-black">◀</button>
                                 </div>
 
-                                <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-black text-gray-400 pb-2 border-b mb-2">
-                                    {['א\'', 'ב\'', 'ג\'', 'ד\'', 'ה\'', 'ו\'', 'ש\''].map(d => <span key={d}>{d}</span>)}
+                                <div className="grid grid-cols-7 gap-0.5 sm:gap-1 text-center text-[10px] font-black text-gray-400 pb-2 border-b mb-2 w-full">
+                                    {['א\'', 'ב\'', 'ג\'', 'ד\'', 'ה\'', 'ו\'', 'ש\''].map(d => (
+                                        <span key={d} className="truncate">{d}</span>
+                                    ))}
                                 </div>
 
-                                <div className="grid grid-cols-7 gap-1">
+                                <div className="grid grid-cols-7 gap-0.5 sm:gap-1 w-full">
                                     {getDaysInMonthGrid().map((day, idx) => {
                                         if (day.dayNum === null) return <div key={`empty-${idx}`} />;
                                         const isSelected = selectedDate === day.fullDate;
                                         const hasHoliday = day.hebData?.holiday !== '';
                                         return (
-                                            <button key={day.fullDate} type="button" onClick={() => { setSelectedDate(day.fullDate); const m = document.getElementById('calendar-popup-modal'); if (m) m.classList.add('hidden'); }} className={`h-12 w-full min-w-0 rounded-xl flex flex-col items-center justify-center p-0.5 border relative ${isSelected ? 'bg-cyan-500 border-cyan-500 text-white shadow-md scale-105' : hasHoliday ? 'bg-red-50 border-red-100 text-gray-800' : 'bg-white border-gray-100 text-gray-700 shadow-2xs'}`}>
-                                                <span className="text-xs font-black font-mono">
+                                            <button
+                                                key={day.fullDate}
+                                                type="button"
+                                                onClick={() => {
+                                                    setSelectedDate(day.fullDate);
+                                                    const m = document.getElementById('calendar-popup-modal');
+                                                    if (m) m.classList.add('hidden');
+                                                }}
+                                                className={`h-11 sm:h-12 w-full min-w-0 rounded-lg sm:rounded-xl flex flex-col items-center justify-center p-0.5 border relative overflow-hidden ${isSelected
+                                                        ? 'bg-cyan-500 border-cyan-500 text-white shadow-md'
+                                                        : hasHoliday
+                                                            ? 'bg-red-50 border-red-100 text-gray-800'
+                                                            : 'bg-white border-gray-100 text-gray-700 shadow-2xs'
+                                                    }`}
+                                            >
+                                                <span className="text-[11px] sm:text-xs font-black font-mono leading-none">
                                                     {calendarMode === 'hebrew' ? day.hebData?.hebDayShort : day.dayNum}
                                                 </span>
                                                 {hasHoliday && calendarMode === 'hebrew' && (
-                                                    <span className={`text-[6px] font-black tracking-tighter truncate max-w-[40px] mt-0.5 ${isSelected ? 'text-white' : 'text-red-500'}`}>
+                                                    <span className={`text-[6px] font-black tracking-tighter truncate w-full px-0.5 mt-0.5 ${isSelected ? 'text-white' : 'text-red-500'}`}>
                                                         {day.hebData.holiday}
                                                     </span>
                                                 )}
@@ -587,6 +607,7 @@ const BusinessProfile: React.FC = () => {
                                         );
                                     })}
                                 </div>
+
                                 <button type="button" onClick={() => { const m = document.getElementById('calendar-popup-modal'); if (m) m.classList.add('hidden'); }} className="mt-4 w-full py-2 bg-gray-100 text-gray-700 text-xs font-bold rounded-xl shadow-xs">סגור יומן</button>
                             </div>
                         </div>
@@ -601,12 +622,18 @@ const BusinessProfile: React.FC = () => {
                                 <div className="text-center text-xs font-bold text-gray-400 py-10 animate-pulse w-full">היומן בבדיקה...</div>
                             ) : isDayClosed ? (
                                 <div className="text-center py-10 bg-slate-50 text-slate-400 rounded-2xl border w-full text-xs font-black">🔒 בית העסק סגור ביום זה.</div>
+                            ) : shabbatMessage ? (
+                                <div className="text-center py-8 bg-amber-50 rounded-2xl border border-amber-200 w-full p-6 flex flex-col items-center gap-2">
+                                    <span className="text-2xl">🕯️</span>
+                                    <span className="text-xs font-black text-amber-800">{shabbatMessage}</span>
+                                </div>
                             ) : availableSlots.length === 0 ? (
                                 <div className="text-center py-8 bg-red-50 rounded-2xl border border-red-100/50 w-full p-6 flex flex-col items-center gap-3">
                                     <span className="text-xs font-bold text-red-600">🔒 לא נותרו זמנים פנויים ליום זה</span>
                                     <button type="button" onClick={() => setShowWaitlistModal(true)} className="px-4 py-2 bg-red-500 text-white text-xs font-bold rounded-full">🔔 היכנס לרשימת המתנה</button>
                                 </div>
                             ) : (
+                            
                                 <div className="space-y-5" dir="rtl">
                                     {(() => {
                                         const isToday = selectedDate === new Date().toISOString().split('T')[0];
@@ -634,8 +661,8 @@ const BusinessProfile: React.FC = () => {
                                                         <div className="grid grid-cols-4 gap-2.5">
                                                             {activeMorning.map((slot: string) => (
                                                                 <button key={slot} type="button" onClick={() => setSelectedSlot(slot)} className={`py-2 text-xs font-black rounded-xl border transition-all text-center cursor-pointer active:scale-95 ${selectedSlot === slot
-                                                                        ? 'bg-blue-600 border-blue-600 text-white shadow-xs font-black' // הסטייל כשהשעה נבחרת
-                                                                        : 'bg-white border-gray-200 text-gray-800 hover:border-blue-500' // הסטייל כשהשעה פנויה וריקה
+                                                                    ? 'bg-blue-600 border-blue-600 text-white shadow-xs font-black' // הסטייל כשהשעה נבחרת
+                                                                    : 'bg-white border-gray-200 text-gray-800 hover:border-blue-500' // הסטייל כשהשעה פנויה וריקה
                                                                     }`}
                                                                 >
                                                                     {slot}
@@ -651,8 +678,8 @@ const BusinessProfile: React.FC = () => {
                                                         <div className="grid grid-cols-4 gap-2.5">
                                                             {activeAfternoon.map((slot: string) => (
                                                                 <button key={slot} type="button" onClick={() => setSelectedSlot(slot)} className={`py-2 text-xs font-black rounded-xl border transition-all text-center cursor-pointer active:scale-95 ${selectedSlot === slot
-                                                                        ? 'bg-blue-600 border-blue-600 text-white shadow-xs font-black' // הסטייל כשהשעה נבחרת
-                                                                        : 'bg-white border-gray-200 text-gray-800 hover:border-blue-500' // הסטייל כשהשעה פנויה וריקה
+                                                                    ? 'bg-blue-600 border-blue-600 text-white shadow-xs font-black' // הסטייל כשהשעה נבחרת
+                                                                    : 'bg-white border-gray-200 text-gray-800 hover:border-blue-500' // הסטייל כשהשעה פנויה וריקה
                                                                     }`}
                                                                 >
                                                                     {slot}
@@ -668,8 +695,8 @@ const BusinessProfile: React.FC = () => {
                                                         <div className="grid grid-cols-4 gap-2.5">
                                                             {activeEvening.map((slot: string) => (
                                                                 <button key={slot} type="button" onClick={() => setSelectedSlot(slot)} className={`py-2 text-xs font-black rounded-xl border transition-all text-center cursor-pointer active:scale-95 ${selectedSlot === slot
-                                                                        ? 'bg-blue-600 border-blue-600 text-white shadow-xs font-black' // הסטייל כשהשעה נבחרת
-                                                                        : 'bg-white border-gray-200 text-gray-800 hover:border-blue-500' // הסטייל כשהשעה פנויה וריקה
+                                                                    ? 'bg-blue-600 border-blue-600 text-white shadow-xs font-black' // הסטייל כשהשעה נבחרת
+                                                                    : 'bg-white border-gray-200 text-gray-800 hover:border-blue-500' // הסטייל כשהשעה פנויה וריקה
                                                                     }`}
                                                                 >
                                                                     {slot}
@@ -728,7 +755,7 @@ const BusinessProfile: React.FC = () => {
                         </div>
 
                         <div className="flex flex-col gap-2.5 w-full max-w-[240px] pt-2">
-                 
+
 
                             <button
                                 type="button"

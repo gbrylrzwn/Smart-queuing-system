@@ -524,7 +524,7 @@ const Navbar: React.FC = () => {
                                         <span>מרכז שליטה ראשי</span>
                                     </button>
                                 )}
-                                {user?.role !== 'SUPER_ADMIN' && (
+                               
                                     <button
                                         type="button"
                                         onClick={() => {
@@ -538,7 +538,7 @@ const Navbar: React.FC = () => {
                                         </svg>
                                         <span>עוזר חכם (AI)</span>
                                     </button>
-                                )}
+                                
                                 {user && biometricCap.supported && (
                                     <button
                                         type="button"
