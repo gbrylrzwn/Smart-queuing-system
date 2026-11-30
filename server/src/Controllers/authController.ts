@@ -7,7 +7,37 @@ import { NotificationService } from '../Services/notificationService';
 // זיכרון זמני לקודי אימות חד-פעמיים (טלפון -> קוד ותוקף)
 const otpStore = new Map<string, { code: string; name: string; expiresAt: number }>();
 
+// קוד אימות למחיקת חשבון: נשמר עם תוקף ומספר ניסיונות, לפי מזהה המשתמש
+const accountDeletionOtpStore = new Map<number, { code: string; expiresAt: number; attempts: number }>();
+const ACCOUNT_DELETION_OTP_TTL_MS = 10 * 60 * 1000;
+
 const normalizePhone = (raw: string): string => raw.replace(/[^0-9]/g, '');
+
+/**
+ * מנרמל מספר ישראלי לפורמט המקומי 05X שהספק הפעיל (SMS4FREE) שולח אליו,
+ * ומחזיר גם את הצורה הבינלאומית 972. מקבל 05X, 5X, 9725X ו-+972 05X.
+ */
+const normalizePhoneForSms = (raw: string): { local: string; international: string } | null => {
+  let digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return null;
+
+  if (digits.startsWith('00972')) {
+    digits = digits.slice(2);
+  }
+  if (digits.startsWith('972')) {
+    digits = digits.slice(3);
+  }
+  if (!digits.startsWith('0') && digits.startsWith('5') && digits.length === 9) {
+    digits = `0${digits}`;
+  }
+
+  if (!/^05\d{8}$/.test(digits)) return null;
+
+  return {
+    local: digits,
+    international: `972${digits.slice(1)}`,
+  };
+};
 
 export const sendOtp = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
@@ -263,7 +293,67 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
   }
 };
 
-export const deleteMyAccount = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+export const requestAccountDeletionOtp = async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
+  try {
+    const userId = Number((req as any).user?.userId || (req as any).user?.id);
+    if (!userId || isNaN(userId)) {
+      res.status(401).json({ error: 'משתמש לא מורשה במערכת.' });
+      return;
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, name: true, phone: true },
+    });
+    if (!user) {
+      res.status(404).json({ error: 'משתמש זה אינו קיים עוד במערכת.' });
+      return;
+    }
+
+    if (!user.phone || !String(user.phone).trim()) {
+      res.status(400).json({ error: 'לא נמצא מספר טלפון משויך לחשבון. לא ניתן לשלוח קוד אימות ב-SMS.' });
+      return;
+    }
+
+    const normalized = normalizePhoneForSms(user.phone);
+    if (!normalized) {
+      res.status(400).json({
+        error: 'מספר הטלפון המשויך לחשבון אינו בפורמט תקין (05X או 972). עדכן את המספר בהגדרות ונסה שוב.',
+      });
+      return;
+    }
+
+    const code = String(Math.floor(1000 + Math.random() * 9000));
+    accountDeletionOtpStore.set(userId, {
+      code,
+      attempts: 0,
+      expiresAt: Date.now() + ACCOUNT_DELETION_OTP_TTL_MS,
+    });
+
+    // הספק הפעיל מצפה למספר מקומי 05X (או 972, שמומר אצלו ל-05X)
+    const sent = await NotificationService.sendExternalMessage(
+      normalized.local,
+      `קוד האימות למחיקת החשבון ב-SmartQueue הוא: ${code}. הקוד תקף ל-10 דקות.`
+    );
+
+    if (!sent) {
+      accountDeletionOtpStore.delete(userId);
+      res.status(502).json({ error: 'שליחת קוד האימות ב-SMS נכשלה. נסה שוב מאוחר יותר.' });
+      return;
+    }
+
+    const maskedPhone = `***-***-${normalized.local.slice(-4)}`;
+    console.log(`OTP deletion SMS sent to ${normalized.international} (${normalized.local})`);
+    res.status(200).json({
+      message: `קוד אימות בן 4 ספרות נשלח ב-SMS למספר ${maskedPhone}. הקוד תקף ל-10 דקות.`,
+    });
+  } catch (error) {
+    console.error('requestAccountDeletionOtp failed:', error);
+    res.status(500).json({ error: 'שליחת קוד האימות ב-SMS נכשלה. נסה שוב מאוחר יותר.' });
+  }
+};
+
+export const deleteMyAccount = async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
   try {
     const parsedId = (req as any).user?.userId || (req as any).user?.id;
     const userId = Number(parsedId);
@@ -273,26 +363,214 @@ export const deleteMyAccount = async (req: Request, res: Response, next: NextFun
       return;
     }
 
+    const inputCode = String(req.body?.code || '').trim();
+    if (!/^\d{4}$/.test(inputCode)) {
+      res.status(400).json({ error: 'יש להזין קוד אימות בן 4 ספרות שנשלח ב-SMS.' });
+      return;
+    }
+
+    const otpRecord = accountDeletionOtpStore.get(userId);
+    if (!otpRecord || Date.now() > otpRecord.expiresAt) {
+      accountDeletionOtpStore.delete(userId);
+      res.status(400).json({ error: 'קוד האימות פג תוקף או שלא נשלח. אנא בקש קוד חדש.' });
+      return;
+    }
+
+    if (otpRecord.attempts >= 5) {
+      accountDeletionOtpStore.delete(userId);
+      res.status(429).json({ error: 'חרגת ממספר הניסיונות המותר. אנא בקש קוד אימות חדש.' });
+      return;
+    }
+
+    if (otpRecord.code !== inputCode) {
+      otpRecord.attempts += 1;
+      res.status(400).json({ error: 'קוד האימות שהוזן שגוי. אנא נסה שנית.' });
+      return;
+    }
+
     const userExists = await prisma.user.findUnique({ where: { id: userId } });
     if (!userExists) {
+      accountDeletionOtpStore.delete(userId);
       res.status(404).json({ error: 'משתמש זה אינו קיים עוד במערכת.' });
       return;
     }
 
     await prisma.$transaction(async (tx) => {
-      const business = await tx.business.findFirst({ where: { ownerId: userId } });
-      if (business) {
-        await tx.workingHours.deleteMany({ where: { businessId: business.id } });
-        await tx.service.deleteMany({ where: { businessId: business.id } });
-        await tx.appointment.deleteMany({ where: { businessId: business.id } });
-        await tx.business.delete({ where: { id: business.id } });
-      }
-      await tx.user.delete({ where: { id: userId } });
-    });
+      const ownedBusinesses = await tx.business.findMany({
+        where: { ownerId: userId },
+        select: { id: true },
+      });
+      const businessIds = ownedBusinesses.map((business) => business.id);
 
-    res.status(200).json({ message: 'החשבון והמידע נמחקו לצמיתות בהצלחה' });
+      const ownedServices = businessIds.length
+        ? await tx.service.findMany({
+            where: { businessId: { in: businessIds } },
+            select: { id: true },
+          })
+        : [];
+      const serviceIds = ownedServices.map((service) => service.id);
+
+      const ownedStaff = businessIds.length
+        ? await tx.staff.findMany({
+            where: { businessId: { in: businessIds } },
+            select: { id: true },
+          })
+        : [];
+      const staffIds = ownedStaff.map((member) => member.id);
+
+      const appointmentFilters = [
+        { clientId: userId },
+        ...(businessIds.length ? [{ businessId: { in: businessIds } }] : []),
+        ...(serviceIds.length ? [{ serviceId: { in: serviceIds } }] : []),
+        ...(staffIds.length ? [{ staffId: { in: staffIds } }] : []),
+      ];
+
+      const doomedAppointments = await tx.appointment.findMany({
+        where: { OR: appointmentFilters },
+        select: { id: true },
+      });
+      const appointmentIds = doomedAppointments.map((appointment) => appointment.id);
+
+      if (appointmentIds.length) {
+        await tx.review.deleteMany({ where: { appointmentId: { in: appointmentIds } } });
+      }
+      await tx.review.deleteMany({
+        where: {
+          OR: [
+            { clientId: userId },
+            ...(businessIds.length ? [{ businessId: { in: businessIds } }] : []),
+          ],
+        },
+      });
+
+      const txAny = tx as any;
+      if (typeof txAny.waitlist?.deleteMany === 'function') {
+        await txAny.waitlist.deleteMany({
+          where: {
+            OR: [
+              { clientId: userId },
+              ...(businessIds.length ? [{ businessId: { in: businessIds } }] : []),
+            ],
+          },
+        });
+      }
+
+      if (appointmentIds.length) {
+        await tx.appointment.deleteMany({ where: { id: { in: appointmentIds } } });
+      }
+
+      const doomedPackages = await tx.clientPackage.findMany({
+        where: {
+          OR: [
+            { clientId: userId },
+            ...(businessIds.length ? [{ businessId: { in: businessIds } }] : []),
+          ],
+        },
+        select: { id: true },
+      });
+      const packageIds = doomedPackages.map((pkg) => pkg.id);
+      if (packageIds.length) {
+        await tx.appointment.updateMany({
+          where: { clientPackageId: { in: packageIds } },
+          data: { clientPackageId: null },
+        });
+        await tx.clientPackage.deleteMany({ where: { id: { in: packageIds } } });
+      }
+
+      await tx.clientNote.deleteMany({
+        where: {
+          OR: [
+            { clientId: userId },
+            ...(businessIds.length ? [{ businessId: { in: businessIds } }] : []),
+          ],
+        },
+      });
+      await tx.signedForm.deleteMany({
+        where: {
+          OR: [
+            { clientId: userId },
+            ...(businessIds.length ? [{ businessId: { in: businessIds } }] : []),
+          ],
+        },
+      });
+      await tx.notification.deleteMany({ where: { userId } });
+      await tx.favorite.deleteMany({
+        where: {
+          OR: [
+            { userId },
+            ...(businessIds.length ? [{ businessId: { in: businessIds } }] : []),
+          ],
+        },
+      });
+      await tx.passkey.deleteMany({ where: { userId } });
+
+      if (businessIds.length) {
+        await tx.invoice.deleteMany({ where: { businessId: { in: businessIds } } });
+        await tx.platformPayment.deleteMany({ where: { businessId: { in: businessIds } } });
+        await tx.blockedTime.deleteMany({
+          where: {
+            OR: [
+              { businessId: { in: businessIds } },
+              ...(staffIds.length ? [{ staffId: { in: staffIds } }] : []),
+            ],
+          },
+        });
+
+        if (serviceIds.length) {
+          await tx.review.deleteMany({
+            where: { appointment: { serviceId: { in: serviceIds } } },
+          });
+          await tx.appointment.deleteMany({ where: { serviceId: { in: serviceIds } } });
+          await tx.clientPackage.updateMany({
+            where: { serviceId: { in: serviceIds } },
+            data: { serviceId: null },
+          });
+          await tx.servicePackage.updateMany({
+            where: { serviceId: { in: serviceIds } },
+            data: { serviceId: null },
+          });
+          for (const serviceId of serviceIds) {
+            await tx.service.update({
+              where: { id: serviceId },
+              data: { staff: { set: [] } },
+            });
+          }
+        }
+
+        await tx.clientPackage.updateMany({
+          where: { servicePackage: { businessId: { in: businessIds } } },
+          data: { servicePackageId: null },
+        });
+        await tx.servicePackage.deleteMany({ where: { businessId: { in: businessIds } } });
+
+        if (staffIds.length) {
+          await tx.appointment.updateMany({
+            where: { staffId: { in: staffIds } },
+            data: { staffId: null },
+          });
+          await tx.staffWorkingHours.deleteMany({ where: { staffId: { in: staffIds } } });
+          await tx.staffBreak.deleteMany({ where: { staffId: { in: staffIds } } });
+          await tx.staff.deleteMany({ where: { id: { in: staffIds } } });
+        }
+
+        await tx.service.deleteMany({ where: { businessId: { in: businessIds } } });
+        await tx.workingHours.deleteMany({ where: { businessId: { in: businessIds } } });
+        await tx.business.deleteMany({ where: { id: { in: businessIds } } });
+      }
+
+      await tx.staff.updateMany({
+        where: { userId },
+        data: { userId: null },
+      });
+
+      await tx.user.delete({ where: { id: userId } });
+    }, { timeout: 20000 });
+
+    accountDeletionOtpStore.delete(userId);
+    res.status(200).json({ message: 'החשבון והמידע נמחקו לצמיתות בהצלחה.' });
   } catch (error) {
-    next(error);
+    console.error('deleteMyAccount failed:', error);
+    res.status(500).json({ error: 'מחיקת החשבון נכשלה. הנתונים לא הוסרו. נסה שנית.' });
   }
 };
 

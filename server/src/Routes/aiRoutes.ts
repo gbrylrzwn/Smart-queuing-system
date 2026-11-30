@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
-import { AiAssistantController } from '../Controllers/aiAssistantController';
+import { askAiAssistant } from '../Controllers/aiAssistantController';
 
 const router = Router();
 
@@ -10,6 +10,6 @@ const aiLimiter = rateLimit({
   message: { error: 'שלחת שאלות רבות בזמן קצר. אנא המתן מספר דקות.' },
 });
 
-router.post('/assistant', aiLimiter, AiAssistantController.askAssistant);
+router.post('/assistant', aiLimiter, askAiAssistant);
 
 export default router;

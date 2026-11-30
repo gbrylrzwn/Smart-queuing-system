@@ -21,6 +21,8 @@ const UserProfile: React.FC = () => {
   const [smsCode, setSmsCode] = useState<string>('');
   const [isSendingSms, setIsSendingSms] = useState<boolean>(false);
   const [deletingAccount, setDeletingAccount] = useState<boolean>(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteNotice, setDeleteNotice] = useState<string | null>(null);
   const [confirmCancelBusiness, setConfirmCancelBusiness] = useState<boolean>(false);
   const [cancelingBusiness, setCancelingBusiness] = useState<boolean>(false);
 
@@ -63,31 +65,46 @@ const UserProfile: React.FC = () => {
     }
   };
 
+  const resetDeleteFlow = () => {
+    setDeleteStep('NONE');
+    setSmsCode('');
+    setDeleteError(null);
+    setDeleteNotice(null);
+  };
+
   const triggerSmsVerification = async () => {
     setIsSendingSms(true);
+    setDeleteError(null);
     try {
-      await new Promise((resolve) => setTimeout(resolve, 1200));
+      const response = await axiosClient.post('/auth/request-account-deletion-otp');
+      setDeleteNotice(response.data?.message || 'קוד אימות נשלח אליך ב-SMS.');
+      setSmsCode('');
       setDeleteStep('SMS_SENT');
-    } catch (err) {
-      alert('שגיאה בשליחת ה-SMS. נסה שנית.');
+    } catch (err: any) {
+      const message = err.response?.data?.error;
+      setDeleteError(typeof message === 'string' ? message : 'שליחת קוד האימות ב-SMS נכשלה. נסה שנית.');
     } finally {
       setIsSendingSms(false);
     }
   };
 
   const handleConfirmDeleteAccount = async () => {
-    if (smsCode !== '1234') {
-      alert('קוד ה-SMS שהזנת אינו תקין. אנא נסה שנית.');
+    if (!/^\d{4}$/.test(smsCode)) {
+      setDeleteError('יש להזין קוד אימות בן 4 ספרות.');
       return;
     }
 
     try {
       setDeletingAccount(true);
-      await axiosClient.delete('/auth/delete-my-account');
+      setDeleteError(null);
+      await axiosClient.delete('/auth/delete-my-account', { data: { code: smsCode } });
       logout();
-      navigate('/register');
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+      window.location.replace('/login');
     } catch (err: any) {
-      alert(err.response?.data?.error || 'נכשלנו במחיקת החשבון.');
+      const message = err.response?.data?.error;
+      setDeleteError(typeof message === 'string' ? message : 'מחיקת החשבון נכשלה. נסה שנית.');
     } finally {
       setDeletingAccount(false);
     }
@@ -175,6 +192,11 @@ const UserProfile: React.FC = () => {
 
           {/* אזור מחיקת חשבון (הועבר מהתפריט הצדדי להגדרות) */}
           <div className="mt-10 pt-6 border-t border-gray-100">
+            {deleteError && (
+              <div className="mb-3 p-3 rounded-2xl text-xs font-bold text-right border bg-red-50 text-red-600 border-red-100" dir="rtl">
+                {deleteError}
+              </div>
+            )}
             {deleteStep === 'NONE' && (
               <div className="flex items-center justify-between bg-red-50/50 p-4 rounded-2xl border border-red-100">
                 <div>
@@ -183,7 +205,10 @@ const UserProfile: React.FC = () => {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setDeleteStep('ACCOUNT_CONFIRM')}
+                  onClick={() => {
+                    setDeleteError(null);
+                    setDeleteStep('ACCOUNT_CONFIRM');
+                  }}
                   className="px-4 py-2 bg-white hover:bg-red-600 text-red-600 hover:text-white border border-red-200 rounded-xl text-xs font-bold transition-all shadow-2xs cursor-pointer whitespace-nowrap"
                 >
                   מחק חשבון
@@ -207,7 +232,7 @@ const UserProfile: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setDeleteStep('NONE')}
+                    onClick={resetDeleteFlow}
                     className="px-4 py-2 bg-white text-gray-600 border border-gray-200 font-bold text-xs rounded-xl hover:bg-gray-50 cursor-pointer"
                   >
                     ביטול
@@ -217,16 +242,20 @@ const UserProfile: React.FC = () => {
             )}
 
             {deleteStep === 'SMS_SENT' && (
-              <div className="p-4 bg-gray-50 rounded-2xl border border-gray-200 text-center">
-                <p className="text-xs font-bold text-emerald-600 mb-1">💬 קוד האימות נשלח בהצלחה!</p>
-                <p className="text-[10px] text-gray-400 mb-3">(לצורך בדיקה הזן: <span className="font-bold">1234</span>)</p>
+              <div className="p-4 bg-gray-50 rounded-2xl border border-gray-200 text-center" dir="rtl">
+                <p className="text-xs font-bold text-emerald-600 mb-1">קוד האימות נשלח בהצלחה</p>
+                <p className="text-[11px] text-gray-500 mb-3 leading-relaxed">{deleteNotice || 'הזן את 4 הספרות שקיבלת ב-SMS.'}</p>
                 
                 <input
                   type="text"
+                  inputMode="numeric"
                   maxLength={4}
                   placeholder="הזן 4 ספרות..."
                   value={smsCode}
-                  onChange={(e) => setSmsCode(e.target.value)}
+                  onChange={(e) => {
+                    setDeleteError(null);
+                    setSmsCode(e.target.value.replace(/\D/g, '').slice(0, 4));
+                  }}
                   className="w-40 text-center px-4 py-2 border border-gray-200 rounded-xl text-sm font-bold bg-white focus:outline-none focus:ring-2 focus:ring-red-500 mb-3 tracking-widest mx-auto block"
                 />
                 
@@ -243,7 +272,7 @@ const UserProfile: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setDeleteStep('NONE')}
+                    onClick={resetDeleteFlow}
                     className="px-4 py-2 bg-white text-gray-600 border border-gray-200 font-bold text-xs rounded-xl hover:bg-gray-50 cursor-pointer"
                   >
                     ביטול
