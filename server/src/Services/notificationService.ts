@@ -24,10 +24,19 @@ export class NotificationService {
   public static async sendExternalMessage(phone: string, text: string): Promise<boolean> {
     if (!phone || !text.trim()) return false;
 
-    const digitsOnly = phone.replace(/[^0-9]/g, '');
-    if (digitsOnly.length < 9) return false;
-
-    const localPhone = digitsOnly.startsWith('972') ? `0${digitsOnly.slice(3)}` : digitsOnly;
+    // SMS4FREE מקבל 05X, 9725X ו-+9725X, ומנרמל בעצמו לפורמט מקומי.
+    // 9725XXXXXXXX הופך ל-05XXXXXXXX. אם כבר יש 0 אחרי 972 (97205…) אסור להוסיף 0 נוסף — אחרת יוצא 005… והספק דוחה את הנמען.
+    let localPhone = phone.replace(/[^0-9]/g, '');
+    if (localPhone.startsWith('00972')) {
+      localPhone = localPhone.slice(2);
+    }
+    if (localPhone.startsWith('972')) {
+      localPhone = localPhone.slice(3);
+    }
+    if (!localPhone.startsWith('0') && localPhone.startsWith('5') && localPhone.length === 9) {
+      localPhone = `0${localPhone}`;
+    }
+    if (localPhone.length < 9) return false;
     const senderName = process.env.SMS4FREE_SENDER || process.env.SMS_SENDER_NAME || 'SmartQueue';
 
     const apiKey = process.env.SMS4FREE_API_KEY;
@@ -70,8 +79,8 @@ export class NotificationService {
   }
 
 
-  private static async sendEmailMessage(toEmail: string, subject: string, text: string): Promise<void> {
-    if (!toEmail) return;
+  private static async sendEmailMessage(toEmail: string, subject: string, text: string): Promise<boolean> {
+    if (!toEmail) return false;
 
     const smtpHost = process.env.SMTP_HOST;
     const smtpUser = process.env.SMTP_USER;
@@ -79,7 +88,7 @@ export class NotificationService {
 
     if (!smtpHost || !smtpUser || !smtpPass) {
       console.log(`📧 [הדמיית אימייל אל ${toEmail}] | נושא: ${subject}\n   תוכן: ${text}`);
-      return;
+      return false;
     }
 
     try {
@@ -97,9 +106,16 @@ export class NotificationService {
         text,
       });
       console.log(`✅ [אימייל נשלח בהצלחה אל ${toEmail}]`);
+      return true;
     } catch (err) {
       console.error('❌ שגיאה בשליחת אימייל:', err);
+      return false;
     }
+  }
+
+  /** שליחת אימייל ישירה (למשל קוד אימות). true רק כשההודעה נמסרה בפועל. */
+  public static async sendUserEmail(toEmail: string, subject: string, text: string): Promise<boolean> {
+    return this.sendEmailMessage(toEmail, subject, text);
   }
   public static async notifyUser(params: {
     userId: number;

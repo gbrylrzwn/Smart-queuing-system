@@ -13,30 +13,10 @@ const ACCOUNT_DELETION_OTP_TTL_MS = 10 * 60 * 1000;
 
 const normalizePhone = (raw: string): string => raw.replace(/[^0-9]/g, '');
 
-/**
- * מנרמל מספר ישראלי לפורמט המקומי 05X שהספק הפעיל (SMS4FREE) שולח אליו,
- * ומחזיר גם את הצורה הבינלאומית 972. מקבל 05X, 5X, 9725X ו-+972 05X.
- */
-const normalizePhoneForSms = (raw: string): { local: string; international: string } | null => {
-  let digits = String(raw || '').replace(/\D/g, '');
-  if (!digits) return null;
-
-  if (digits.startsWith('00972')) {
-    digits = digits.slice(2);
-  }
-  if (digits.startsWith('972')) {
-    digits = digits.slice(3);
-  }
-  if (!digits.startsWith('0') && digits.startsWith('5') && digits.length === 9) {
-    digits = `0${digits}`;
-  }
-
-  if (!/^05\d{8}$/.test(digits)) return null;
-
-  return {
-    local: digits,
-    international: `972${digits.slice(1)}`,
-  };
+const maskEmailAddress = (email: string): string => {
+  const [local, domain] = email.split('@');
+  if (!local || !domain) return email;
+  return `${local.slice(0, 1)}***@${domain}`;
 };
 
 export const sendOtp = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -303,23 +283,10 @@ export const requestAccountDeletionOtp = async (req: Request, res: Response, _ne
 
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, name: true, phone: true },
+      select: { id: true, name: true, phone: true, email: true },
     });
     if (!user) {
       res.status(404).json({ error: 'משתמש זה אינו קיים עוד במערכת.' });
-      return;
-    }
-
-    if (!user.phone || !String(user.phone).trim()) {
-      res.status(400).json({ error: 'לא נמצא מספר טלפון משויך לחשבון. לא ניתן לשלוח קוד אימות ב-SMS.' });
-      return;
-    }
-
-    const normalized = normalizePhoneForSms(user.phone);
-    if (!normalized) {
-      res.status(400).json({
-        error: 'מספר הטלפון המשויך לחשבון אינו בפורמט תקין (05X או 972). עדכן את המספר בהגדרות ונסה שוב.',
-      });
       return;
     }
 
@@ -330,26 +297,51 @@ export const requestAccountDeletionOtp = async (req: Request, res: Response, _ne
       expiresAt: Date.now() + ACCOUNT_DELETION_OTP_TTL_MS,
     });
 
-    // הספק הפעיל מצפה למספר מקומי 05X (או 972, שמומר אצלו ל-05X)
-    const sent = await NotificationService.sendExternalMessage(
-      normalized.local,
-      `קוד האימות למחיקת החשבון ב-SmartQueue הוא: ${code}. הקוד תקף ל-10 דקות.`
-    );
+    const otpText = `קוד האימות למחיקת החשבון ב-SmartQueue הוא: ${code}. הקוד תקף ל-10 דקות.`;
 
-    if (!sent) {
-      accountDeletionOtpStore.delete(userId);
-      res.status(502).json({ error: 'שליחת קוד האימות ב-SMS נכשלה. נסה שוב מאוחר יותר.' });
+    // אותו מסלול כמו קוד ההרשמה ואיפוס הסיסמה: המספר נמסר כפי שנשמר,
+    // ו-sendExternalMessage ממיר 972 ל-05X. false = אין הרשאות SMS4FREE או שהספק דחה.
+    const smsSent = await NotificationService.sendExternalMessage(user.phone, otpText);
+
+    if (smsSent) {
+      const tail = user.phone.replace(/\D/g, '').slice(-4);
+      const maskedPhone = tail ? `***-***-${tail}` : 'הרשום בחשבון';
+      res.status(200).json({
+        message: `קוד אימות בן 4 ספרות נשלח ב-SMS למספר ${maskedPhone}. הקוד תקף ל-10 דקות.`,
+      });
       return;
     }
 
-    const maskedPhone = `***-***-${normalized.local.slice(-4)}`;
-    console.log(`OTP deletion SMS sent to ${normalized.international} (${normalized.local})`);
+    const email = String(user.email || '').trim();
+    if (!email) {
+      accountDeletionOtpStore.delete(userId);
+      res.status(502).json({
+        error: 'שליחת קוד האימות ב-SMS נכשלה, ולא נמצאה כתובת אימייל רשומה בחשבון.',
+      });
+      return;
+    }
+
+    const emailSent = await NotificationService.sendUserEmail(
+      email,
+      'קוד אימות למחיקת חשבון ב-SmartQueue',
+      `שלום ${user.name || ''},\n${otpText}\nאם לא ביקשת למחוק את החשבון, התעלם מהודעה זו.`
+    );
+
+    if (!emailSent) {
+      accountDeletionOtpStore.delete(userId);
+      res.status(502).json({
+        error: 'שליחת קוד האימות ב-SMS ובאימייל נכשלה. נסה שנית.',
+      });
+      return;
+    }
+
+    const maskedEmail = maskEmailAddress(email);
     res.status(200).json({
-      message: `קוד אימות בן 4 ספרות נשלח ב-SMS למספר ${maskedPhone}. הקוד תקף ל-10 דקות.`,
+      message: `לא ניתן היה לשלוח את הקוד ב-SMS, ולכן קוד אימות בן 4 ספרות נשלח לכתובת האימייל הרשומה (${maskedEmail}). הקוד תקף ל-10 דקות.`,
     });
   } catch (error) {
     console.error('requestAccountDeletionOtp failed:', error);
-    res.status(500).json({ error: 'שליחת קוד האימות ב-SMS נכשלה. נסה שוב מאוחר יותר.' });
+    res.status(500).json({ error: 'שליחת קוד האימות נכשלה. נסה שנית.' });
   }
 };
 
@@ -365,7 +357,7 @@ export const deleteMyAccount = async (req: Request, res: Response, _next: NextFu
 
     const inputCode = String(req.body?.code || '').trim();
     if (!/^\d{4}$/.test(inputCode)) {
-      res.status(400).json({ error: 'יש להזין קוד אימות בן 4 ספרות שנשלח ב-SMS.' });
+      res.status(400).json({ error: 'יש להזין קוד אימות בן 4 ספרות שנשלח אליך ב-SMS או באימייל.' });
       return;
     }
 
