@@ -718,16 +718,39 @@ const BusinessProfile: React.FC = () => {
                                         const currentHour = now.getHours();
                                         const currentMinute = now.getMinutes();
 
+                                        const minAdvanceMinutes = Number(business?.minAdvanceMinutes || 0);
                                         const isSlotPast = (slotTime: string) => {
                                             if (!isToday) return false;
                                             const [slotH, slotM] = slotTime.split(':').map(Number);
                                             return slotH < currentHour || (slotH === currentHour && slotM <= currentMinute);
                                         };
+                                        const isSlotTooSoon = (slotTime: string) => {
+                                            if (minAdvanceMinutes <= 0 || !selectedDate) return false;
+                                            const [year, month, day] = selectedDate.split('-').map(Number);
+                                            const [slotH, slotM] = slotTime.split(':').map(Number);
+                                            const start = new Date(year, month - 1, day, slotH, slotM, 0, 0);
+                                            return start.getTime() < Date.now() + minAdvanceMinutes * 60 * 1000;
+                                        };
+                                        const isSlotHidden = (slotTime: string) => isSlotPast(slotTime) || isSlotTooSoon(slotTime);
 
                                         // 🔥 סינון מקדים של המערכים כדי לבדוק אם נשארו תורים עתידיים בכל קטגוריה
-                                        const activeMorning = categorizedSlots.morning.filter((slot: string) => !isSlotPast(slot));
-                                        const activeAfternoon = categorizedSlots.afternoon.filter((slot: string) => !isSlotPast(slot));
-                                        const activeEvening = categorizedSlots.evening.filter((slot: string) => !isSlotPast(slot));
+                                        const activeMorning = categorizedSlots.morning.filter((slot: string) => !isSlotHidden(slot));
+                                        const activeAfternoon = categorizedSlots.afternoon.filter((slot: string) => !isSlotHidden(slot));
+                                        const activeEvening = categorizedSlots.evening.filter((slot: string) => !isSlotHidden(slot));
+
+                                        if (
+                                            minAdvanceMinutes > 0 &&
+                                            activeMorning.length === 0 &&
+                                            activeAfternoon.length === 0 &&
+                                            activeEvening.length === 0 &&
+                                            availableSlots.some((slot: string) => isSlotTooSoon(slot))
+                                        ) {
+                                            return (
+                                                <div className="text-center py-8 bg-amber-50 rounded-2xl border border-amber-100 w-full p-6 text-xs font-bold text-amber-800">
+                                                    אין משבצות פנויות שעומדות במדיניות זמן המינימום מראש של העסק.
+                                                </div>
+                                            );
+                                        }
 
                                         return (
                                             <>

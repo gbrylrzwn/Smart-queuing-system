@@ -301,6 +301,31 @@ const Home: React.FC = () => {
   }, [user, navigate]);
 
   useEffect(() => {
+    const roleStr = user?.role as unknown as string;
+    if (!user || roleStr === 'OWNER' || roleStr === 'BUSINESS_OWNER' || roleStr === 'SUPER_ADMIN') return;
+
+    const timerId = window.setInterval(async () => {
+      try {
+        const ordersRes = await axiosClient.get('/appointments/my-orders');
+        const allOrders: any[] = ordersRes.data.appointments || [];
+        const now = new Date();
+        const activeCount = allOrders.filter((app) => {
+          if (app.status !== 'CONFIRMED' && app.status !== 'PENDING') return false;
+          const appEnd = new Date(app.date);
+          const [endH, endM] = (app.endTime || '23:59').split(':').map(Number);
+          appEnd.setHours(endH, endM, 0, 0);
+          return appEnd > now;
+        }).length;
+        setActiveAppointmentsCount(activeCount);
+      } catch {
+        // רענון שקט של מונה התורים, בלי מסך טעינה
+      }
+    }, 20000);
+
+    return () => window.clearInterval(timerId);
+  }, [user]);
+
+  useEffect(() => {
     if (loading || businesses.length === 0 || autoLocationAppliedRef.current) return;
     if (businesses.length === 1 || !navigator.geolocation) {
       autoLocationAppliedRef.current = true;

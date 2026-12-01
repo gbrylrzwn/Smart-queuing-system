@@ -17,9 +17,10 @@ export class BusinessController {
       const businessId = Number(req.params.id);
       const { name, price, durationMinutes } = req.body;
       const ownerId = Number((req as any).user?.userId);
+      const minutes = Math.round(Number(durationMinutes));
 
-      if (!name || !price || !durationMinutes) {
-        res.status(400).json({ error: 'All fields are required: name, price, and durationMinutes.' });
+      if (!name || !price || !Number.isFinite(minutes) || minutes < 5 || minutes > 480) {
+        res.status(400).json({ error: 'יש להזין שם, מחיר ומשך שירות בין 5 ל-480 דקות.' });
         return;
       }
 
@@ -33,7 +34,7 @@ export class BusinessController {
         data: {
           name,
           price: Number(price),
-          durationMinutes: Number(durationMinutes),
+          durationMinutes: minutes,
           businessId
         }
       });
@@ -276,7 +277,7 @@ export class BusinessController {
   public static async updateBusiness(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
-      const { name, category, address, imageUrl, cancellationHours, reminderLeadHours } = req.body;
+      const { name, category, address, imageUrl, cancellationHours, reminderLeadHours, smartBiEnabled, maxNoShowsAllowed, flashDiscountPercent, minAdvanceMinutes } = req.body;
 
       if (!ownerId || isNaN(ownerId)) {
         res.status(401).json({ error: 'Unauthorized. Missing authentication token.' });
@@ -310,8 +311,27 @@ export class BusinessController {
       }
 
       const leadHours = Number(reminderLeadHours);
-      if ([1, 2, 3, 24].includes(leadHours)) {
+      if ([1, 2, 3].includes(leadHours)) {
         dataToUpdate.reminderLeadHours = leadHours;
+      }
+
+      if (typeof smartBiEnabled === 'boolean') {
+        dataToUpdate.smartBiEnabled = smartBiEnabled;
+      }
+
+      const noShowLimit = Number(maxNoShowsAllowed);
+      if ([1, 2, 3, 5].includes(noShowLimit)) {
+        dataToUpdate.maxNoShowsAllowed = noShowLimit;
+      }
+
+      const flashDiscount = Number(flashDiscountPercent);
+      if ([0, 10, 15, 20, 25].includes(flashDiscount)) {
+        dataToUpdate.flashDiscountPercent = flashDiscount;
+      }
+
+      const advanceMinutes = Number(minAdvanceMinutes);
+      if ([0, 30, 60, 120, 180].includes(advanceMinutes)) {
+        dataToUpdate.minAdvanceMinutes = advanceMinutes;
       }
 
       const updatedBusiness = await prisma.business.update({
@@ -533,12 +553,18 @@ export class BusinessController {
         return;
       }
 
+      const nextDuration = durationMinutes !== undefined ? Math.round(Number(durationMinutes)) : service.durationMinutes;
+      if (!Number.isFinite(nextDuration) || nextDuration < 5 || nextDuration > 480) {
+        res.status(400).json({ error: 'משך השירות חייב להיות בין 5 ל-480 דקות.' });
+        return;
+      }
+
       const updated = await prisma.service.update({
         where: { id: serviceId },
         data: {
           name: name || service.name,
           price: price !== undefined ? Number(price) : service.price,
-          durationMinutes: durationMinutes !== undefined ? Number(durationMinutes) : service.durationMinutes
+          durationMinutes: nextDuration
         }
       });
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
@@ -70,11 +70,6 @@ const HebrewClosureDateField: React.FC<{ value: string; onChange: (isoDate: stri
     );
 };
 
-const hasRealClientEmail = (client: { email?: string | null } | null | undefined) => {
-    const email = String(client?.email || '').trim();
-    return email.length > 0 && !email.endsWith('@manual.smartqueue.local');
-};
-
 const appointmentHasStarted = (app: { date: string | Date; startTime?: string }, nowMs: number) => {
     const start = new Date(app.date);
     const [hour, minute] = String(app.startTime || '00:00').split(':').map(Number);
@@ -91,8 +86,9 @@ const Dashboard: React.FC = () => {
     const [loading, setLoading] = useState<boolean>(true);
     const [error, setError] = useState<string | null>(null);
     const [waitlist, setWaitlist] = useState<any[]>([]);
+    const dashboardLoadedRef = useRef(false);
 
-    const [shareApp, setShareApp] = useState<any | null>(null);
+    const [showInviteMenu, setShowInviteMenu] = useState<boolean>(false);
     const [nowTick, setNowTick] = useState<number>(() => Date.now());
     useEffect(() => {
         const timerId = window.setInterval(() => setNowTick(Date.now()), 30000);
@@ -115,6 +111,68 @@ const Dashboard: React.FC = () => {
     const chooseCalendarSystem = (mode: CalendarSystem) => {
         setCalendarSystem(mode);
         saveCalendarSystem(mode);
+    };
+
+    const ordersQueryForView = () => {
+        let queryStr = `date=${selectedDate}`;
+        if (calendarView === 'WEEK') {
+            const base = new Date(selectedDate);
+            const dayOfWeek = base.getDay();
+            const start = new Date(base);
+            start.setDate(base.getDate() - dayOfWeek);
+            const end = new Date(start);
+            end.setDate(start.getDate() + 6);
+            queryStr = `startDate=${start.toISOString().split('T')[0]}&endDate=${end.toISOString().split('T')[0]}`;
+        } else if (calendarView === 'MONTH') {
+            const base = new Date(selectedDate);
+            const start = new Date(base.getFullYear(), base.getMonth(), 1);
+            const end = new Date(base.getFullYear(), base.getMonth() + 1, 0);
+            queryStr = `startDate=${start.toISOString().split('T')[0]}&endDate=${end.toISOString().split('T')[0]}`;
+        }
+        return queryStr;
+    };
+
+    const refreshAppointmentsQuietly = async () => {
+        try {
+            const appRes = await axiosClient.get(`/appointments/business-orders?${ordersQueryForView()}`);
+            if (appRes.data) {
+                setAppointments(appRes.data.appointments || []);
+                setWaitlist(appRes.data.waitlist || []);
+            }
+        } catch {
+            // רענון שקט של היומן בלי מסך טעינה
+        }
+    };
+
+    const bookingInviteText = () => {
+        const smartUrl = myBusiness?.id ? `${window.location.origin}/business/${myBusiness.id}` : window.location.origin;
+        return `היי! מוזמנים לקבוע תור אונליין בקליק אחד אצל ${myBusiness?.name || 'העסק'}:\n${smartUrl}`;
+    };
+
+    const shareInviteByWhatsApp = () => {
+        const waLink = ['https:/', 'wa.me', `?text=${encodeURIComponent(bookingInviteText())}`].join('/');
+        window.open(waLink, '_blank', 'noopener,noreferrer');
+        setShowInviteMenu(false);
+    };
+
+    const shareInviteBySms = () => {
+        const msg = bookingInviteText();
+        const ua = navigator.userAgent || '';
+        const isMobile = /iPhone|iPad|iPod|Android/i.test(ua);
+        const isIOS = /iPhone|iPad|iPod/i.test(ua);
+        if (isMobile) {
+            const sep = isIOS ? '&' : '?';
+            window.location.href = `sms:${sep}body=${encodeURIComponent(msg)}`;
+        } else {
+            window.location.href = `sms:?&body=${encodeURIComponent(msg)}`;
+        }
+        setShowInviteMenu(false);
+    };
+
+    const shareInviteByEmail = () => {
+        const subject = `הזמנה לקביעת תור ב-${myBusiness?.name || 'העסק'}`;
+        window.location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(bookingInviteText())}`;
+        setShowInviteMenu(false);
     };
 
     const [staffName, setStaffName] = useState<string>('');
@@ -208,12 +266,16 @@ const Dashboard: React.FC = () => {
                 const now = new Date();
                 const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
-                const validSlots = manualDate === todayStr
-                    ? rawSlots.filter((slot) => {
-                        const [sH, sM] = slot.split(':').map(Number);
-                        return sH > now.getHours() || (sH === now.getHours() && sM > now.getMinutes());
-                    })
-                    : rawSlots;
+                const minAdvance = Number(myBusiness?.minAdvanceMinutes || 0);
+                const earliest = now.getTime() + Math.max(minAdvance, 0) * 60 * 1000;
+                const validSlots = rawSlots.filter((slot) => {
+                    const [sH, sM] = slot.split(':').map(Number);
+                    const [y, mo, d] = manualDate.split('-').map(Number);
+                    const start = new Date(y, mo - 1, d, sH, sM, 0, 0);
+                    if (start.getTime() < earliest) return false;
+                    if (manualDate !== todayStr) return true;
+                    return sH > now.getHours() || (sH === now.getHours() && sM > now.getMinutes());
+                });
 
                 setManualSlots(validSlots);
 
@@ -248,7 +310,7 @@ const Dashboard: React.FC = () => {
             setManualPhone('');
             setManualServiceIds([]);
             setManualSlot('');
-            window.location.reload();
+            await refreshAppointmentsQuietly();
         } catch (err: any) {
             alert(err.response?.data?.error || 'נכשלנו בשריון התור הידני.');
         } finally {
@@ -375,40 +437,10 @@ const Dashboard: React.FC = () => {
             if (myBusiness?.id) await fetchBlockedTimes(myBusiness.id);
         }
     };
-    const appointmentShareText = (app: any) => {
-        const when = new Date(app.date);
-        const formattedDate = `${String(when.getDate()).padStart(2, '0')}.${String(when.getMonth() + 1).padStart(2, '0')}.${when.getFullYear()}`;
-        const link = myBusiness?.id ? `${window.location.origin}/business/${myBusiness.id}` : window.location.origin;
-        return `שלום ${app.client?.name || ''}, פרטי התור שלך ב-${myBusiness?.name || 'העסק'}: ${app.service?.name || 'טיפול'} בתאריך ${formattedDate} בשעה ${app.startTime}.\nלצפייה בקביעת תורים: ${link}`;
-    };
-
-    const shareAppointmentBySms = (app: any) => {
-        const phone = String(app.client?.phone || '').replace(/[^\d+]/g, '');
-        window.location.href = `sms:${phone}?&body=${encodeURIComponent(appointmentShareText(app))}`;
-        setShareApp(null);
-    };
-
-    const shareAppointmentByWhatsApp = (app: any) => {
-        const rawPhone = String(app.client?.phone || '').replace(/\D/g, '');
-        const intlPhone = rawPhone.startsWith('0') ? `972${rawPhone.slice(1)}` : rawPhone;
-        const waBase = 'https://' + 'wa.me/';
-        window.open(`${waBase}${intlPhone}?text=${encodeURIComponent(appointmentShareText(app))}`, '_blank', 'noopener,noreferrer');
-        setShareApp(null);
-    };
-
-    const shareAppointmentByEmail = (app: any) => {
-        const email = String(app.client?.email || '');
-        const subject = `פרטי התור שלך ב-${myBusiness?.name || 'העסק'}`;
-        window.location.href = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(appointmentShareText(app))}`;
-        setShareApp(null);
-    };
-
-
-
     useEffect(() => {
         const fetchDashboardData = async () => {
             try {
-                setLoading(true);
+                if (!dashboardLoadedRef.current) setLoading(true);
                 setError(null);
 
                 try {
@@ -420,22 +452,7 @@ const Dashboard: React.FC = () => {
                 }
 
                 try {
-                    let queryStr = `date=${selectedDate}`;
-                    if (calendarView === 'WEEK') {
-                        const base = new Date(selectedDate);
-                        const dayOfWeek = base.getDay();
-                        const start = new Date(base);
-                        start.setDate(base.getDate() - dayOfWeek);
-                        const end = new Date(start);
-                        end.setDate(start.getDate() + 6);
-                        queryStr = `startDate=${start.toISOString().split('T')[0]}&endDate=${end.toISOString().split('T')[0]}`;
-                    } else if (calendarView === 'MONTH') {
-                        const base = new Date(selectedDate);
-                        const start = new Date(base.getFullYear(), base.getMonth(), 1);
-                        const end = new Date(base.getFullYear(), base.getMonth() + 1, 0);
-                        queryStr = `startDate=${start.toISOString().split('T')[0]}&endDate=${end.toISOString().split('T')[0]}`;
-                    }
-                    const appRes = await axiosClient.get(`/appointments/business-orders?${queryStr}`);
+                    const appRes = await axiosClient.get(`/appointments/business-orders?${ordersQueryForView()}`);
 
                     if (appRes.data) {
                         setAppointments(appRes.data.appointments || []);
@@ -450,37 +467,15 @@ const Dashboard: React.FC = () => {
             } catch (err: any) {
                 setError('נכשלנו בטעינת נתוני לוח הבקרה. אנא רענן את העמוד.');
             } finally {
+                dashboardLoadedRef.current = true;
                 setLoading(false);
             }
         };
 
         fetchDashboardData();
 
-        const refreshTimer = window.setInterval(async () => {
-            try {
-                let queryStr = `date=${selectedDate}`;
-                if (calendarView === 'WEEK') {
-                    const base = new Date(selectedDate);
-                    const dayOfWeek = base.getDay();
-                    const start = new Date(base);
-                    start.setDate(base.getDate() - dayOfWeek);
-                    const end = new Date(start);
-                    end.setDate(start.getDate() + 6);
-                    queryStr = `startDate=${start.toISOString().split('T')[0]}&endDate=${end.toISOString().split('T')[0]}`;
-                } else if (calendarView === 'MONTH') {
-                    const base = new Date(selectedDate);
-                    const start = new Date(base.getFullYear(), base.getMonth(), 1);
-                    const end = new Date(base.getFullYear(), base.getMonth() + 1, 0);
-                    queryStr = `startDate=${start.toISOString().split('T')[0]}&endDate=${end.toISOString().split('T')[0]}`;
-                }
-                const appRes = await axiosClient.get(`/appointments/business-orders?${queryStr}`);
-                if (appRes.data) {
-                    setAppointments(appRes.data.appointments || []);
-                    setWaitlist(appRes.data.waitlist || []);
-                }
-            } catch {
-                // רענון שקט של היומן ורשימת ההמתנה
-            }
+        const refreshTimer = window.setInterval(() => {
+            refreshAppointmentsQuietly();
         }, 20000);
         return () => window.clearInterval(refreshTimer);
     }, [selectedDate, calendarView]);
@@ -690,46 +685,22 @@ const Dashboard: React.FC = () => {
 
                             {myBusiness && (
                                 <>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            const smartUrl = `${window.location.origin}/business/${myBusiness.id}`;
-                                            const msg = `היי! מוזמנים לקבוע תור אונליין בקליק אחד אצל ${myBusiness.name}:\n${smartUrl}`;
-                                            const waLink = ['https:/', 'wa.me', `?text=${encodeURIComponent(msg)}`].join('/');
-                                            window.open(waLink, '_blank', 'noopener,noreferrer');
-                                        }}
-                                        className="px-3 py-2 rounded-xl text-xs font-black bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition-all cursor-pointer"
-                                    >
-                                        📲 וואטסאפ
-                                    </button>
-
-                                    <button
-                                        type="button"
-                                        onClick={async () => {
-                                            const smartUrl = `${window.location.origin}/business/${myBusiness.id}`;
-                                            const msg = `היי! מוזמנים לקבוע תור אונליין בקליק אחד אצל ${myBusiness.name}: ${smartUrl}`;
-                                            const ua = navigator.userAgent || '';
-                                            const isMobile = /iPhone|iPad|iPod|Android/i.test(ua);
-                                            const isIOS = /iPhone|iPad|iPod/i.test(ua);
-
-                                            if (isMobile) {
-                                                const sep = isIOS ? '&' : '?';
-                                                window.location.href = `sms:${sep}body=${encodeURIComponent(msg)}`;
-                                                return;
-                                            }
-
-                                            try {
-                                                await navigator.clipboard.writeText(msg);
-                                                alert('הקישור וההזמנה הועתקו ללוח בהצלחה! כעת ניתן להדביק ולשלוח בכל מקום.');
-                                            } catch {
-                                                alert(`העתק את הקישור לשיתוף:\n${smartUrl}`);
-                                            }
-                                        }}
-                                        className="px-3 py-2 rounded-xl text-xs font-black bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 transition-all cursor-pointer"
-                                    >
-                                        💬 SMS / העתק הזמנה
-                                    </button>
-
+                                    <div className="relative">
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowInviteMenu((open) => !open)}
+                                            className="px-3 py-2 rounded-xl text-xs font-black bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition-all cursor-pointer"
+                                        >
+                                            שתף הזמנת תור
+                                        </button>
+                                        {showInviteMenu && (
+                                            <div className="absolute left-0 top-full mt-2 z-40 w-44 bg-white border border-gray-100 rounded-2xl shadow-xl p-1.5 space-y-1 text-right">
+                                                <button type="button" onClick={shareInviteByWhatsApp} className="w-full px-3 py-2 rounded-xl text-xs font-black text-emerald-700 bg-emerald-50 hover:bg-emerald-100 cursor-pointer">וואטסאפ</button>
+                                                <button type="button" onClick={shareInviteBySms} className="w-full px-3 py-2 rounded-xl text-xs font-black text-sky-700 bg-sky-50 hover:bg-sky-100 cursor-pointer">מסרון</button>
+                                                <button type="button" onClick={shareInviteByEmail} className="w-full px-3 py-2 rounded-xl text-xs font-black text-blue-700 bg-blue-50 hover:bg-blue-100 cursor-pointer">דואר אלקטרוני</button>
+                                            </div>
+                                        )}
+                                    </div>
 
                                     <button
                                         type="button"
@@ -779,12 +750,12 @@ const Dashboard: React.FC = () => {
                                                 reader.onloadend = async () => {
                                                     const base64String = reader.result as string;
                                                     try {
-                                                        await axiosClient.put('/business/update-my-business', {
+                                                        const res = await axiosClient.put('/business/update-my-business', {
                                                             ...myBusiness,
                                                             imageUrl: base64String
                                                         });
+                                                        setMyBusiness((prev: any) => prev ? { ...prev, imageUrl: res.data?.business?.imageUrl || base64String } : prev);
                                                         alert('תמונת העסק עודכנה בהצלחה!');
-                                                        window.location.reload();
                                                     } catch (err) {
                                                         alert('נכשלנו בשמירת התמונה בשרת.');
                                                     }
@@ -812,8 +783,8 @@ const Dashboard: React.FC = () => {
                                                         ...myBusiness,
                                                         imageUrl: ""
                                                     });
+                                                    setMyBusiness((prev: any) => prev ? { ...prev, imageUrl: '' } : prev);
                                                     alert('תמונת העסק נמחקה בהצלחה!');
-                                                    window.location.reload();
                                                 } catch (err) {
                                                     alert('נכשלנו במחיקת התמונה מהשרת.');
                                                 }
@@ -862,7 +833,7 @@ const Dashboard: React.FC = () => {
                                 <span className="block text-[11px] text-gray-400">התזכורת נשלחת לבד. כאן בוחרים כמה זמן מראש</span>
                             </div>
                             <select
-                                value={myBusiness.reminderLeadHours ?? 2}
+                                value={[1, 2, 3].includes(Number(myBusiness.reminderLeadHours)) ? myBusiness.reminderLeadHours : 2}
                                 onChange={async (e) => {
                                     const reminderLeadHours = Number(e.target.value);
                                     try {
@@ -881,7 +852,35 @@ const Dashboard: React.FC = () => {
                                 <option value={1}>שעה לפני התור</option>
                                 <option value={2}>שעתיים לפני התור</option>
                                 <option value={3}>3 שעות לפני התור</option>
-                                <option value={24}>24 שעות לפני התור</option>
+                            </select>
+                        </div>
+                        <div className="mt-3 pt-3 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
+                            <div>
+                                <span className="block text-xs font-black text-gray-800">מדיניות זמן מינימום מראש לקביעת תור</span>
+                                <span className="block text-[11px] text-gray-400">משבצות שקרובות מדי לזמן הנוכחי לא יוצגו ללקוחות</span>
+                            </div>
+                            <select
+                                value={[0, 30, 60, 120, 180].includes(Number(myBusiness.minAdvanceMinutes)) ? myBusiness.minAdvanceMinutes : 0}
+                                onChange={async (e) => {
+                                    const minAdvanceMinutes = Number(e.target.value);
+                                    try {
+                                        await axiosClient.put('/business/update-my-business', {
+                                            ...myBusiness,
+                                            minAdvanceMinutes,
+                                        });
+                                        setMyBusiness({ ...myBusiness, minAdvanceMinutes });
+                                        alert('מדיניות זמן המינימום מראש עודכנה.');
+                                    } catch {
+                                        alert('נכשלנו בעדכון מדיניות זמן המינימום.');
+                                    }
+                                }}
+                                className="px-3.5 py-2 border border-gray-200 bg-gray-50 rounded-xl text-xs font-black text-gray-800 cursor-pointer"
+                            >
+                                <option value={0}>ללא הגבלה</option>
+                                <option value={30}>30 דקות לפני</option>
+                                <option value={60}>שעה לפני</option>
+                                <option value={120}>שעתיים לפני</option>
+                                <option value={180}>3 שעות לפני</option>
                             </select>
                         </div>
 
@@ -1083,8 +1082,8 @@ const Dashboard: React.FC = () => {
                                                                             onClick={async () => {
                                                                                 try {
                                                                                     await axiosClient.post(`/smart-bi/reset-reliability/${app.client.id}`);
+                                                                                    setAppointments((prev: any[]) => prev.map((item) => item.client?.id === app.client.id ? { ...item, client: { ...item.client, noShowCount: 0, reliabilityScore: 100 } } : item));
                                                                                     alert('ציון האמינות שוקם ל-100!');
-                                                                                    window.location.reload();
                                                                                 } catch {
                                                                                     alert('נכשלנו באיפוס ציון האמינות.');
                                                                                 }
@@ -1108,7 +1107,7 @@ const Dashboard: React.FC = () => {
                                                             <div className="flex items-center gap-2 justify-end">
                                                                 {isPending ? (
                                                                     <div className="flex items-center gap-1.5" dir="rtl">
-                                                                        <button type="button" onClick={async () => { await axiosClient.put(`/appointments/${app.id}/approve`); alert('התור אושר ביומן.'); window.location.reload(); }} className="px-2.5 py-1 bg-green-50 text-green-700 border border-green-200 text-[10px] font-bold rounded-lg cursor-pointer">✓ אשר תור</button>
+                                                                        <button type="button" onClick={async () => { try { const res = await axiosClient.put(`/appointments/${app.id}/approve`); setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? { ...item, ...(res.data?.appointment || {}), status: 'CONFIRMED' } : item)); alert('התור אושר ביומן.'); } catch (err: any) { alert(err.response?.data?.error || 'לא הצלחנו לאשר את התור.'); } }} className="px-2.5 py-1 bg-green-50 text-green-700 border border-green-200 text-[10px] font-bold rounded-lg cursor-pointer">✓ אשר תור</button>
                                                                         <button
                                                                             type="button"
                                                                             onClick={async () => {
@@ -1120,9 +1119,13 @@ const Dashboard: React.FC = () => {
                                                                                     isDanger: true,
                                                                                 });
                                                                                 if (!ok) return;
-                                                                                await axiosClient.put(`/appointments/${app.id}/reject`);
-                                                                                alert('התור נדחה.');
-                                                                                window.location.reload();
+                                                                                try {
+                                                                                    await axiosClient.put(`/appointments/${app.id}/reject`);
+                                                                                    setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? { ...item, status: 'CANCELED' } : item));
+                                                                                    alert('התור נדחה.');
+                                                                                } catch (err: any) {
+                                                                                    alert(err.response?.data?.error || 'לא הצלחנו לדחות את התור.');
+                                                                                }
                                                                             }}
                                                                             className="px-2.5 py-1 bg-red-50 text-red-700 border border-red-200 text-[10px] font-bold rounded-lg cursor-pointer"
                                                                         >
@@ -1144,15 +1147,6 @@ const Dashboard: React.FC = () => {
                                                                             </span>
                                                                         )}
 
-                                                                        {(app.client?.phone || hasRealClientEmail(app.client)) && (
-                                                                            <button
-                                                                                type="button"
-                                                                                onClick={() => setShareApp(app)}
-                                                                                className="px-2 py-0.5 bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 text-[10px] font-black rounded-lg transition-all cursor-pointer"
-                                                                            >
-                                                                                שיתוף ללקוח
-                                                                            </button>
-                                                                        )}
                                                                         {(app.client?.id || app.clientId) && (
                                                                             <button
                                                                                 type="button"
@@ -1211,9 +1205,13 @@ const Dashboard: React.FC = () => {
                                                                                     isDanger: true,
                                                                                 });
                                                                                 if (!ok) return;
-                                                                                await axiosClient.put(`/appointments/${app.id}/reject`);
-                                                                                alert('התור בוטל והסכום עודכן.');
-                                                                                window.location.reload();
+                                                                                try {
+                                                                                    await axiosClient.put(`/appointments/${app.id}/reject`);
+                                                                                    setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? { ...item, status: 'CANCELED' } : item));
+                                                                                    alert('התור בוטל והסכום עודכן.');
+                                                                                } catch (err: any) {
+                                                                                    alert(err.response?.data?.error || 'לא הצלחנו לבטל את התור.');
+                                                                                }
                                                                             }}
                                                                             className="text-[10px] text-red-500 hover:text-red-700 font-bold underline cursor-pointer"
                                                                         >
@@ -1248,7 +1246,7 @@ const Dashboard: React.FC = () => {
                                                         <p className="text-xs font-black text-gray-800 text-right">{waitItem.client?.name}</p>
                                                         <p className="text-[10px] font-bold text-red-600 text-right mt-0.5">מבקש: {waitItem.service?.name} | 📞 {waitItem.client?.phone}</p>
                                                     </div>
-                                                    <button type="button" onClick={async () => { if (!window.confirm(`האם לשבץ את ${waitItem.client?.name}?`)) return; try { await axiosClient.post(`/appointments/convert-waitlist/${waitItem.id}`); alert('שובץ בהצלחה!'); window.location.reload(); } catch (err: any) { alert('נכשל בשיבוץ.'); } }} className="px-3 py-1 bg-cyan-500 hover:bg-cyan-600 text-white text-[10px] font-bold rounded-lg shadow-sm transition-all cursor-pointer">⚡ שיבוץ מהיר</button>
+                                                    <button type="button" onClick={async () => { if (!window.confirm(`האם לשבץ את ${waitItem.client?.name}?`)) return; try { const res = await axiosClient.post(`/appointments/convert-waitlist/${waitItem.id}`); setWaitlist((prev: any[]) => prev.filter((item) => item.id !== waitItem.id)); if (res.data?.appointment) { setAppointments((prev: any[]) => prev.some((item) => item.id === res.data.appointment.id) ? prev : [...prev, { ...res.data.appointment, client: res.data.appointment.client || waitItem.client, service: res.data.appointment.service || waitItem.service }]); } alert('שובץ בהצלחה!'); } catch (err: any) { alert(err.response?.data?.error || 'נכשל בשיבוץ.'); } }} className="px-3 py-1 bg-cyan-500 hover:bg-cyan-600 text-white text-[10px] font-bold rounded-lg shadow-sm transition-all cursor-pointer">⚡ שיבוץ מהיר</button>
                                                 </div>
                                             ))}
                                         </div>
@@ -1421,7 +1419,14 @@ const Dashboard: React.FC = () => {
                     staff={accessStaffMember}
                     businessName={myBusiness.name}
                     onClose={() => setAccessStaffMember(null)}
-                    onUpdated={() => window.location.reload()}
+                    onUpdated={async () => {
+                        try {
+                            const businessRes = await axiosClient.get('/business/my-business');
+                            setMyBusiness(businessRes.data.business);
+                        } catch {
+                            alert('הפרטים נשמרו, אך רענון הצוות נכשל.');
+                        }
+                    }}
                 />
             )}
 
@@ -1496,62 +1501,6 @@ const Dashboard: React.FC = () => {
                                 אשר דיווח אי-הגעה
                             </button>
                         </div>
-                    </div>
-                </div>
-            )}
-
-            {shareApp && (
-                <div
-                    dir="rtl"
-                    style={{ zIndex: 9999 }}
-                    className="fixed inset-0 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4"
-                    onClick={() => setShareApp(null)}
-                >
-                    <div
-                        className="bg-white rounded-3xl shadow-2xl border border-gray-100 max-w-md w-full p-7 text-center"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <h3 className="text-xl font-black text-gray-900 mb-1">שליחת פרטי התור ללקוח</h3>
-                        <p className="text-sm text-gray-500 mb-6">
-                            {shareApp.client?.name || 'הלקוח/ה'} • שעה {shareApp.startTime}
-                        </p>
-
-                        <div className={`grid ${hasRealClientEmail(shareApp.client) ? 'grid-cols-3' : 'grid-cols-2'} gap-3 mb-6`}>
-                            <button
-                                type="button"
-                                onClick={() => shareAppointmentBySms(shareApp)}
-                                className="flex flex-col items-center justify-center gap-2 p-4 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded-2xl font-bold text-xs transition-all cursor-pointer"
-                            >
-                                <span className="text-2xl">📱</span>
-                                <span>מסרון</span>
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => shareAppointmentByWhatsApp(shareApp)}
-                                className="flex flex-col items-center justify-center gap-2 p-4 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-2xl font-bold text-xs transition-all cursor-pointer"
-                            >
-                                <span className="text-2xl">💬</span>
-                                <span>וואטסאפ</span>
-                            </button>
-                            {hasRealClientEmail(shareApp.client) && (
-                                <button
-                                    type="button"
-                                    onClick={() => shareAppointmentByEmail(shareApp)}
-                                    className="flex flex-col items-center justify-center gap-2 p-4 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-2xl font-bold text-xs transition-all cursor-pointer"
-                                >
-                                    <span className="text-2xl">✉️</span>
-                                    <span>דואר אלקטרוני</span>
-                                </button>
-                            )}
-                        </div>
-
-                        <button
-                            type="button"
-                            onClick={() => setShareApp(null)}
-                            className="w-full py-3 rounded-2xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-sm transition-all cursor-pointer"
-                        >
-                            סגור
-                        </button>
                     </div>
                 </div>
             )}
@@ -1957,27 +1906,39 @@ const ServicesPanel: React.FC<{ myBusiness: any, setMyBusiness: any }> = ({ myBu
 
     const handleAddOrUpdateService = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!serviceName.trim() || !servicePrice || !serviceDuration) return;
+        const durationMinutes = Math.round(Number(serviceDuration));
+        if (!serviceName.trim() || !servicePrice || !Number.isFinite(durationMinutes)) return;
+        if (durationMinutes < 5 || durationMinutes > 480) {
+            alert('משך השירות חייב להיות בין 5 ל-480 דקות.');
+            return;
+        }
         try {
             setLoading(true);
             if (editingServiceId) {
-                await axiosClient.put(`/business/services/${editingServiceId}`, {
+                const res = await axiosClient.put(`/business/services/${editingServiceId}`, {
                     name: serviceName,
                     price: Number(servicePrice),
-                    durationMinutes: Number(serviceDuration)
+                    durationMinutes
                 });
+                const updated = res.data?.service;
+                setMyBusiness((prev: any) => prev ? {
+                    ...prev,
+                    services: (prev.services || []).map((service: any) => service.id === editingServiceId ? (updated || { ...service, name: serviceName, price: Number(servicePrice), durationMinutes }) : service),
+                } : prev);
                 alert('השירות עודכן בהצלחה!');
             } else {
-                await axiosClient.post(`/business/${myBusiness.id}/services`, {
+                const res = await axiosClient.post(`/business/${myBusiness.id}/services`, {
                     name: serviceName,
                     price: Number(servicePrice),
-                    durationMinutes: Number(serviceDuration)
+                    durationMinutes
                 });
+                const created = res.data?.service;
+                if (created) {
+                    setMyBusiness((prev: any) => prev ? { ...prev, services: [...(prev.services || []), created] } : prev);
+                }
                 alert('השירות והמחירון התווספו בהצלחה!');
             }
             setServiceName(''); setServicePrice(''); setServiceDuration('30'); setEditingServiceId(null);
-            const businessRes = await axiosClient.get('/business/my-business');
-            setMyBusiness(businessRes.data.business);
         } catch (err) {
             alert('נכשלנו בשמירת השירות.');
         } finally {
@@ -1997,9 +1958,8 @@ const ServicesPanel: React.FC<{ myBusiness: any, setMyBusiness: any }> = ({ myBu
 
         try {
             await axiosClient.delete(`/business/services/${serviceId}`);
+            setMyBusiness((prev: any) => prev ? { ...prev, services: (prev.services || []).filter((service: any) => service.id !== serviceId) } : prev);
             alert('השירות נמחק בהצלחה!');
-            const businessRes = await axiosClient.get('/business/my-business');
-            setMyBusiness(businessRes.data.business);
         } catch (err) {
             alert('נכשלנו במחיקת השירות.');
         }
@@ -2021,12 +1981,14 @@ const ServicesPanel: React.FC<{ myBusiness: any, setMyBusiness: any }> = ({ myBu
                 <input type="text" placeholder="שם הטיפול" required value={serviceName} onChange={(e) => setServiceName(e.target.value)} className="w-full px-3 py-2 border rounded-xl text-xs font-semibold text-right" />
                 <div className="flex gap-2">
                     <input type="number" placeholder="מחיר" required value={servicePrice} onChange={(e) => setServicePrice(e.target.value)} className="flex-1 px-3 py-2 border rounded-xl text-xs text-right" />
-                    <select value={serviceDuration} onChange={(e) => setServiceDuration(e.target.value)} className="w-32 px-3 py-2 border rounded-xl text-xs font-bold text-gray-700 bg-white text-right">
-                        <option value="15">15 דק'</option>
-                        <option value="30">30 דק'</option>
-                        <option value="45">45 דק'</option>
-                        <option value="60">60 דק'</option>
-                    </select>
+                    <input type="number" min={5} max={480} step={5} required aria-label="משך בדקות" placeholder="דקות" value={serviceDuration} onChange={(e) => setServiceDuration(e.target.value)} className="w-24 px-3 py-2 border rounded-xl text-xs font-bold text-gray-700 bg-white text-right" />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                    {[15, 30, 45, 60].map((minutes) => (
+                        <button key={minutes} type="button" onClick={() => setServiceDuration(String(minutes))} className={`px-2.5 py-1 rounded-lg text-[10px] font-black border cursor-pointer ${serviceDuration === String(minutes) ? 'bg-cyan-600 text-white border-cyan-600' : 'bg-white text-gray-600 border-gray-200'}`}>
+                            {minutes} דק'
+                        </button>
+                    ))}
                 </div>
                 <button type="submit" disabled={loading} className="w-full py-2 bg-cyan-500 text-white text-xs font-bold rounded-xl shadow-sm text-center">
                     {editingServiceId ? 'עדכן ושמור שינויים' : 'הוסף שירות למחירון'}
@@ -2076,6 +2038,7 @@ const WorkingHoursPanel: React.FC<{ myBusiness: any, setMyBusiness: any }> = ({ 
         try {
             setLoading(true);
             await axiosClient.put(`/business/${myBusiness.id}/working-hours`, { workingHours: hoursList });
+            setMyBusiness((prev: any) => prev ? { ...prev, workingHours: hoursList } : prev);
             alert('שעות הפעילות של העסק עודכנו בהצלחה!');
         } catch (err) {
             alert('עדכון נכשל.');

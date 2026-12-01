@@ -192,13 +192,17 @@ export class AppointmentController {
       }
 
       const slots = await QueueService.getAvailableSlots(businessId, serviceIds, dateStr, staffId);
+      const minAdvanceMinutes = Number(business?.minAdvanceMinutes || 0);
+      const bookableSlots = minAdvanceMinutes > 0
+        ? slots.filter((slot) => !QueueService.isBeforeMinAdvance(dateStr, slot, minAdvanceMinutes))
+        : slots;
 
       if (staffId && await AppointmentController.isStaffOffDay(staffId, dateStr)) {
-        res.status(200).json({ slots: [], staffOffDay: true, scheduleRevision });
+        res.status(200).json({ slots: [], staffOffDay: true, minAdvanceMinutes, scheduleRevision });
         return;
       }
 
-      res.status(200).json({ slots, scheduleRevision });
+      res.status(200).json({ slots: bookableSlots, minAdvanceMinutes, scheduleRevision });
     } catch (error: any) {
       if (error.message === 'BUSINESS_CLOSED_TODAY') {
         const closedBusinessId = Number(req.query.businessId);
@@ -247,6 +251,24 @@ export class AppointmentController {
     const dayOfWeek = new Date(year, month - 1, day, 12, 0, 0).getDay();
     const today = hours.find((item) => item.day === dayOfWeek);
     return !today || !today.isOpen;
+  }
+
+  private static respondIfBookingPolicyError(res: Response, error: any): boolean {
+    const message = String(error?.message || '');
+    if (!message.startsWith('TOO_SOON')) return false;
+
+    const minutes = Number(message.split(':')[1]) || 0;
+    const label =
+      minutes === 30 ? '30 דקות' :
+      minutes === 60 ? 'שעה' :
+      minutes === 120 ? 'שעתיים' :
+      minutes === 180 ? '3 שעות' :
+      `${minutes} דקות`;
+
+    res.status(400).json({
+      error: `על פי מדיניות העסק, ניתן לקבוע תור רק החל מ-${label} לפני מועד התור.`,
+    });
+    return true;
   }
 
   private static async rejectIfOutsideLiveHours(
@@ -380,6 +402,7 @@ export class AppointmentController {
         dateStr: String(date),
         startTime: String(startTime)
       });
+      let responseAppointment = newAppointment;
       if (targetBiz?.smartBiEnabled && clientId) {
         const bookingClient = await prisma.user.findUnique({ where: { id: Number(clientId) } });
         if (bookingClient && (bookingClient.noShowCount || 0) >= (targetBiz.maxNoShowsAllowed || 2)) {
@@ -387,6 +410,7 @@ export class AppointmentController {
             where: { id: newAppointment.id },
             data: { status: 'PENDING' },
           });
+          responseAppointment = { ...newAppointment, status: 'PENDING' };
         }
       }
 
@@ -412,12 +436,16 @@ export class AppointmentController {
       }
 
       if (clientUser) {
+        const awaitingApproval = responseAppointment.status === 'PENDING';
         await NotificationService.notifyUser({
           userId: clientUser.id,
           businessId: Number(businessId),
           phone: clientUser.phone,
-          title: '✅ התור שלך אושר',
-          message: `התור שלך ב-${newAppointment.business.name}${staffNote} נקבע לתאריך ${formattedDate} בשעה ${newAppointment.startTime}.`,
+          email: clientUser.email,
+          title: awaitingApproval ? '⏳ בקשת התור התקבלה' : '✅ התור שלך אושר',
+          message: awaitingApproval
+            ? `הבקשה שלך ב-${newAppointment.business.name}${staffNote} לתאריך ${formattedDate} בשעה ${newAppointment.startTime} התקבלה וממתינה לאישור בית העסק.`
+            : `התור שלך ב-${newAppointment.business.name}${staffNote} נקבע לתאריך ${formattedDate} בשעה ${newAppointment.startTime}.`,
           type: 'BOOKING'
         });
       }
@@ -438,9 +466,10 @@ export class AppointmentController {
 
       res.status(201).json({ 
         message: 'Appointment booked successfully.', 
-        appointment: newAppointment 
+        appointment: responseAppointment 
       });
     } catch (error: any) {
+      if (AppointmentController.respondIfBookingPolicyError(res, error)) return;
       if (error.message === 'BUSINESS_CLOSED_TODAY') {
         res.status(409).json({ error: 'העסק סגור בתאריך זה (חופשה או סגירה ביומן). אנא בחר תאריך אחר.' });
         return;
@@ -546,6 +575,7 @@ export class AppointmentController {
         appointment: newAppointment
       });
     } catch (error: any) {
+      if (AppointmentController.respondIfBookingPolicyError(res, error)) return;
       if (error.message === 'BUSINESS_CLOSED_TODAY') {
         res.status(409).json({ error: 'העסק סגור בתאריך זה (חופשה או סגירה ביומן). אנא בחר תאריך אחר.' });
         return;
@@ -888,60 +918,71 @@ export class AppointmentController {
 
   public static async approveAppointment(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const appointmentId = Number(req.body.appointmentId || req.params.id);
-      const activeUserId = Number((req as any).user?.userId || (req as any).user?.id);
+      const appointmentId = Number(req.params.id || req.body.appointmentId);
+      const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
 
-      if (isNaN(appointmentId)) {
+      if (!appointmentId || Number.isNaN(appointmentId)) {
         res.status(400).json({ error: 'מזהה תור לא תקין.' });
         return;
       }
 
       const currentApp = await prisma.appointment.findUnique({
-        where: { id: appointmentId }
+        where: { id: appointmentId },
+        include: { business: true, client: true, service: true },
       });
 
-      if (!currentApp) {
-        res.status(404).json({ error: 'התור המבוקש לא נמצא במערכת.' });
+      if (!currentApp || currentApp.business.ownerId !== ownerId) {
+        res.status(403).json({ error: 'אינך בעל העסק המורשה לאשר תור זה.' });
         return;
       }
 
-      const activeAppointmentsCount = await prisma.appointment.count({
-        where: {
-          status: 'CONFIRMED',
-          date: currentApp.date,
-          ...((currentApp as any).userId ? { userId: activeUserId } : { customerId: activeUserId })
-        }
-      });
-
-      if (activeAppointmentsCount >= 2) {
-        res.status(400).json({ 
-          error: 'על מנת לשמור על זמינות היומן עבור שאר הלקוחות, לא ניתן לשריין יותר מ-2 תורים באותו היום.' 
-        });
+      if (currentApp.status === 'CANCELED') {
+        res.status(400).json({ error: 'לא ניתן לאשר תור שבוטל.' });
         return;
       }
 
       const updatedAppointment = await prisma.appointment.update({
         where: { id: appointmentId },
-        data: { status: 'CONFIRMED' }
-      });
-
-      await prisma.favorite.upsert({
-        where: {
-          userId_businessId: {
-            userId: activeUserId,
-            businessId: currentApp.businessId
-          }
+        data: { status: 'CONFIRMED' },
+        include: {
+          client: { select: { id: true, name: true, phone: true, email: true, reliabilityScore: true, noShowCount: true } },
+          service: { select: { id: true, name: true, price: true, durationMinutes: true } },
         },
-        update: {},
-        create: {
-          userId: activeUserId,
-          businessId: currentApp.businessId
-        }
       });
 
-      res.status(200).json({ 
-        message: 'התור אושר בהצלחה והעסק נשמר במועדפים!', 
-        appointment: updatedAppointment 
+      if (currentApp.clientId) {
+        await prisma.favorite.upsert({
+          where: {
+            userId_businessId: {
+              userId: currentApp.clientId,
+              businessId: currentApp.businessId,
+            },
+          },
+          update: {},
+          create: {
+            userId: currentApp.clientId,
+            businessId: currentApp.businessId,
+          },
+        });
+      }
+
+      if (currentApp.client && currentApp.status !== 'CONFIRMED') {
+        const dateStr = new Date(currentApp.date).toLocaleDateString('he-IL');
+        const staffNote = currentApp.staffName ? ` אצל ${currentApp.staffName}` : '';
+        await NotificationService.notifyUser({
+          userId: currentApp.client.id,
+          businessId: currentApp.businessId,
+          phone: currentApp.client.phone,
+          email: currentApp.client.email,
+          title: '✅ התור שלך אושר',
+          message: `התור שלך ב-${currentApp.business.name}${staffNote} אושר לתאריך ${dateStr} בשעה ${currentApp.startTime}.`,
+          type: 'BOOKING',
+        });
+      }
+
+      res.status(200).json({
+        message: 'התור אושר בהצלחה והעסק נשמר במועדפים!',
+        appointment: updatedAppointment,
       });
     } catch (error) {
       next(error);
@@ -1411,15 +1452,24 @@ export class AppointmentController {
         dateStr: String(date),
         startTime: String(startTime)
       });
+      let quickAppointment = newAppointment;
+      if (newAppointment.business?.smartBiEnabled && (clientUser.noShowCount || 0) >= (newAppointment.business.maxNoShowsAllowed || 2)) {
+        await prisma.appointment.update({
+          where: { id: newAppointment.id },
+          data: { status: 'PENDING' },
+        });
+        quickAppointment = { ...newAppointment, status: 'PENDING' };
+      }
 
       await GoogleCalendarController.syncAppointmentToGoogle(Number(businessId), {
-        ...newAppointment,
+        ...quickAppointment,
         client: clientUser,
       });
 
       const ownerUser = await prisma.user.findUnique({ where: { id: newAppointment.business.ownerId } });
       const staffNote = newAppointment.staffName ? ` אצל ${newAppointment.staffName}` : '';
       const formattedDate = new Date(newAppointment.date).toLocaleDateString('he-IL');
+      const awaitingApproval = quickAppointment.status === 'PENDING';
 
       if (ownerUser) {
         await NotificationService.notifyUser({
@@ -1436,8 +1486,11 @@ export class AppointmentController {
         userId: clientUser.id,
         businessId: Number(businessId),
         phone: clientUser.phone,
-        title: '✅ התור שלך אושר',
-        message: `התור שלך ב-${newAppointment.business.name}${staffNote} נקבע לתאריך ${formattedDate} בשעה ${newAppointment.startTime}.`,
+        email: clientUser.email,
+        title: awaitingApproval ? '⏳ בקשת התור התקבלה' : '✅ התור שלך אושר',
+        message: awaitingApproval
+          ? `הבקשה שלך ב-${newAppointment.business.name}${staffNote} לתאריך ${formattedDate} בשעה ${newAppointment.startTime} התקבלה וממתינה לאישור בית העסק.`
+          : `התור שלך ב-${newAppointment.business.name}${staffNote} נקבע לתאריך ${formattedDate} בשעה ${newAppointment.startTime}.`,
         type: 'BOOKING'
       });
 
@@ -1466,7 +1519,7 @@ export class AppointmentController {
 
         res.status(201).json({
           message: 'התור נקבע בהצלחה!',
-          appointment: newAppointment,
+          appointment: quickAppointment,
           token,
           user: {
             id: clientUser.id,
@@ -1481,9 +1534,10 @@ export class AppointmentController {
 
       res.status(201).json({
         message: 'התור נקבע בהצלחה! פרטי התור נשלחו אליך לווטסאפ.',
-        appointment: newAppointment
+        appointment: quickAppointment
       });
     } catch (error: any) {
+      if (AppointmentController.respondIfBookingPolicyError(res, error)) return;
       if (error.message === 'BUSINESS_CLOSED_TODAY') {
         res.status(409).json({ error: 'העסק סגור בתאריך זה (חופשה או סגירה ביומן). אנא בחר תאריך אחר.' });
         return;

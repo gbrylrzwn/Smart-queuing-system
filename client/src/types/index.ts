@@ -67,6 +67,10 @@ export interface Business {
   // שדות אופציונליים שיגיעו כאשר נבצע שאילתת Include בשרת
   services?: Service[];
   workingHours?: WorkingHours[];
+  cancellationHours?: number;
+  reminderLeadHours?: number;
+  minAdvanceMinutes?: number;
+  smartBiEnabled?: boolean;
 }
 
 /**

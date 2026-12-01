@@ -21,6 +21,18 @@ export class QueueService {
     return hours * 60 + minutes;
   }
 
+  public static isBeforeMinAdvance(dateStr: string, startTime: string, minAdvanceMinutes: number, now: Date = new Date()): boolean {
+    const minutesAhead = Number(minAdvanceMinutes || 0);
+    if (!Number.isFinite(minutesAhead) || minutesAhead <= 0) return false;
+
+    const [year, month, day] = String(dateStr).split('-').map(Number);
+    const [hours, mins] = String(startTime).split(':').map(Number);
+    if (!year || !month || !day || Number.isNaN(hours) || Number.isNaN(mins)) return false;
+
+    const start = new Date(year, month - 1, day, hours, mins, 0, 0);
+    return start.getTime() < now.getTime() + minutesAhead * 60 * 1000;
+  }
+
   /**
    * עוזר אלגוריתמי: הופך מספר דקות כולל חזרה לפורמט שעון סטנדרטי (HH:MM)
    */
@@ -381,6 +393,15 @@ export class QueueService {
     const appointmentStartDateTime = new Date(year, month - 1, day, hours, minutes, 0, 0);
     if (appointmentStartDateTime <= now) {
       throw new Error('לא ניתן לקבוע תור לשעה שכבר עברה.');
+    }
+
+    const businessPolicy = await prisma.business.findUnique({
+      where: { id: businessId },
+      select: { minAdvanceMinutes: true },
+    });
+    const minAdvanceMinutes = Number(businessPolicy?.minAdvanceMinutes || 0);
+    if (QueueService.isBeforeMinAdvance(dateStr, startTime, minAdvanceMinutes, now)) {
+      throw new Error(`TOO_SOON:${minAdvanceMinutes}`);
     }
 
     const services = await prisma.service.findMany({

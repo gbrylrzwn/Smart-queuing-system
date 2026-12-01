@@ -44,7 +44,7 @@ const SmartBiPanel: React.FC<SmartBiPanelProps> = ({
   const handleSaveSettings = async (nextEnabled = enabled, nextMax = maxNoShows, nextDiscount = discountPercent) => {
     try {
       setSavingSettings(true);
-      await axiosClient.put('/business/update-my-business', {
+      const res = await axiosClient.put('/business/update-my-business', {
         ...myBusiness,
         smartBiEnabled: nextEnabled,
         maxNoShowsAllowed: nextMax,
@@ -52,11 +52,18 @@ const SmartBiPanel: React.FC<SmartBiPanelProps> = ({
       });
       setMyBusiness({
         ...myBusiness,
-        smartBiEnabled: nextEnabled,
-        maxNoShowsAllowed: nextMax,
-        flashDiscountPercent: nextDiscount,
+        ...(res.data?.business || {}),
+        services: myBusiness?.services,
+        workingHours: myBusiness?.workingHours,
+        staff: myBusiness?.staff,
+        smartBiEnabled: res.data?.business?.smartBiEnabled ?? nextEnabled,
+        maxNoShowsAllowed: res.data?.business?.maxNoShowsAllowed ?? nextMax,
+        flashDiscountPercent: res.data?.business?.flashDiscountPercent ?? nextDiscount,
       });
     } catch {
+      setEnabled(enabled);
+      setMaxNoShows(maxNoShows);
+      setDiscountPercent(discountPercent);
       alert('נכשלנו בשמירת הגדרות הבינה העסקית.');
     } finally {
       setSavingSettings(false);

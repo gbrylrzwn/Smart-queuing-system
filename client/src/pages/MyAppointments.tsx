@@ -15,30 +15,24 @@ const MyAppointments: React.FC = () => {
   const [appToCancel, setAppToCancel] = useState<any | null>(null);
   const [activeTab, setActiveTab] = useState<'active' | 'history'>('active');
 
-  const fetchMyAppointments = async () => {
+  const fetchMyAppointments = async (silent = false) => {
     try {
-      setLoading(true);
-      setError(null);
+      if (!silent) setLoading(true);
+      if (!silent) setError(null);
       const response = await axiosClient.get('/appointments/my-orders');
       setAppointments(response.data.appointments || []);
       setWaitlist(response.data.waitlist || []);
     } catch (err: any) {
-      setError('נכשלנו בטעינת רשימת התורים שלך. אנא נסה שנית.');
+      if (!silent) setError('נכשלנו בטעינת רשימת התורים שלך. אנא נסה שנית.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchMyAppointments();
-    const timerId = window.setInterval(async () => {
-      try {
-        const response = await axiosClient.get('/appointments/my-orders');
-        setAppointments(response.data.appointments || []);
-        setWaitlist(response.data.waitlist || []);
-      } catch {
-        // רענון שקט — משאירים את הרשימה שכבר על המסך
-      }
+    fetchMyAppointments(false);
+    const timerId = window.setInterval(() => {
+      fetchMyAppointments(true);
     }, 20000);
     return () => window.clearInterval(timerId);
   }, []);

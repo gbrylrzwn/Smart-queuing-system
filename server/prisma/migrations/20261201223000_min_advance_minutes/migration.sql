@@ -1,0 +1,2 @@
+-- AlterTable
+ALTER TABLE "Business" ADD COLUMN IF NOT EXISTS "minAdvanceMinutes" INTEGER NOT NULL DEFAULT 0;

@@ -141,7 +141,7 @@ export class NotificationService {
         const u = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
         targetEmail = u?.email || null;
       }
-      if (targetEmail && targetEmail.endsWith('@manual.smartqueue.local')) {
+      if (targetEmail && /@([a-z0-9-]+\.)*smartqueue\.local$/i.test(targetEmail)) {
         targetEmail = null;
       }
       if (targetEmail && !skipExternal) {
@@ -288,14 +288,14 @@ export class NotificationService {
           const staffText = app.staffName ? ` אצל ${app.staffName}` : '';
           const dateLabel = `${String(appDate.getDate()).padStart(2, '0')}.${String(appDate.getMonth() + 1).padStart(2, '0')}.${appDate.getFullYear()}`;
           const configuredLead = Number(app.business.reminderLeadHours);
-          const leadHours = [1, 2, 3, 24].includes(configuredLead) ? configuredLead : 2;
-          const alreadySent = leadHours >= 24 ? app.reminder24hSent : app.reminder2hSent;
-          const slackHours = leadHours >= 24 ? 1 : 0.5;
+          const leadHours = [1, 2, 3].includes(configuredLead) ? configuredLead : 2;
+          const alreadySent = app.reminder2hSent || app.reminder24hSent;
+          const slackHours = 0.5;
           if (alreadySent || diffHours > leadHours + slackHours) continue;
 
           const token = app.confirmToken || crypto.randomBytes(24).toString('hex');
           const confirmLink = `${clientBaseUrl}/confirm-appointment/${token}`;
-          const leadText = leadHours >= 24 ? 'ליום המחר' : leadHours === 1 ? 'לשעה הקרובה' : `לעוד כ-${leadHours} שעות`;
+          const leadText = leadHours === 1 ? 'לשעה הקרובה' : `לעוד כ-${leadHours} שעות`;
 
           await this.notifyUser({
             userId: app.clientId,
