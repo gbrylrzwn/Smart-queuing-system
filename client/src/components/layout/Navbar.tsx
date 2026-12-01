@@ -266,12 +266,20 @@ const Navbar: React.FC = () => {
                             ) : (
                                 <>
                                     {user.role === 'STAFF' ? (
-                                        <Link
-                                            to="/staff-dashboard"
-                                            className="hidden sm:inline-block text-indigo-700 hover:bg-indigo-50 px-3 py-1.5 rounded-xl bg-indigo-50/70 transition-colors font-black text-xs sm:text-sm"
-                                        >
-                                            היומן שלי
-                                        </Link>
+                                        <div className="hidden sm:flex items-center gap-2">
+                                            <Link
+                                                to="/staff-dashboard"
+                                                className="text-indigo-700 hover:bg-indigo-50 px-3 py-1.5 rounded-xl bg-indigo-50/70 transition-colors font-black text-xs sm:text-sm"
+                                            >
+                                                היומן שלי
+                                            </Link>
+                                            <Link
+                                                to="/about"
+                                                className="text-slate-700 hover:bg-slate-50 px-3 py-1.5 rounded-xl transition-colors font-black text-xs sm:text-sm"
+                                            >
+                                                היכרות עם המערכת
+                                            </Link>
+                                        </div>
                                     ) : user.role !== 'SUPER_ADMIN' && (
                                         <Link
                                             to={user.role === 'BUSINESS_OWNER' ? '/business-home' : '/'}
@@ -432,20 +440,36 @@ const Navbar: React.FC = () => {
                                 )}
 
                                 {user?.role === 'STAFF' && (
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setIsDrawerOpen(false);
-                                            navigate('/staff-dashboard');
-                                        }}
-                                        className="w-full text-right px-4 py-3 text-sm font-bold text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100/70 rounded-xl transition-all flex items-center gap-3 group cursor-pointer"
-                                    >
-                                        <svg className="w-4 h-4 text-indigo-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                            <rect x="3" y="4" width="18" height="18" rx="2" />
-                                            <path d="M16 2v4M8 2v4M3 10h18" />
-                                        </svg>
-                                        <span>היומן שלי</span>
-                                    </button>
+                                    <>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setIsDrawerOpen(false);
+                                                navigate('/staff-dashboard');
+                                            }}
+                                            className="w-full text-right px-4 py-3 text-sm font-bold text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100/70 rounded-xl transition-all flex items-center gap-3 group cursor-pointer"
+                                        >
+                                            <svg className="w-4 h-4 text-indigo-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                                <rect x="3" y="4" width="18" height="18" rx="2" />
+                                                <path d="M16 2v4M8 2v4M3 10h18" />
+                                            </svg>
+                                            <span>היומן שלי</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setIsDrawerOpen(false);
+                                                navigate('/about');
+                                            }}
+                                            className="w-full text-right px-4 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50 rounded-xl transition-all flex items-center gap-3 group cursor-pointer"
+                                        >
+                                            <svg className="w-4 h-4 text-indigo-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                                <circle cx="12" cy="12" r="10" />
+                                                <path strokeLinecap="round" strokeLinejoin="round" d="M12 16v-4M12 8h.01" />
+                                            </svg>
+                                            <span>היכרות עם המערכת</span>
+                                        </button>
+                                    </>
                                 )}
                                 {user?.role !== 'SUPER_ADMIN' && user?.role !== 'STAFF' && (
                                     <button
@@ -663,6 +687,7 @@ const Navbar: React.FC = () => {
                                 )}
 
 
+                                {user?.role !== 'STAFF' && (
                                 <button
                                     type="button"
                                     onClick={() => {
@@ -677,6 +702,7 @@ const Navbar: React.FC = () => {
                                     </svg>
                                     <span>היכרות עם המערכת</span>
                                 </button>
+                                )}
 
                                 <button
                                     type="button"

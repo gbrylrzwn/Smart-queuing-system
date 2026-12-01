@@ -7,6 +7,7 @@ import { showConfirm } from '../components/common/GlobalAlertModal';
 import ClientProfileModal from '../components/business/ClientProfileModal';
 import SmartBiPanel from '../components/business/SmartBiPanel';
 import StaffAccessModal from '../components/business/StaffAccessModal';
+import { hebrewDayInfo, hebrewMonthHeading, loadCalendarSystem, saveCalendarSystem, CalendarSystem } from '../utils/hebrewCalendar';
 
 const Dashboard: React.FC = () => {
     const navigate = useNavigate();
@@ -32,6 +33,11 @@ const Dashboard: React.FC = () => {
         return `${year}-${month}-${day}`;
     });
     const [calendarView, setCalendarView] = useState<'DAY' | 'WEEK' | 'MONTH'>('DAY');
+    const [calendarSystem, setCalendarSystem] = useState<CalendarSystem>(loadCalendarSystem);
+    const chooseCalendarSystem = (mode: CalendarSystem) => {
+        setCalendarSystem(mode);
+        saveCalendarSystem(mode);
+    };
 
     const [staffName, setStaffName] = useState<string>('');
     const [staffImage, setStaffImage] = useState<string>('');
@@ -752,11 +758,15 @@ const Dashboard: React.FC = () => {
                                     <div className="flex flex-wrap items-center gap-3">
                                         <h2 className="text-sm font-black text-gray-800 text-right">
                                             {calendarView === 'DAY'
-                                                ? `📅 סדר יום: ${new Date(selectedDate).toLocaleDateString('he-IL')}`
+                                                ? `📅 סדר יום: ${calendarSystem === 'hebrew' ? `${hebrewDayInfo(selectedDate).dateLabel} ${hebrewDayInfo(selectedDate).yearLabel}` : new Date(selectedDate).toLocaleDateString('he-IL')}`
                                                 : calendarView === 'WEEK'
                                                     ? '🗓️ פריסה שבועית (7 ימים)'
-                                                    : `📆 מבט חודשי (${new Date(selectedDate).toLocaleDateString('he-IL', { month: 'long', year: 'numeric' })})`}
+                                                    : `📆 מבט חודשי (${calendarSystem === 'hebrew' ? hebrewMonthHeading(new Date(selectedDate).getFullYear(), new Date(selectedDate).getMonth() + 1) : new Date(selectedDate).toLocaleDateString('he-IL', { month: 'long', year: 'numeric' })})`}
                                         </h2>
+                                        <div className="bg-white border border-gray-200 p-0.5 rounded-lg flex items-center text-[10px] font-black">
+                                            <button type="button" onClick={() => chooseCalendarSystem('gregorian')} className={`px-2 py-1 rounded-md cursor-pointer ${calendarSystem === 'gregorian' ? 'bg-slate-900 text-white' : 'text-gray-500'}`}>לוח לועזי</button>
+                                            <button type="button" onClick={() => chooseCalendarSystem('hebrew')} className={`px-2 py-1 rounded-md cursor-pointer ${calendarSystem === 'hebrew' ? 'bg-slate-900 text-white' : 'text-gray-500'}`}>לוח עברי</button>
+                                        </div>
                                         <div className="bg-gray-200/70 p-1 rounded-xl flex items-center gap-1 text-[11px] font-black">
                                             {[
                                                 { id: 'DAY', label: 'יום' },
@@ -844,6 +854,7 @@ const Dashboard: React.FC = () => {
                                                             (a: any) => new Date(a.date).toISOString().split('T')[0] === cellDateStr
                                                         ).length;
                                                         const isSelected = cellDateStr === selectedDate;
+                                                        const heb = calendarSystem === 'hebrew' ? hebrewDayInfo(cellDateStr) : null;
 
                                                         cells.push(
                                                             <button
@@ -853,14 +864,19 @@ const Dashboard: React.FC = () => {
                                                                     setSelectedDate(cellDateStr);
                                                                     setCalendarView('DAY');
                                                                 }}
-                                                                className={`h-16 p-1.5 rounded-xl border text-right flex flex-col justify-between transition-all cursor-pointer ${isSelected
+                                                                className={`${heb ? 'min-h-[4.6rem]' : 'h-16'} p-1.5 rounded-xl border text-right flex flex-col justify-between transition-all cursor-pointer ${isSelected
                                                                     ? 'border-blue-600 bg-blue-50/60'
-                                                                    : count > 0
+                                                                    : heb?.holiday
+                                                                        ? 'border-red-100 bg-red-50/40 hover:border-red-200'
+                                                                        : count > 0
                                                                         ? 'border-indigo-100 bg-indigo-50/30 hover:border-indigo-300'
                                                                         : 'border-gray-100 bg-white hover:bg-gray-50'
                                                                     }`}
                                                             >
-                                                                <span className="text-xs font-black text-gray-800">{day}</span>
+                                                                <span className={`${heb ? 'text-[10px] leading-tight' : 'text-xs'} font-black text-gray-800`}>{heb ? heb.dateLabel : day}</span>
+                                                                {heb?.holiday && (
+                                                                    <span className="text-[8px] font-black text-red-600 leading-tight">{heb.holiday}</span>
+                                                                )}
                                                                 {count > 0 && (
                                                                     <span className="px-1.5 py-0.5 bg-blue-600 text-white text-[9px] font-black rounded-md self-end">
                                                                         {count} תורים
@@ -889,7 +905,14 @@ const Dashboard: React.FC = () => {
                                                             <div className="text-right">
                                                                 {calendarView === 'WEEK' && (
                                                                     <span className="inline-block mb-1 px-2 py-0.5 bg-blue-50 text-blue-700 text-[10px] font-black rounded-md">
-                                                                        📆 {new Date(app.date).toLocaleDateString('he-IL', { weekday: 'long', day: '2-digit', month: '2-digit' })}
+                                                                        📆 {calendarSystem === 'hebrew'
+                                                                            ? (() => {
+                                                                                const shown = new Date(app.date);
+                                                                                const key = `${shown.getFullYear()}-${String(shown.getMonth() + 1).padStart(2, '0')}-${String(shown.getDate()).padStart(2, '0')}`;
+                                                                                const heb = hebrewDayInfo(key);
+                                                                                return `${heb.dateLabel}${heb.holiday ? ` · ${heb.holiday}` : ''}`;
+                                                                            })()
+                                                                            : new Date(app.date).toLocaleDateString('he-IL', { weekday: 'long', day: '2-digit', month: '2-digit' })}
                                                                     </span>
                                                                 )}
 
@@ -1652,7 +1675,9 @@ const Dashboard: React.FC = () => {
                                 const [year, month] = closureMonth.split('-').map(Number);
                                 const firstDayIndex = new Date(year, month - 1, 1).getDay();
                                 const daysInMonth = new Date(year, month, 0).getDate();
-                                const monthLabel = new Date(year, month - 1, 1).toLocaleDateString('he-IL', { month: 'long', year: 'numeric' });
+                                const monthLabel = calendarSystem === 'hebrew'
+                                    ? hebrewMonthHeading(year, month)
+                                    : new Date(year, month - 1, 1).toLocaleDateString('he-IL', { month: 'long', year: 'numeric' });
                                 const closedKeys = new Set(
                                     blockedTimes
                                         .filter((row) => !row.staffId && row.startTime === '00:00' && row.endTime === '23:59')
@@ -1665,23 +1690,33 @@ const Dashboard: React.FC = () => {
                                 for (let day = 1; day <= daysInMonth; day++) {
                                     const key = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
                                     const selected = key >= closureStart && key <= closureEnd;
+                                    const heb = calendarSystem === 'hebrew' ? hebrewDayInfo(key) : null;
                                     cells.push(
                                         <button
                                             key={key}
                                             type="button"
                                             onClick={() => handlePickClosureDate(key)}
-                                            className={`h-9 rounded-lg border text-[11px] font-black cursor-pointer ${selected ? 'bg-amber-500 text-white border-amber-500' : closedKeys.has(key) ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-white text-gray-800 border-gray-100 hover:border-amber-300'}`}
+                                            className={`${heb ? 'min-h-12 px-0.5' : 'h-9'} rounded-lg border text-[10px] font-black cursor-pointer leading-tight ${selected ? 'bg-amber-500 text-white border-amber-500' : heb?.holiday ? 'bg-red-50 text-red-700 border-red-100' : closedKeys.has(key) ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-white text-gray-800 border-gray-100 hover:border-amber-300'}`}
                                         >
-                                            {day}
+                                            {heb ? (
+                                                <span className="flex flex-col items-center">
+                                                    <span>{heb.dateLabel}</span>
+                                                    {heb.holiday && <span className={`text-[7px] ${selected ? 'text-white' : 'text-red-600'}`}>{heb.holiday}</span>}
+                                                </span>
+                                            ) : day}
                                         </button>
                                     );
                                 }
                                 return (
                                     <div>
-                                        <div className="flex items-center justify-between mb-2">
+                                        <div className="flex items-center justify-between gap-2 mb-2">
                                             <button type="button" onClick={() => setClosureMonth(shiftDateKey(`${closureMonth}-01`, -1).slice(0, 7))} className="px-2 py-1 rounded-lg bg-gray-100 font-black cursor-pointer">הקודם</button>
-                                            <span className="font-black text-gray-800">{monthLabel}</span>
+                                            <span className="font-black text-gray-800 text-center">{monthLabel}</span>
                                             <button type="button" onClick={() => setClosureMonth(shiftDateKey(`${closureMonth}-01`, 32).slice(0, 7))} className="px-2 py-1 rounded-lg bg-gray-100 font-black cursor-pointer">הבא</button>
+                                        </div>
+                                        <div className="bg-gray-100 p-0.5 rounded-lg flex items-center text-[10px] font-black mb-2">
+                                            <button type="button" onClick={() => chooseCalendarSystem('gregorian')} className={`flex-1 py-1 rounded-md cursor-pointer ${calendarSystem === 'gregorian' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-500'}`}>לוח לועזי</button>
+                                            <button type="button" onClick={() => chooseCalendarSystem('hebrew')} className={`flex-1 py-1 rounded-md cursor-pointer ${calendarSystem === 'hebrew' ? 'bg-slate-900 text-white shadow-xs' : 'text-gray-500'}`}>לוח עברי</button>
                                         </div>
                                         <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-black text-gray-400 mb-1">
                                             {['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'].map((label) => <div key={label}>{label}</div>)}

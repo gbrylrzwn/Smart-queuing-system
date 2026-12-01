@@ -194,15 +194,38 @@ export class AppointmentController {
       res.status(200).json({ slots, scheduleRevision });
     } catch (error: any) {
       if (error.message === 'BUSINESS_CLOSED_TODAY') {
+        const closedBusinessId = Number(req.query.businessId);
+        const note = await AppointmentController.closureNoteFor(closedBusinessId, String(req.query.date || ''));
         res.status(200).json({
           slots: [],
           closedToday: true,
-          scheduleRevision: AvailabilityCache.current(Number(req.query.businessId)),
+          note,
+          scheduleRevision: AvailabilityCache.current(closedBusinessId),
         });
       } else {
         next(error);
       }
     }
+  }
+
+  private static async closureNoteFor(businessId: number, dateStr: string): Promise<string | null> {
+    const [year, month, day] = dateStr.split('-').map(Number);
+    if (!businessId || !year || !month || !day) return null;
+
+    const startOfDay = new Date(year, month - 1, day, 0, 0, 0, 0);
+    const endOfDay = new Date(year, month - 1, day, 23, 59, 59, 999);
+    const blocks = await prisma.blockedTime.findMany({
+      where: {
+        businessId,
+        staffId: null,
+        startTime: '00:00',
+        endTime: '23:59',
+        date: { gte: startOfDay, lte: endOfDay },
+      },
+      select: { reason: true },
+    });
+    const note = blocks.map((block) => (block.reason || '').trim()).find((reason) => reason.length > 0);
+    return note || null;
   }
 
   private static async isStaffOffDay(staffId: number, dateStr: string): Promise<boolean> {

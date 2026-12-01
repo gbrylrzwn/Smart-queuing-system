@@ -8,6 +8,7 @@ const SystemGuide: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const isAdmin = user?.role === 'SUPER_ADMIN';
+  const isStaff = user?.role === 'STAFF';
 
   const adminSteps = [
     {
@@ -47,7 +48,22 @@ const SystemGuide: React.FC = () => {
     },
   ];
 
-  const stepsToShow = isAdmin ? adminSteps : clientSteps;
+  const staffSteps = [
+    {
+      title: '1. היומן האישי',
+      desc: 'במסך היומן מופיעים רק התורים ששובצו אליך. בוחרים יום בלוח ורואים את השעה, את שם הלקוח ואת סוג הטיפול של אותו יום.',
+    },
+    {
+      title: '2. פרטי הלקוח לתור',
+      desc: 'לחיצה על תור פותחת את פרטי הלקוח של התור הזה: שם, טלפון ומשך הטיפול. כשהטיפול נגמר, מסמנים אותו כהושלם מאותו כרטיס.',
+    },
+    {
+      title: '3. המשמרות וההפסקות שלך',
+      desc: 'בתחתית היומן מעדכנים ימי עבודה, שעות משמרת והפסקות. השעות נשארות בתוך שעות הפתיחה של העסק, ושמירה מעדכנת מיד את השעות שהלקוחות יכולים לקבוע.',
+    },
+  ];
+
+  const stepsToShow = isAdmin ? adminSteps : isStaff ? staffSteps : clientSteps;
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans" dir="rtl">
@@ -59,12 +75,14 @@ const SystemGuide: React.FC = () => {
             <SmartQueueLogo size="lg" showTagline />
           </div>
           <h1 className="text-2xl sm:text-4xl font-black text-slate-900 pt-2">
-            {isAdmin ? 'מדריך ניהול ותפעול הפלטפורמה — מנהל מערכת' : 'איך קובעים תור'}
+            {isAdmin ? 'מדריך ניהול ותפעול הפלטפורמה — מנהל מערכת' : isStaff ? 'היומן של איש הצוות' : 'איך קובעים תור'}
           </h1>
           <p className="max-w-2xl mx-auto text-xs sm:text-sm text-slate-500 leading-relaxed">
             {isAdmin
               ? 'סקירה של כלי השליטה, ניהול המנויים, מכסות ההודעות ואבטחת המידע במרכז השליטה.'
-              : 'הסבר קצר על מה שאפשר לעשות כלקוח: למצוא עסק, לקבוע תור, לראות אותו ולבטל אם צריך.'}
+              : isStaff
+                ? 'הסבר קצר על מה שיש במסך שלך: התורים ששובצו אליך, פרטי הלקוח של כל תור, והמשמרות וההפסקות שאתה מעדכן.'
+                : 'הסבר קצר על מה שאפשר לעשות כלקוח: למצוא עסק, לקבוע תור, לראות אותו ולבטל אם צריך.'}
           </p>
         </div>
 
@@ -83,20 +101,22 @@ const SystemGuide: React.FC = () => {
         <div className="bg-slate-900 p-8 rounded-3xl text-white flex flex-col sm:flex-row items-center justify-between gap-4 shadow-lg">
           <div className="text-right">
             <h2 className="text-lg font-black">
-              {isAdmin ? 'חזרה למרכז השליטה הראשי' : 'אפשר להתחיל'}
+              {isAdmin ? 'חזרה למרכז השליטה הראשי' : isStaff ? 'חזרה ליומן שלך' : 'אפשר להתחיל'}
             </h2>
             <p className="text-xs text-slate-300 mt-1">
               {isAdmin
                 ? 'ניהול העסקים, המנויים ומכסות ה-SMS נשאר בלוח הבקרה.'
-                : 'חיפוש העסקים נמצא בדף הבית.'}
+                : isStaff
+                  ? 'התורים, פרטי הלקוחות והמשמרות נמצאים ביומן האישי.'
+                  : 'חיפוש העסקים נמצא בדף הבית.'}
             </p>
           </div>
           <button
             type="button"
-            onClick={() => navigate(isAdmin ? '/admin' : '/')}
+            onClick={() => navigate(isAdmin ? '/admin' : isStaff ? '/staff-dashboard' : '/')}
             className="px-6 py-3 bg-white text-slate-900 hover:bg-slate-100 text-xs font-black rounded-xl shadow-md transition-all cursor-pointer shrink-0"
           >
-            {isAdmin ? 'מעבר ללוח בקרת מנהל' : 'מעבר לחיפוש עסקים'}
+            {isAdmin ? 'מעבר ללוח בקרת מנהל' : isStaff ? 'מעבר ליומן שלי' : 'מעבר לחיפוש עסקים'}
           </button>
         </div>
       </main>

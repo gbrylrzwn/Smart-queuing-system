@@ -61,6 +61,7 @@ const BusinessProfile: React.FC = () => {
 
     const [showWaitlistModal, setShowWaitlistModal] = useState<boolean>(false);
     const [isDayClosed, setIsDayClosed] = useState<boolean>(false);
+    const [dayClosureNote, setDayClosureNote] = useState<string>('');
     const [staffOffDay, setStaffOffDay] = useState<boolean>(false);
 
     const [currentCalendarDate, setCurrentCalendarDate] = useState<Date>(new Date());
@@ -89,6 +90,7 @@ const BusinessProfile: React.FC = () => {
                 setSlotsLoading(true);
                 setSelectedSlot(null);
                 setIsDayClosed(false);
+                setDayClosureNote('');
                 setStaffOffDay(false);
 
                 const staffQuery = selectedStaffId ? `&staffId=${selectedStaffId}` : '';
@@ -96,6 +98,7 @@ const BusinessProfile: React.FC = () => {
                     `/appointments/available?businessId=${id}&serviceId=${selectedServices.join(',')}&date=${selectedDate}${staffQuery}&_=${Date.now()}`
                 );
                 setIsDayClosed(Boolean(response.data?.closedToday));
+                setDayClosureNote(response.data?.note ? String(response.data.note) : '');
                 setStaffOffDay(Boolean(response.data?.staffOffDay));
                 setShabbatMessage(response.data?.isShabbatNow ? (response.data.message || '🕯️ לא ניתן לקבוע תורים בשבת') : null);
 
@@ -121,6 +124,7 @@ const BusinessProfile: React.FC = () => {
                     const freshSlots: string[] = res.data.slots || [];
                     setAvailableSlots(freshSlots);
                     setIsDayClosed(Boolean(res.data?.closedToday));
+                    setDayClosureNote(res.data?.note ? String(res.data.note) : '');
                     setStaffOffDay(Boolean(res.data?.staffOffDay));
                     setShabbatMessage(res.data?.isShabbatNow ? (res.data.message || '🕯️ לא ניתן לקבוע תורים בשבת') : null);
 
@@ -311,10 +315,12 @@ const BusinessProfile: React.FC = () => {
             const freshSlots: string[] = freshResponse.data?.slots || [];
             const freshStaffOffDay = Boolean(freshResponse.data?.staffOffDay);
             const freshClosed = Boolean(freshResponse.data?.closedToday);
+            const freshNote = freshResponse.data?.note ? String(freshResponse.data.note) : '';
             const freshShabbat = Boolean(freshResponse.data?.isShabbatNow);
             setAvailableSlots(freshSlots);
             setStaffOffDay(freshStaffOffDay);
             setIsDayClosed(freshClosed);
+            setDayClosureNote(freshNote);
             setShabbatMessage(freshShabbat ? (freshResponse.data?.message || '🕯️ לא ניתן לקבוע תורים בשבת') : null);
 
             const slotStillOpen = Boolean(selectedSlot) && freshSlots.includes(selectedSlot as string);
@@ -326,7 +332,7 @@ const BusinessProfile: React.FC = () => {
                 } else if (freshShabbat) {
                     alert(freshResponse.data?.message || 'לא ניתן לקבוע תורים בשבת.');
                 } else if (freshClosed) {
-                    alert('העסק סגור בתאריך זה (חופשה או סגירה ביומן). אנא בחר תאריך אחר.');
+                    alert(freshNote ? `העסק סגור ביום זה: ${freshNote}` : 'העסק סגור בתאריך זה (חופשה או סגירה ביומן). אנא בחר תאריך אחר.');
                 } else if (freshSlots.length === 0) {
                     alert('שעות הפעילות של העסק עודכנו והשעה שנבחרה אינה בתוך שעות העבודה. אנא בחר משבצת אחרת.');
                 } else {
@@ -671,7 +677,9 @@ const BusinessProfile: React.FC = () => {
                             {slotsLoading ? (
                                 <div className="text-center text-xs font-bold text-gray-400 py-10 animate-pulse w-full">היומן בבדיקה...</div>
                             ) : isDayClosed ? (
-                                <div className="text-center py-10 bg-slate-50 text-slate-400 rounded-2xl border w-full text-xs font-black">🔒 בית העסק סגור ביום זה.</div>
+                                <div className="text-center py-10 bg-amber-50 text-amber-900 rounded-2xl border border-amber-200 w-full text-xs font-black px-4">
+                                    {dayClosureNote ? `העסק סגור ביום זה: ${dayClosureNote}` : '🔒 בית העסק סגור ביום זה.'}
+                                </div>
                             ) : shabbatMessage ? (
                                 <div className="text-center py-8 bg-amber-50 rounded-2xl border border-amber-200 w-full p-6 flex flex-col items-center gap-2">
                                     <span className="text-2xl">🕯️</span>

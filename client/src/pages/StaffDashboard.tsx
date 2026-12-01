@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import axiosClient from '../api/axiosClient';
 import Navbar from '../components/layout/Navbar';
+import { hebrewDayInfo, hebrewMonthHeading, loadCalendarSystem, saveCalendarSystem, CalendarSystem } from '../utils/hebrewCalendar';
 
 const DAY_LABELS = ['יום ראשון', 'יום שני', 'יום שלישי', 'יום רביעי', 'יום חמישי', 'יום שישי', 'שבת'];
 
@@ -17,6 +18,11 @@ const StaffDashboard: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
   const [visibleMonth, setVisibleMonth] = useState<string>(todayKey().slice(0, 7));
+  const [calendarSystem, setCalendarSystem] = useState<CalendarSystem>(loadCalendarSystem);
+  const chooseCalendarSystem = (mode: CalendarSystem) => {
+    setCalendarSystem(mode);
+    saveCalendarSystem(mode);
+  };
   const [selectedAppointment, setSelectedAppointment] = useState<any>(null);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
   const [staffHours, setStaffHours] = useState<any[]>([]);
@@ -108,7 +114,9 @@ const StaffDashboard: React.FC = () => {
   const [year, month] = visibleMonth.split('-').map(Number);
   const firstDayIndex = new Date(year, month - 1, 1).getDay();
   const daysInMonth = new Date(year, month, 0).getDate();
-  const monthLabel = new Date(year, month - 1, 1).toLocaleDateString('he-IL', { month: 'long', year: 'numeric' });
+  const monthLabel = calendarSystem === 'hebrew'
+    ? hebrewMonthHeading(year, month)
+    : new Date(year, month - 1, 1).toLocaleDateString('he-IL', { month: 'long', year: 'numeric' });
 
   const shiftMonth = (delta: number) => {
     const next = new Date(year, month - 1 + delta, 1);
@@ -141,9 +149,13 @@ const StaffDashboard: React.FC = () => {
             </div>
 
             <section className="bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-base font-black text-slate-900">היומן שלי</h2>
-                <div className="flex items-center gap-2 text-xs font-black">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-black">
+                  <div className="bg-slate-100 p-0.5 rounded-lg flex items-center text-[10px]">
+                    <button type="button" onClick={() => chooseCalendarSystem('gregorian')} className={`px-2 py-1 rounded-md cursor-pointer ${calendarSystem === 'gregorian' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'}`}>לוח לועזי</button>
+                    <button type="button" onClick={() => chooseCalendarSystem('hebrew')} className={`px-2 py-1 rounded-md cursor-pointer ${calendarSystem === 'hebrew' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-500'}`}>לוח עברי</button>
+                  </div>
                   <button type="button" onClick={() => shiftMonth(-1)} className="px-3 py-1.5 rounded-xl bg-slate-100 cursor-pointer">הקודם</button>
                   <span>{monthLabel}</span>
                   <button type="button" onClick={() => shiftMonth(1)} className="px-3 py-1.5 rounded-xl bg-slate-100 cursor-pointer">הבא</button>
@@ -161,6 +173,7 @@ const StaffDashboard: React.FC = () => {
                   const key = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
                   const count = countsByDate.get(key) || 0;
                   const selected = key === selectedDate;
+                  const heb = calendarSystem === 'hebrew' ? hebrewDayInfo(key) : null;
                   return (
                     <button
                       key={key}
@@ -169,9 +182,10 @@ const StaffDashboard: React.FC = () => {
                         setSelectedDate(key);
                         setSelectedAppointment(null);
                       }}
-                      className={`h-14 p-1.5 rounded-xl border text-right flex flex-col justify-between cursor-pointer ${selected ? 'border-indigo-600 bg-indigo-50' : count > 0 ? 'border-indigo-100 bg-indigo-50/40' : 'border-slate-100 bg-white'}`}
+                      className={`${heb ? 'min-h-16' : 'h-14'} p-1.5 rounded-xl border text-right flex flex-col justify-between cursor-pointer ${selected ? 'border-indigo-600 bg-indigo-50' : heb?.holiday ? 'border-red-100 bg-red-50/50' : count > 0 ? 'border-indigo-100 bg-indigo-50/40' : 'border-slate-100 bg-white'}`}
                     >
-                      <span className="text-xs font-black text-slate-800">{day}</span>
+                      <span className={`${heb ? 'text-[10px] leading-tight' : 'text-xs'} font-black text-slate-800`}>{heb ? heb.dateLabel : day}</span>
+                      {heb?.holiday && <span className="text-[8px] font-black text-red-600 leading-tight">{heb.holiday}</span>}
                       {count > 0 && <span className="text-[9px] font-black text-indigo-700">{count} תורים</span>}
                     </button>
                   );
@@ -182,7 +196,7 @@ const StaffDashboard: React.FC = () => {
             <section className="grid grid-cols-1 lg:grid-cols-5 gap-4">
               <div className="lg:col-span-3 bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-3">
                 <h2 className="text-base font-black text-slate-900">
-                  תורים ל-{selectedDate.split('-').reverse().join('/')} ({dayAppointments.length})
+                  תורים ל-{calendarSystem === 'hebrew' ? `${hebrewDayInfo(selectedDate).dateLabel}${hebrewDayInfo(selectedDate).holiday ? ` · ${hebrewDayInfo(selectedDate).holiday}` : ''}` : selectedDate.split('-').reverse().join('/')} ({dayAppointments.length})
                 </h2>
                 {dayAppointments.length === 0 ? (
                   <div className="py-10 text-center text-xs font-bold text-slate-400">אין תורים משויכים אליך בתאריך שנבחר.</div>
