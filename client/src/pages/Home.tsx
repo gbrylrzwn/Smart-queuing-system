@@ -38,7 +38,6 @@ const Home: React.FC = () => {
   const [businessToRemove, setBusinessToRemove] = useState<Business | null>(null);
   const [userLocation, setUserLocation] = useState<{ lat: number; lon: number } | null>(null);
   const [filterByLocation, setFilterByLocation] = useState<boolean>(false);
-  const [showAllCountry, setShowAllCountry] = useState<boolean>(false);
   const [locationLoading, setLocationLoading] = useState<boolean>(false);
   const autoLocationAppliedRef = useRef(false);
   const favoritesRequestRef = useRef(0);
@@ -164,12 +163,10 @@ const Home: React.FC = () => {
   const handleToggleLocationFilter = () => {
     if (filterByLocation) {
       setFilterByLocation(false);
-      setShowAllCountry(true);
       return;
     }
 
     const enableNearby = () => {
-      setShowAllCountry(false);
       setFilterByLocation(true);
     };
 
@@ -348,9 +345,8 @@ const Home: React.FC = () => {
   }, [loading, businesses.length]);
 
   useEffect(() => {
-    const singleBusiness = businesses.length === 1;
     const query = activeSearchTerm.trim().toLowerCase();
-    const isSearching = query !== '' || activeCategory !== 'ALL' || filterByLocation || showAllCountry;
+    const isSearching = query !== '' || activeCategory !== 'ALL';
     let results = [...businesses];
 
     if (isSearching) {
@@ -414,14 +410,13 @@ const Home: React.FC = () => {
           .sort((a, b) => a.distance - b.distance)
           .map((item) => item.business);
       }
-    } else if (singleBusiness) {
-      results = [...businesses];
     } else {
-      results = [];
+      const favoriteIds = new Set(favorites);
+      results = businesses.filter((business) => favoriteIds.has(Number(business.id)));
     }
 
     setFilteredBusinesses(results);
-  }, [activeSearchTerm, activeCategory, businesses, favorites, filterByLocation, showAllCountry, userLocation]);
+  }, [activeSearchTerm, activeCategory, businesses, favorites, filterByLocation, userLocation]);
   const handleSearchSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setActiveSearchTerm(searchTerm);
@@ -476,8 +471,7 @@ const Home: React.FC = () => {
     return null;
   }
 
-  const isSearchingActive = activeSearchTerm.trim() !== '' || activeCategory !== 'ALL' || filterByLocation || showAllCountry;
-  const showBusinessResults = isSearchingActive || businesses.length === 1;
+  const isSearchingActive = activeSearchTerm.trim() !== '' || activeCategory !== 'ALL';
 
   const handleOpenBusiness = (businessId: number) => {
     if (activeAppointmentsCount >= 3) {
@@ -627,7 +621,7 @@ const Home: React.FC = () => {
         )}
 
         {error && <div className="text-center text-red-600 font-medium py-10 bg-red-50 rounded-2xl border border-red-100 my-8 max-w-3xl mx-auto text-right px-6" dir="rtl">{error}</div>}
-        {!loading && !error && showBusinessResults && (
+        {!loading && !error && (
           filteredBusinesses.length === 0 ? (
             <div className="text-center text-gray-400 py-16 bg-white rounded-2xl border border-gray-100 shadow-sm mt-8 max-w-xl mx-auto p-8" dir="rtl">
               <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-slate-100 text-slate-500 flex items-center justify-center">
