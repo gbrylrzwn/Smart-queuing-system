@@ -53,6 +53,9 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, enforceCl
   }
 
   if (enforceClientOnly && user && user.role !== 'CLIENT') {
+    if (user.role === 'STAFF') {
+      return <Navigate to="/staff-dashboard" replace />;
+    }
     logout();
     return <Navigate to={`/login?redirect=${encodeURIComponent(location.pathname)}`} replace />;
   }
@@ -62,7 +65,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, enforceCl
   }
 
   if (allowedRoles && !allowedRoles.includes(user.role)) {
-    return <Navigate to="/" replace />;
+    return <Navigate to={user.role === 'STAFF' ? '/staff-dashboard' : '/'} replace />;
   }
 
   if (user.role === 'BUSINESS_OWNER' && isSuspended) {

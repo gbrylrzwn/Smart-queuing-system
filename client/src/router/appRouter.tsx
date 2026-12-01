@@ -101,6 +101,8 @@ const AppRouter: React.FC = () => {
   const isAllowedDuringLaunch =
     user?.role === 'SUPER_ADMIN' ||
     user?.role === 'BUSINESS_OWNER' ||
+    user?.role === 'STAFF' ||
+    currentPath === '/staff-dashboard' ||
     currentPath === '/login' ||
     currentPath === '/register';
 

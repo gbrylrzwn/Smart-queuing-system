@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import prisma from '../Config/db';
 import { QueueService } from '../Services/queueService';
+import { AvailabilityCache } from '../Services/availabilityCache';
 import { NotificationService } from '../Services/notificationService';
 import jwt from 'jsonwebtoken';
 import { GoogleCalendarController } from './googleCalendarController';
@@ -168,11 +169,16 @@ export class AppointmentController {
         return;
       }
 
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      const scheduleRevision = AvailabilityCache.current(businessId);
+
       const business = await prisma.business.findUnique({ where: { id: businessId } });
       if (business && (await isCurrentlyShabbat(business.latitude, business.longitude))) {
         res.status(200).json({
           slots: [],
           isShabbatNow: true,
+          scheduleRevision,
           message: 'שבת שלום! לא ניתן לקבוע תורים במהלך השבת. המערכת תיפתח מיד עם צאת השבת.',
         });
         return;
@@ -181,14 +187,18 @@ export class AppointmentController {
       const slots = await QueueService.getAvailableSlots(businessId, serviceIds, dateStr, staffId);
 
       if (staffId && await AppointmentController.isStaffOffDay(staffId, dateStr)) {
-        res.status(200).json({ slots: [], staffOffDay: true });
+        res.status(200).json({ slots: [], staffOffDay: true, scheduleRevision });
         return;
       }
 
-      res.status(200).json({ slots });
+      res.status(200).json({ slots, scheduleRevision });
     } catch (error: any) {
       if (error.message === 'BUSINESS_CLOSED_TODAY') {
-        res.status(200).json({ slots: [], closedToday: true });
+        res.status(200).json({
+          slots: [],
+          closedToday: true,
+          scheduleRevision: AvailabilityCache.current(Number(req.query.businessId)),
+        });
       } else {
         next(error);
       }
@@ -231,6 +241,18 @@ export class AppointmentController {
       }
       if (error?.message === 'STAFF_OFF_DAY') {
         res.status(409).json({ error: 'העובד אינו עובד ביום זה' });
+        return true;
+      }
+      if (error?.message === 'BREAK_CONFLICT') {
+        res.status(409).json({
+          error: 'השעה שנבחרה נחסמה בעקבות עדכון משמרת או הפסקה. אנא בחר משבצת אחרת.',
+        });
+        return true;
+      }
+      if (error?.message === 'BUSINESS_CLOSED_TODAY') {
+        res.status(409).json({
+          error: 'העסק סגור בתאריך זה (חופשה או סגירה ביומן). אנא בחר תאריך אחר.',
+        });
         return true;
       }
       throw error;
@@ -389,6 +411,10 @@ export class AppointmentController {
         appointment: newAppointment 
       });
     } catch (error: any) {
+      if (error.message === 'BUSINESS_CLOSED_TODAY') {
+        res.status(409).json({ error: 'העסק סגור בתאריך זה (חופשה או סגירה ביומן). אנא בחר תאריך אחר.' });
+        return;
+      }
       if (error.message === 'The requested time slot is no longer available.') {
         res.status(409).json({ error: error.message });
         return;
@@ -463,6 +489,10 @@ export class AppointmentController {
         appointment: newAppointment
       });
     } catch (error: any) {
+      if (error.message === 'BUSINESS_CLOSED_TODAY') {
+        res.status(409).json({ error: 'העסק סגור בתאריך זה (חופשה או סגירה ביומן). אנא בחר תאריך אחר.' });
+        return;
+      }
       if (error.message && (error.message.includes('not available') || error.message.includes('taken'))) {
         res.status(409).json({ error: 'השעה שנבחרה כבר תפוסה אצל איש צוות זה. אנא בחר שעה אחרת.' });
         return;
@@ -1370,6 +1400,10 @@ export class AppointmentController {
         appointment: newAppointment
       });
     } catch (error: any) {
+      if (error.message === 'BUSINESS_CLOSED_TODAY') {
+        res.status(409).json({ error: 'העסק סגור בתאריך זה (חופשה או סגירה ביומן). אנא בחר תאריך אחר.' });
+        return;
+      }
       if (error.message === 'The requested time slot is no longer available.') {
         res.status(409).json({ error: error.message });
         return;

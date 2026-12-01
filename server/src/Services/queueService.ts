@@ -114,6 +114,7 @@ export class QueueService {
 
     const startOfDay = new Date(year, month - 1, day);
     startOfDay.setHours(0, 0, 0, 0);
+    const endOfDay = new Date(year, month - 1, day, 23, 59, 59, 999);
 
     // 1. בדיקת שעות הפעילות הכלליות של העסק ליום זה
     const businessHours = await prisma.workingHours.findFirst({
@@ -124,13 +125,20 @@ export class QueueService {
       throw new Error('BUSINESS_CLOSED_TODAY');
     }
 
-    // שליפת חסימות זמן וימי חופשה נקודתיים לאותו תאריך
+    // שליפת חסימות זמן וימי חופשה לאותו יום, כולל תאריכים שנשמרו בחצות מקומית או UTC
     const dayBlockedTimes = await prisma.blockedTime.findMany({
       where: {
         businessId,
-        date: startOfDay
+        date: { gte: startOfDay, lte: endOfDay }
       }
     });
+
+    const businessClosedAllDay = dayBlockedTimes.some((block) =>
+      block.staffId === null && block.startTime <= '00:00' && block.endTime >= '23:59'
+    );
+    if (businessClosedAllDay) {
+      throw new Error('BUSINESS_CLOSED_TODAY');
+    }
 
     // 2. סכימת משך הטיפול הכולל של כל השירותים שנבחרו
     const services = await prisma.service.findMany({
@@ -233,6 +241,21 @@ export class QueueService {
     }
 
     const dayOfWeek = new Date(year, month - 1, day, 12, 0, 0).getDay();
+    const dayStart = new Date(year, month - 1, day, 0, 0, 0, 0);
+    const dayEnd = new Date(year, month - 1, day, 23, 59, 59, 999);
+    const dayBlockedTimes = await prisma.blockedTime.findMany({
+      where: {
+        businessId: data.businessId,
+        date: { gte: dayStart, lte: dayEnd },
+      },
+    });
+    const businessClosedAllDay = dayBlockedTimes.some((block) =>
+      block.staffId === null && block.startTime <= '00:00' && block.endTime >= '23:59'
+    );
+    if (businessClosedAllDay) {
+      throw new Error('BUSINESS_CLOSED_TODAY');
+    }
+
     const services = await prisma.service.findMany({
       where: { id: { in: data.serviceIds } },
     });
@@ -263,16 +286,41 @@ export class QueueService {
 
     const staff = await prisma.staff.findMany({
       where: { businessId: data.businessId },
-      include: { workingHours: true },
+      include: { workingHours: true, breaks: true },
     });
 
-    if (staff.length === 0) return;
+    const overlapsWindow = (startTime: string, endTime: string): boolean => {
+      const blockStart = QueueService.clockToMinutes(startTime);
+      const blockEnd = QueueService.clockToMinutes(endTime);
+      if (Number.isNaN(blockStart) || Number.isNaN(blockEnd)) return false;
+      return startMin < blockEnd && endMin > blockStart;
+    };
+
+    if (staff.length === 0) {
+      const businessBlocks = dayBlockedTimes.filter((block) => block.staffId === null);
+      if (businessBlocks.some((block) => overlapsWindow(block.startTime, block.endTime))) {
+        throw new Error('BREAK_CONFLICT');
+      }
+      return;
+    }
 
     const memberFits = (member: (typeof staff)[number]): boolean => {
       if (member.workingHours.length === 0) return true;
       const today = member.workingHours.find((hours) => hours.day === dayOfWeek);
       if (!today || !today.isOpen) return false;
       return fitsWindow(today.openTime, today.closeTime);
+    };
+
+    const memberAvailable = (member: (typeof staff)[number]): boolean => {
+      if (!memberFits(member)) return false;
+      if (member.breaks.some((brk) => brk.day === dayOfWeek && overlapsWindow(brk.startTime, brk.endTime))) {
+        return false;
+      }
+      const blocks = dayBlockedTimes.filter((block) => block.staffId === null || block.staffId === member.id);
+      if (blocks.some((block) => overlapsWindow(block.startTime, block.endTime))) {
+        return false;
+      }
+      return true;
     };
 
     if (data.staffId) {
@@ -289,11 +337,14 @@ export class QueueService {
       if (!memberFits(member)) {
         throw new Error('OUTSIDE_BUSINESS_HOURS');
       }
+      if (!memberAvailable(member)) {
+        throw new Error('BREAK_CONFLICT');
+      }
       return;
     }
 
-    if (!staff.some((member) => memberFits(member))) {
-      throw new Error('OUTSIDE_BUSINESS_HOURS');
+    if (!staff.some((member) => memberAvailable(member))) {
+      throw new Error(staff.some((member) => memberFits(member)) ? 'BREAK_CONFLICT' : 'OUTSIDE_BUSINESS_HOURS');
     }
   }
 

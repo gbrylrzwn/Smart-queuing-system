@@ -10,6 +10,7 @@ router.delete('/revoke/:staffId', authMiddleware, StaffAuthController.revokeStaf
 
 // אזור אישי מאובטח לאיש הצוות
 router.get('/my-dashboard', authMiddleware, StaffAuthController.getMyStaffDashboard);
+router.put('/my-schedule', authMiddleware, StaffAuthController.updateMySchedule);
 router.patch('/appointments/:appointmentId/status', authMiddleware, StaffAuthController.updateMyAppointmentStatus);
 
 export default router;

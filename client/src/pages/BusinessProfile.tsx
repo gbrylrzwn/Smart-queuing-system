@@ -93,7 +93,7 @@ const BusinessProfile: React.FC = () => {
 
                 const staffQuery = selectedStaffId ? `&staffId=${selectedStaffId}` : '';
                 const response = await axiosClient.get(
-                    `/appointments/available?businessId=${id}&serviceId=${selectedServices.join(',')}&date=${selectedDate}${staffQuery}`
+                    `/appointments/available?businessId=${id}&serviceId=${selectedServices.join(',')}&date=${selectedDate}${staffQuery}&_=${Date.now()}`
                 );
                 setIsDayClosed(Boolean(response.data?.closedToday));
                 setStaffOffDay(Boolean(response.data?.staffOffDay));
@@ -110,13 +110,13 @@ const BusinessProfile: React.FC = () => {
             }
         };
         fetchSlots();
-        // רענון שקט ברקע כל 15 שניות בזמן שהלקוח בוחר שעה (שלב 3)
+        // רענון שקט ברקע כל 4 שניות בזמן שהלקוח בוחר שעה (שלב 3)
         const intervalId = setInterval(async () => {
             if (currentStep === 3 && id && selectedServices.length > 0 && selectedDate) {
                 try {
                     const staffQuery = selectedStaffId ? `&staffId=${selectedStaffId}` : '';
                     const res = await axiosClient.get(
-                        `/appointments/available?businessId=${id}&serviceId=${selectedServices.join(',')}&date=${selectedDate}${staffQuery}`
+                        `/appointments/available?businessId=${id}&serviceId=${selectedServices.join(',')}&date=${selectedDate}${staffQuery}&_=${Date.now()}`
                     );
                     const freshSlots: string[] = res.data.slots || [];
                     setAvailableSlots(freshSlots);
@@ -127,7 +127,7 @@ const BusinessProfile: React.FC = () => {
                     setSelectedSlot(prev => (prev && !freshSlots.includes(prev) ? null : prev));
                 } catch { }
             }
-        }, 15000);
+        }, 4000);
 
         return () => clearInterval(intervalId);
 
@@ -306,7 +306,7 @@ const BusinessProfile: React.FC = () => {
 
             const staffQuery = selectedStaffId ? `&staffId=${selectedStaffId}` : '';
             const freshResponse = await axiosClient.get(
-                `/appointments/available?businessId=${id}&serviceId=${selectedServices.join(',')}&date=${selectedDate}${staffQuery}`
+                `/appointments/available?businessId=${id}&serviceId=${selectedServices.join(',')}&date=${selectedDate}${staffQuery}&_=${Date.now()}`
             );
             const freshSlots: string[] = freshResponse.data?.slots || [];
             const freshStaffOffDay = Boolean(freshResponse.data?.staffOffDay);
@@ -325,7 +325,9 @@ const BusinessProfile: React.FC = () => {
                     alert('העובד אינו עובד ביום זה');
                 } else if (freshShabbat) {
                     alert(freshResponse.data?.message || 'לא ניתן לקבוע תורים בשבת.');
-                } else if (freshClosed || freshSlots.length === 0) {
+                } else if (freshClosed) {
+                    alert('העסק סגור בתאריך זה (חופשה או סגירה ביומן). אנא בחר תאריך אחר.');
+                } else if (freshSlots.length === 0) {
                     alert('שעות הפעילות של העסק עודכנו והשעה שנבחרה אינה בתוך שעות העבודה. אנא בחר משבצת אחרת.');
                 } else {
                     alert('המשבצת נתפסה. נא לבחור שעה אחרת.');

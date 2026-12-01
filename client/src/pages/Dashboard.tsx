@@ -118,7 +118,7 @@ const Dashboard: React.FC = () => {
                 setManualSlot('');
                 const staffParam = manualStaffId ? `&staffId=${manualStaffId}` : '';
                 const res = await axiosClient.get(
-                    `/appointments/available?businessId=${myBusiness.id}&serviceId=${manualServiceIds.join(',')}&date=${manualDate}${staffParam}`
+                    `/appointments/available?businessId=${myBusiness.id}&serviceId=${manualServiceIds.join(',')}&date=${manualDate}${staffParam}&_=${Date.now()}`
                 );
                 const rawSlots: string[] = res.data.slots || [];
                 const now = new Date();
@@ -171,15 +171,14 @@ const Dashboard: React.FC = () => {
             setSavingManual(false);
         }
     };
-    // סטייטים ופונקציות לחסימת זמנים וימי חופשה נקודתיים
+    // חופשות וסגירת עסק לפי לוח שנה
     const [showBlockModal, setShowBlockModal] = useState<boolean>(false);
     const [blockedTimes, setBlockedTimes] = useState<any[]>([]);
-    const [blockStaffId, setBlockStaffId] = useState<string>('');
-    const [blockDate, setBlockDate] = useState<string>(selectedDate);
-    const [blockFullDay, setBlockFullDay] = useState<boolean>(false);
-    const [blockStartTime, setBlockStartTime] = useState<string>('10:00');
-    const [blockEndTime, setBlockEndTime] = useState<string>('12:00');
-    const [blockReason, setBlockReason] = useState<string>('');
+    const [closureStart, setClosureStart] = useState<string>(selectedDate);
+    const [closureEnd, setClosureEnd] = useState<string>(selectedDate);
+    const [closureAnchor, setClosureAnchor] = useState<string | null>(null);
+    const [closureMonth, setClosureMonth] = useState<string>(selectedDate.slice(0, 7));
+    const [closureNote, setClosureNote] = useState<string>('');
     const [savingBlock, setSavingBlock] = useState<boolean>(false);
 
     const fetchBlockedTimes = async (bizId: number) => {
@@ -191,34 +190,91 @@ const Dashboard: React.FC = () => {
         }
     };
 
-    const handleAddBlockedTime = async (e: React.FormEvent) => {
+    const closureDateKey = (value: string) => {
+        const parsed = new Date(value);
+        if (Number.isNaN(parsed.getTime())) return String(value).slice(0, 10);
+        return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
+    };
+
+    const shiftDateKey = (key: string, days: number) => {
+        const [year, month, day] = key.split('-').map(Number);
+        const next = new Date(year, month - 1, day);
+        next.setDate(next.getDate() + days);
+        return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-${String(next.getDate()).padStart(2, '0')}`;
+    };
+
+    const closureGroups = (() => {
+        const fullDays = blockedTimes
+            .filter((row) => !row.staffId && row.startTime === '00:00' && row.endTime === '23:59')
+            .map((row) => ({ ...row, key: closureDateKey(row.date) }))
+            .sort((a, b) => a.key.localeCompare(b.key) || a.id - b.id);
+        const groups: Array<{ ids: number[]; start: string; end: string; reason: string; legacy: boolean; detail: string }> = [];
+        fullDays.forEach((row) => {
+            const reason = row.reason || '';
+            const last = groups[groups.length - 1];
+            if (last && !last.legacy && last.reason === reason && shiftDateKey(last.end, 1) === row.key) {
+                last.end = row.key;
+                last.ids.push(row.id);
+            } else {
+                groups.push({ ids: [row.id], start: row.key, end: row.key, reason, legacy: false, detail: '' });
+            }
+        });
+        blockedTimes
+            .filter((row) => row.staffId || row.startTime !== '00:00' || row.endTime !== '23:59')
+            .forEach((row) => {
+                groups.push({
+                    ids: [row.id],
+                    start: closureDateKey(row.date),
+                    end: closureDateKey(row.date),
+                    reason: row.reason || '',
+                    legacy: true,
+                    detail: row.staff?.name
+                        ? `${row.staff.name} • ${row.startTime}-${row.endTime}`
+                        : `${row.startTime}-${row.endTime}`,
+                });
+            });
+        return groups;
+    })();
+
+    const handlePickClosureDate = (key: string) => {
+        if (!closureAnchor) {
+            setClosureAnchor(key);
+            setClosureStart(key);
+            setClosureEnd(key);
+            return;
+        }
+        setClosureStart(key < closureAnchor ? key : closureAnchor);
+        setClosureEnd(key < closureAnchor ? closureAnchor : key);
+        setClosureAnchor(null);
+    };
+
+    const handleAddClosure = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!myBusiness?.id || !blockDate) return;
+        if (!myBusiness?.id || !closureStart || !closureEnd) return;
         try {
             setSavingBlock(true);
             await axiosClient.post(`/business/${myBusiness.id}/blocked-times`, {
-                staffId: blockStaffId ? Number(blockStaffId) : null,
-                date: blockDate,
-                isFullDay: blockFullDay,
-                startTime: blockStartTime,
-                endTime: blockEndTime,
-                reason: blockReason
+                startDate: closureStart,
+                endDate: closureEnd,
+                isFullDay: true,
+                reason: closureNote
             });
-            alert('החסימה נשמרה בהצלחה ביומן!');
-            setBlockReason('');
+            alert('ימי הסגירה נשמרו והתאריכים נחסמו לקביעת תורים.');
+            setClosureNote('');
+            setClosureAnchor(null);
             await fetchBlockedTimes(myBusiness.id);
         } catch (err: any) {
-            alert(err.response?.data?.error || 'נכשלנו בשמירת החסימה.');
+            alert(err.response?.data?.error || 'נכשלנו בשמירת ימי הסגירה.');
         } finally {
             setSavingBlock(false);
         }
     };
 
-    const handleDeleteBlockedTime = async (blockId: number) => {
+    const handleDeleteClosureGroup = async (ids: number[]) => {
         const ok = await showConfirm({
-            title: 'הסרת חסימת זמן',
-            message: 'האם להסיר חסימת זמן זו ולפתוח את השעות לקביעת תורים?',
-            confirmText: 'כן, הסר חסימה',
+            title: 'ביטול סגירת עסק',
+            message: 'האם לבטל את הסגירה ולפתוח את התאריכים האלה לקביעת תורים?',
+            confirmText: 'כן, פתח תאריכים',
             cancelText: 'ביטול',
             isDanger: true,
         });
@@ -226,10 +282,13 @@ const Dashboard: React.FC = () => {
         if (!ok) return;
 
         try {
-            await axiosClient.delete(`/business/blocked-times/${blockId}`);
+            for (const blockId of ids) {
+                await axiosClient.delete(`/business/blocked-times/${blockId}`);
+            }
             if (myBusiness?.id) await fetchBlockedTimes(myBusiness.id);
         } catch {
-            alert('נכשלנו בהסרת החסימה.');
+            alert('נכשלנו בביטול הסגירה.');
+            if (myBusiness?.id) await fetchBlockedTimes(myBusiness.id);
         }
     };
     const sendWhatsAppReminder = (app: any) => {
@@ -731,13 +790,16 @@ const Dashboard: React.FC = () => {
                                         <button
                                             type="button"
                                             onClick={() => {
-                                                setBlockDate(selectedDate);
+                                                setClosureStart(selectedDate);
+                                                setClosureEnd(selectedDate);
+                                                setClosureAnchor(null);
+                                                setClosureMonth(selectedDate.slice(0, 7));
                                                 if (myBusiness?.id) fetchBlockedTimes(myBusiness.id);
                                                 setShowBlockModal(true);
                                             }}
                                             className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-black rounded-xl transition-all cursor-pointer"
                                         >
-                                            🚫 חסימות וחופשות
+                                            חופשות וסגירת עסק
                                         </button>
 
                                         <button
@@ -1576,77 +1638,100 @@ const Dashboard: React.FC = () => {
             )}
             {showBlockModal && (
                 <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4" dir="rtl">
-                    <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-gray-100 max-h-[90vh] overflow-y-auto text-right">
+                    <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-gray-100 max-h-[90vh] overflow-y-auto text-right">
                         <div className="flex items-center justify-between border-b pb-3 mb-4">
                             <div>
-                                <h3 className="text-base font-black text-gray-900">🚫 חסימת שעות וימי חופשה</h3>
-                                <p className="text-[11px] text-gray-400">נעילת זמנים חד-פעמית עבור העסק או עובד ספציפי</p>
+                                <h3 className="text-base font-black text-gray-900">חופשות וסגירת עסק לפי לוח שנה</h3>
+                                <p className="text-[11px] text-gray-400">בחרו תאריך או טווח תאריכים. הימים ייחסמו אוטומטית לקביעת תורים.</p>
                             </div>
                             <button type="button" onClick={() => setShowBlockModal(false)} className="w-8 h-8 rounded-full bg-gray-100 text-gray-600 font-black cursor-pointer">✕</button>
                         </div>
 
-                        <form onSubmit={handleAddBlockedTime} className="space-y-3 text-xs border-b pb-4 mb-4">
+                        <form onSubmit={handleAddClosure} className="space-y-3 text-xs border-b pb-4 mb-4">
+                            {(() => {
+                                const [year, month] = closureMonth.split('-').map(Number);
+                                const firstDayIndex = new Date(year, month - 1, 1).getDay();
+                                const daysInMonth = new Date(year, month, 0).getDate();
+                                const monthLabel = new Date(year, month - 1, 1).toLocaleDateString('he-IL', { month: 'long', year: 'numeric' });
+                                const closedKeys = new Set(
+                                    blockedTimes
+                                        .filter((row) => !row.staffId && row.startTime === '00:00' && row.endTime === '23:59')
+                                        .map((row) => closureDateKey(row.date))
+                                );
+                                const cells = [];
+                                for (let i = 0; i < firstDayIndex; i++) {
+                                    cells.push(<div key={`empty-${i}`} className="h-9 rounded-lg bg-gray-50/50" />);
+                                }
+                                for (let day = 1; day <= daysInMonth; day++) {
+                                    const key = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                                    const selected = key >= closureStart && key <= closureEnd;
+                                    cells.push(
+                                        <button
+                                            key={key}
+                                            type="button"
+                                            onClick={() => handlePickClosureDate(key)}
+                                            className={`h-9 rounded-lg border text-[11px] font-black cursor-pointer ${selected ? 'bg-amber-500 text-white border-amber-500' : closedKeys.has(key) ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-white text-gray-800 border-gray-100 hover:border-amber-300'}`}
+                                        >
+                                            {day}
+                                        </button>
+                                    );
+                                }
+                                return (
+                                    <div>
+                                        <div className="flex items-center justify-between mb-2">
+                                            <button type="button" onClick={() => setClosureMonth(shiftDateKey(`${closureMonth}-01`, -1).slice(0, 7))} className="px-2 py-1 rounded-lg bg-gray-100 font-black cursor-pointer">הקודם</button>
+                                            <span className="font-black text-gray-800">{monthLabel}</span>
+                                            <button type="button" onClick={() => setClosureMonth(shiftDateKey(`${closureMonth}-01`, 32).slice(0, 7))} className="px-2 py-1 rounded-lg bg-gray-100 font-black cursor-pointer">הבא</button>
+                                        </div>
+                                        <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-black text-gray-400 mb-1">
+                                            {['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'].map((label) => <div key={label}>{label}</div>)}
+                                        </div>
+                                        <div className="grid grid-cols-7 gap-1">{cells}</div>
+                                        <p className="text-[10px] text-gray-400 mt-2">לחיצה ראשונה בוחרת התחלה, לחיצה שנייה סוגרת טווח. יום בודד נשמר בלי לחיצה נוספת.</p>
+                                    </div>
+                                );
+                            })()}
+
                             <div className="grid grid-cols-2 gap-2.5">
                                 <div>
-                                    <label className="block font-bold text-gray-700 mb-1">עבור מי החסימה?</label>
-                                    <select value={blockStaffId} onChange={(e) => setBlockStaffId(e.target.value)} className="w-full px-3 py-2 border rounded-xl bg-white font-bold text-right">
-                                        <option value="">🏢 כל העסק</option>
-                                        {myBusiness?.staff?.map((m: any) => (
-                                            <option key={m.id} value={m.id}>👤 {m.name}</option>
-                                        ))}
-                                    </select>
+                                    <label className="block font-bold text-gray-700 mb-1">מתאריך</label>
+                                    <input type="date" required value={closureStart} onChange={(e) => { setClosureStart(e.target.value); setClosureAnchor(null); if (e.target.value > closureEnd) setClosureEnd(e.target.value); }} className="w-full px-3 py-2 border rounded-xl bg-white font-bold text-right" />
                                 </div>
                                 <div>
-                                    <label className="block font-bold text-gray-700 mb-1">תאריך *</label>
-                                    <input type="date" required value={blockDate} onChange={(e) => setBlockDate(e.target.value)} className="w-full px-3 py-2 border rounded-xl bg-white font-bold text-right" />
+                                    <label className="block font-bold text-gray-700 mb-1">עד תאריך</label>
+                                    <input type="date" required value={closureEnd} onChange={(e) => { setClosureEnd(e.target.value); setClosureAnchor(null); if (e.target.value < closureStart) setClosureStart(e.target.value); }} className="w-full px-3 py-2 border rounded-xl bg-white font-bold text-right" />
                                 </div>
                             </div>
 
-                            <label className="flex items-center gap-2 bg-amber-50/70 p-2.5 rounded-xl border border-amber-100 cursor-pointer">
-                                <input type="checkbox" checked={blockFullDay} onChange={(e) => setBlockFullDay(e.target.checked)} className="rounded text-amber-600" />
-                                <span className="font-black text-amber-900">חסימת יום שלם (יום חופש מלא)</span>
-                            </label>
-
-                            {!blockFullDay && (
-                                <div className="grid grid-cols-2 gap-2.5">
-                                    <div>
-                                        <label className="block font-bold text-gray-700 mb-1">משעה *</label>
-                                        <input type="time" required value={blockStartTime} onChange={(e) => setBlockStartTime(e.target.value)} className="w-full px-3 py-2 border rounded-xl bg-white font-bold text-center" />
-                                    </div>
-                                    <div>
-                                        <label className="block font-bold text-gray-700 mb-1">עד שעה *</label>
-                                        <input type="time" required value={blockEndTime} onChange={(e) => setBlockEndTime(e.target.value)} className="w-full px-3 py-2 border rounded-xl bg-white font-bold text-center" />
-                                    </div>
-                                </div>
-                            )}
-
                             <div>
-                                <label className="block font-bold text-gray-700 mb-1">סיבת החסימה (אופציונלי)</label>
-                                <input type="text" placeholder="לדוגמה: חופשה, רופא שיניים, סידורים..." value={blockReason} onChange={(e) => setBlockReason(e.target.value)} className="w-full px-3 py-2 border rounded-xl bg-gray-50 font-semibold text-right" />
+                                <label className="block font-bold text-gray-700 mb-1">הערה (אופציונלי)</label>
+                                <input type="text" placeholder="לדוגמה: חג, חופשה, סגירת עסק" value={closureNote} onChange={(e) => setClosureNote(e.target.value)} className="w-full px-3 py-2 border rounded-xl bg-gray-50 font-semibold text-right" />
                             </div>
 
                             <button type="submit" disabled={savingBlock} className="w-full py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-black rounded-xl shadow-sm cursor-pointer">
-                                {savingBlock ? 'שומר חסימה...' : '+ הוסף חסימה ליומן'}
+                                {savingBlock ? 'שומר סגירה...' : 'שמור סגירה ביומן'}
                             </button>
                         </form>
 
                         <div>
-                            <h4 className="font-black text-gray-800 text-xs mb-2">חסימות פעילות רשומות ({blockedTimes.length}):</h4>
-                            {blockedTimes.length === 0 ? (
-                                <p className="text-[11px] text-gray-400 bg-gray-50 p-3 rounded-xl text-center">אין חסימות זמן רשומות כרגע.</p>
+                            <h4 className="font-black text-gray-800 text-xs mb-2">סגירות וחופשות פעילות ({closureGroups.length}):</h4>
+                            {closureGroups.length === 0 ? (
+                                <p className="text-[11px] text-gray-400 bg-gray-50 p-3 rounded-xl text-center">אין ימי סגירה רשומים כרגע.</p>
                             ) : (
                                 <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
-                                    {blockedTimes.map((blk: any) => (
-                                        <div key={blk.id} className="flex items-center justify-between p-2.5 bg-gray-50 rounded-xl border text-[11px]">
+                                    {closureGroups.map((group) => (
+                                        <div key={group.ids.join('-')} className="flex items-center justify-between p-2.5 bg-gray-50 rounded-xl border text-[11px]">
                                             <div>
                                                 <span className="font-black text-gray-900 block">
-                                                    {new Date(blk.date).toLocaleDateString('he-IL')} | {blk.startTime === '00:00' && blk.endTime === '23:59' ? 'יום שלם' : `${blk.startTime} - ${blk.endTime}`}
+                                                    {group.start === group.end
+                                                        ? group.start.split('-').reverse().join('/')
+                                                        : `${group.start.split('-').reverse().join('/')} – ${group.end.split('-').reverse().join('/')}`}
                                                 </span>
                                                 <span className="text-gray-500 font-bold">
-                                                    {blk.staff ? `👤 ${blk.staff.name}` : '🏢 כל העסק'} {blk.reason ? `• ${blk.reason}` : ''}
+                                                    {group.legacy ? `חסימה ישנה • ${group.detail}` : 'העסק סגור'} {group.reason ? `• ${group.reason}` : ''}
                                                 </span>
                                             </div>
-                                            <button type="button" onClick={() => handleDeleteBlockedTime(blk.id)} className="text-red-500 hover:underline font-black px-2 cursor-pointer">✕ בטל</button>
+                                            <button type="button" onClick={() => handleDeleteClosureGroup(group.ids)} className="text-red-500 hover:underline font-black px-2 cursor-pointer">בטל</button>
                                         </div>
                                     ))}
                                 </div>

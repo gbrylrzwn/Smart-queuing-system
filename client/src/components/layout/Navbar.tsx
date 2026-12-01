@@ -265,7 +265,14 @@ const Navbar: React.FC = () => {
                                 </div>
                             ) : (
                                 <>
-                                    {user.role !== 'SUPER_ADMIN' && (
+                                    {user.role === 'STAFF' ? (
+                                        <Link
+                                            to="/staff-dashboard"
+                                            className="hidden sm:inline-block text-indigo-700 hover:bg-indigo-50 px-3 py-1.5 rounded-xl bg-indigo-50/70 transition-colors font-black text-xs sm:text-sm"
+                                        >
+                                            היומן שלי
+                                        </Link>
+                                    ) : user.role !== 'SUPER_ADMIN' && (
                                         <Link
                                             to={user.role === 'BUSINESS_OWNER' ? '/business-home' : '/'}
                                             className="hidden sm:inline-block text-gray-600 hover:text-blue-600 transition-colors"
@@ -378,7 +385,9 @@ const Navbar: React.FC = () => {
                                                 ? 'מנהל מערכת ראשי'
                                                 : user.role === 'BUSINESS_OWNER'
                                                     ? 'ניהול עסק'
-                                                    : 'שלום ומבורך'}
+                                                    : user.role === 'STAFF'
+                                                        ? 'איש צוות'
+                                                        : 'שלום ומבורך'}
                                         </p>
                                         <p className="text-base font-black text-gray-800 truncate max-w-[155px]">{user.name}</p>
                                     </div>
@@ -422,7 +431,23 @@ const Navbar: React.FC = () => {
                                     </div>
                                 )}
 
-                                {user?.role !== 'SUPER_ADMIN' && (
+                                {user?.role === 'STAFF' && (
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setIsDrawerOpen(false);
+                                            navigate('/staff-dashboard');
+                                        }}
+                                        className="w-full text-right px-4 py-3 text-sm font-bold text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100/70 rounded-xl transition-all flex items-center gap-3 group cursor-pointer"
+                                    >
+                                        <svg className="w-4 h-4 text-indigo-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                            <rect x="3" y="4" width="18" height="18" rx="2" />
+                                            <path d="M16 2v4M8 2v4M3 10h18" />
+                                        </svg>
+                                        <span>היומן שלי</span>
+                                    </button>
+                                )}
+                                {user?.role !== 'SUPER_ADMIN' && user?.role !== 'STAFF' && (
                                     <button
                                         type="button"
                                         onClick={() => {
@@ -600,6 +625,7 @@ const Navbar: React.FC = () => {
                                     </button>
                                 )}
 
+                                {user?.role !== 'STAFF' && (
                                 <button
                                     type="button"
                                     onClick={() => {
@@ -613,6 +639,7 @@ const Navbar: React.FC = () => {
                                     </svg>
                                     <span>עוזר חכם (AI)</span>
                                 </button>
+                                )}
 
                                 {user && biometricCap.supported && (
                                     <button
@@ -757,6 +784,7 @@ const Navbar: React.FC = () => {
 
                     {user && deleteStep === 'NONE' && (
                         <div className="border-t border-gray-100 pt-4 mt-4 flex flex-col gap-1.5">
+                            {user.role !== 'STAFF' && (
                             <button
                                 onClick={() => {
                                     setIsDrawerOpen(false);
@@ -770,6 +798,7 @@ const Navbar: React.FC = () => {
                                 </svg>
                                 <span>הגדרות</span>
                             </button>
+                            )}
 
                             <button
                                 onClick={handleLogout}

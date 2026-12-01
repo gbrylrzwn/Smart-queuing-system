@@ -1,23 +1,57 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import axiosClient from '../api/axiosClient';
 import Navbar from '../components/layout/Navbar';
+
+const DAY_LABELS = ['יום ראשון', 'יום שני', 'יום שלישי', 'יום רביעי', 'יום חמישי', 'יום שישי', 'שבת'];
+
+const toDateKey = (value: string | Date) => {
+  const parsed = new Date(value);
+  return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
+};
+
+const todayKey = () => toDateKey(new Date());
 
 const StaffDashboard: React.FC = () => {
   const [staff, setStaff] = useState<any>(null);
   const [appointments, setAppointments] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
-  const [selectedDate, setSelectedDate] = useState<string>(() => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  });
+  const [selectedDate, setSelectedDate] = useState<string>(todayKey);
+  const [visibleMonth, setVisibleMonth] = useState<string>(todayKey().slice(0, 7));
+  const [selectedAppointment, setSelectedAppointment] = useState<any>(null);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
+  const [staffHours, setStaffHours] = useState<any[]>([]);
+  const [staffBreaks, setStaffBreaks] = useState<any[]>([]);
+  const [savingSchedule, setSavingSchedule] = useState<boolean>(false);
 
   const loadDashboard = async () => {
     try {
       setLoading(true);
       const res = await axiosClient.get('/staff/my-dashboard');
-      setStaff(res.data.staff);
-      setAppointments(res.data.appointments || []);
+      const profile = res.data.staff;
+      setStaff(profile);
+      const nextAppointments = res.data.appointments || [];
+      setAppointments(nextAppointments);
+      setSelectedAppointment((current: any) => {
+        if (!current) return null;
+        return nextAppointments.find((app: any) => app.id === current.id) || null;
+      });
+
+      const bizHours = profile?.business?.workingHours || [];
+      const existingStaffHours = profile?.workingHours || [];
+      setStaffHours(Array.from({ length: 7 }, (_, day) => {
+        const bizDay = bizHours.find((hours: any) => hours.day === day);
+        const staffDay = existingStaffHours.find((hours: any) => hours.day === day);
+        if (!bizDay || !bizDay.isOpen) {
+          return { day, isOpen: false, openTime: '09:00', closeTime: '17:00' };
+        }
+        return {
+          day,
+          isOpen: staffDay ? staffDay.isOpen : true,
+          openTime: staffDay ? staffDay.openTime : bizDay.openTime,
+          closeTime: staffDay ? staffDay.closeTime : bizDay.closeTime,
+        };
+      }));
+      setStaffBreaks(profile?.breaks ? [...profile.breaks] : []);
     } catch (err: any) {
       alert(err.response?.data?.error || 'שגיאה בטעינת יומן העובד.');
     } finally {
@@ -41,17 +75,51 @@ const StaffDashboard: React.FC = () => {
     }
   };
 
-  const dayAppointments = appointments.filter((app) => {
-    const d = new Date(app.date);
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    return key === selectedDate;
-  });
+  const handleSaveSchedule = async () => {
+    try {
+      setSavingSchedule(true);
+      const openDays = new Set(staffHours.filter((hours) => hours.isOpen).map((hours) => hours.day));
+      await axiosClient.put('/staff/my-schedule', {
+        workingHours: staffHours,
+        breaks: staffBreaks.filter((brk) => openDays.has(Number(brk.day))),
+      });
+      alert('המשמרות וההפסקות נשמרו וסונכרנו ליומן הלקוחות.');
+      await loadDashboard();
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'נכשלנו בשמירת המשמרות.');
+    } finally {
+      setSavingSchedule(false);
+    }
+  };
+
+  const countsByDate = useMemo(() => {
+    const counts = new Map<string, number>();
+    appointments.forEach((app) => {
+      const key = toDateKey(app.date);
+      counts.set(key, (counts.get(key) || 0) + 1);
+    });
+    return counts;
+  }, [appointments]);
+
+  const dayAppointments = appointments
+    .filter((app) => toDateKey(app.date) === selectedDate)
+    .sort((a, b) => String(a.startTime).localeCompare(String(b.startTime)));
+
+  const [year, month] = visibleMonth.split('-').map(Number);
+  const firstDayIndex = new Date(year, month - 1, 1).getDay();
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const monthLabel = new Date(year, month - 1, 1).toLocaleDateString('he-IL', { month: 'long', year: 'numeric' });
+
+  const shiftMonth = (delta: number) => {
+    const next = new Date(year, month - 1 + delta, 1);
+    setVisibleMonth(`${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`);
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans" dir="rtl">
       <Navbar />
 
-      <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-8 space-y-6">
+      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-8 space-y-6">
         {loading ? (
           <div className="bg-white p-12 rounded-3xl border border-slate-100 text-center text-sm font-black text-slate-500">
             טוען את היומן האישי שלך...
@@ -62,108 +130,173 @@ const StaffDashboard: React.FC = () => {
           </div>
         ) : (
           <>
-            <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-              <div>
-                <span className="inline-block px-3 py-1 bg-indigo-50 text-indigo-700 text-[11px] font-black rounded-full">
-                  👤 אזור איש צוות • {staff.business?.name}
-                </span>
-                <h1 className="text-xl sm:text-2xl font-black text-slate-900 mt-2">
-                  שלום, {staff.name}
-                </h1>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  כאן מוצגים אך ורק התורים האישיים המשויכים אליך ביומן.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <input
-                  type="date"
-                  value={selectedDate}
-                  onChange={(e) => setSelectedDate(e.target.value)}
-                  className="px-3.5 py-2.5 border border-slate-200 rounded-xl text-xs font-black text-slate-900 bg-slate-50"
-                />
-                <button
-                  type="button"
-                  onClick={loadDashboard}
-                  className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl cursor-pointer"
-                >
-                  רענן
-                </button>
-              </div>
+            <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-xs">
+              <span className="inline-block px-3 py-1 bg-indigo-50 text-indigo-700 text-[11px] font-black rounded-full">
+                אזור איש צוות • {staff.business?.name}
+              </span>
+              <h1 className="text-xl sm:text-2xl font-black text-slate-900 mt-2">שלום, {staff.name}</h1>
+              <p className="text-xs text-slate-500 mt-0.5">
+                היומן מציג רק את התורים, פרטי הלקוחות והמשמרות שלך.
+              </p>
             </div>
 
-            <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <section className="bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-black text-slate-900">היומן שלי</h2>
+                <div className="flex items-center gap-2 text-xs font-black">
+                  <button type="button" onClick={() => shiftMonth(-1)} className="px-3 py-1.5 rounded-xl bg-slate-100 cursor-pointer">הקודם</button>
+                  <span>{monthLabel}</span>
+                  <button type="button" onClick={() => shiftMonth(1)} className="px-3 py-1.5 rounded-xl bg-slate-100 cursor-pointer">הבא</button>
+                </div>
+              </div>
+              <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-black text-slate-400">
+                {['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'].map((label) => <div key={label}>{label}</div>)}
+              </div>
+              <div className="grid grid-cols-7 gap-1.5">
+                {Array.from({ length: firstDayIndex }).map((_, index) => (
+                  <div key={`empty-${index}`} className="h-14 rounded-xl bg-slate-50/60" />
+                ))}
+                {Array.from({ length: daysInMonth }).map((_, index) => {
+                  const day = index + 1;
+                  const key = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                  const count = countsByDate.get(key) || 0;
+                  const selected = key === selectedDate;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => {
+                        setSelectedDate(key);
+                        setSelectedAppointment(null);
+                      }}
+                      className={`h-14 p-1.5 rounded-xl border text-right flex flex-col justify-between cursor-pointer ${selected ? 'border-indigo-600 bg-indigo-50' : count > 0 ? 'border-indigo-100 bg-indigo-50/40' : 'border-slate-100 bg-white'}`}
+                    >
+                      <span className="text-xs font-black text-slate-800">{day}</span>
+                      {count > 0 && <span className="text-[9px] font-black text-indigo-700">{count} תורים</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="grid grid-cols-1 lg:grid-cols-5 gap-4">
+              <div className="lg:col-span-3 bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-3">
                 <h2 className="text-base font-black text-slate-900">
-                  התורים שלי לתאריך {new Date(selectedDate).toLocaleDateString('he-IL')} ({dayAppointments.length})
+                  תורים ל-{selectedDate.split('-').reverse().join('/')} ({dayAppointments.length})
                 </h2>
+                {dayAppointments.length === 0 ? (
+                  <div className="py-10 text-center text-xs font-bold text-slate-400">אין תורים משויכים אליך בתאריך שנבחר.</div>
+                ) : dayAppointments.map((app) => {
+                  const isCanceled = app.status === 'CANCELED';
+                  const isCompleted = app.status === 'COMPLETED' || app.status === 'PAID';
+                  return (
+                    <button
+                      key={app.id}
+                      type="button"
+                      onClick={() => setSelectedAppointment(app)}
+                      className={`w-full text-right p-4 rounded-2xl border cursor-pointer ${selectedAppointment?.id === app.id ? 'border-indigo-400 bg-indigo-50/60' : isCanceled ? 'border-red-100 bg-red-50/40' : 'border-slate-200 bg-slate-50/70'}`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="px-2.5 py-1 bg-indigo-600 text-white text-xs font-black rounded-lg">{app.startTime} - {app.endTime}</span>
+                        <span className="text-sm font-black text-slate-900">{app.client?.name || 'לקוח/ה'}</span>
+                      </div>
+                      <p className="text-xs text-slate-600 font-bold mt-1">{app.service?.name} • {app.client?.phone || 'ללא טלפון'}</p>
+                      {isCompleted && <span className="text-[11px] font-black text-emerald-700">הטיפול הושלם</span>}
+                      {isCanceled && <span className="text-[11px] font-black text-red-600">בוטל</span>}
+                    </button>
+                  );
+                })}
               </div>
 
-              {dayAppointments.length === 0 ? (
-                <div className="py-12 text-center text-xs font-bold text-slate-400">
-                  אין תורים משויכים אליך בתאריך שנבחר.
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {dayAppointments.map((app: any) => {
-                    const isCanceled = app.status === 'CANCELED';
-                    const isCompleted = app.status === 'COMPLETED' || app.status === 'PAID';
-                    return (
-                      <div
-                        key={app.id}
-                        className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${
-                          isCanceled
-                            ? 'bg-red-50/40 border-red-100 opacity-65'
-                            : isCompleted
-                            ? 'bg-emerald-50/50 border-emerald-200'
-                            : 'bg-slate-50/70 border-slate-200/80'
-                        }`}
+              <div className="lg:col-span-2 bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-3">
+                <h2 className="text-base font-black text-slate-900">פרטי לקוח</h2>
+                {!selectedAppointment ? (
+                  <p className="text-xs font-bold text-slate-400">בחרו תור מהיומן כדי לראות את פרטי הלקוח.</p>
+                ) : (
+                  <>
+                    <p className="text-sm font-black text-slate-900">{selectedAppointment.client?.name || 'לקוח/ה'}</p>
+                    <p className="text-xs font-bold text-slate-600">טלפון: {selectedAppointment.client?.phone || 'לא הוזן'}</p>
+                    <p className="text-xs font-bold text-slate-600">טיפול: {selectedAppointment.service?.name} ({selectedAppointment.service?.durationMinutes} דק׳)</p>
+                    <p className="text-xs font-bold text-slate-600">שעה: {selectedAppointment.startTime} - {selectedAppointment.endTime}</p>
+                    {selectedAppointment.clientPackage && (
+                      <p className="text-xs font-black text-indigo-700">כרטיסייה: {selectedAppointment.clientPackage.title}</p>
+                    )}
+                    {selectedAppointment.status !== 'CANCELED' && selectedAppointment.status !== 'COMPLETED' && selectedAppointment.status !== 'PAID' && (
+                      <button
+                        type="button"
+                        disabled={updatingId === selectedAppointment.id}
+                        onClick={() => handleStatusChange(selectedAppointment.id, 'COMPLETED')}
+                        className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl cursor-pointer"
                       >
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2">
-                            <span className="px-2.5 py-1 bg-indigo-600 text-white text-xs font-black rounded-lg">
-                              {app.startTime} - {app.endTime}
-                            </span>
-                            <span className="text-sm font-black text-slate-900">
-                              {app.client?.name || 'לקוח/ה'}
-                            </span>
-                            {app.clientPackage && (
-                              <span className="px-2 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-100 rounded-md text-[10px] font-black">
-                                🎟️ כרטיסייה
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs text-slate-600 font-bold">
-                            טיפול: {app.service?.name} ({app.service?.durationMinutes} דק׳)
-                            {app.client?.phone ? ` • 📞 ${app.client.phone}` : ''}
-                          </p>
-                        </div>
+                        סמן כהושלם
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            </section>
 
-                        {!isCanceled && !isCompleted && (
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              disabled={updatingId === app.id}
-                              onClick={() => handleStatusChange(app.id, 'COMPLETED')}
-                              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl cursor-pointer shadow-2xs"
-                            >
-                              ✅ סמן כהושלם
-                            </button>
-                          </div>
-                        )}
-
-                        {isCompleted && (
-                          <span className="text-xs font-black text-emerald-700">✅ הטיפול הושלם</span>
-                        )}
-                        {isCanceled && (
-                          <span className="text-xs font-black text-red-600">❌ בוטל</span>
+            <section className="bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-3">
+              <div>
+                <h2 className="text-base font-black text-slate-900">המשמרות וההפסקות שלי</h2>
+                <p className="text-[11px] text-slate-400">השעות מוגבלות לשעות הפתיחה של העסק. שמירה מעדכנת מיד את המשבצות ללקוחות.</p>
+              </div>
+              <div className="space-y-3">
+                {DAY_LABELS.map((label, dayIdx) => {
+                  const bizDay = staff?.business?.workingHours?.find((hours: any) => hours.day === dayIdx);
+                  const currentDay = staffHours.find((hours) => hours.day === dayIdx) || { day: dayIdx, isOpen: false, openTime: '09:00', closeTime: '17:00' };
+                  const dayBreaks = staffBreaks.map((brk, index) => ({ ...brk, originalIdx: index })).filter((brk) => Number(brk.day) === dayIdx);
+                  const businessOpen = Boolean(bizDay?.isOpen);
+                  return (
+                    <div key={label} className={`p-3 rounded-2xl border text-xs ${businessOpen ? 'bg-slate-50' : 'bg-slate-100/80 opacity-70'}`}>
+                      <div className="flex items-center justify-between">
+                        <span className="font-black text-slate-800">{label}</span>
+                        {!businessOpen ? (
+                          <span className="text-[10px] font-bold text-red-500">העסק סגור</span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setStaffHours((prev) => prev.map((hours) => hours.day === dayIdx ? { ...hours, isOpen: !hours.isOpen } : hours));
+                              if (currentDay.isOpen) {
+                                setStaffBreaks((prev) => prev.filter((brk) => Number(brk.day) !== dayIdx));
+                              }
+                            }}
+                            className={`px-3 py-1 rounded-full text-[10px] font-black cursor-pointer ${currentDay.isOpen ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-500'}`}
+                          >
+                            {currentDay.isOpen ? 'במשמרת' : 'חופש'}
+                          </button>
                         )}
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+                      {businessOpen && currentDay.isOpen && (
+                        <div className="mt-2 space-y-2">
+                          <p className="text-[10px] text-slate-400">טווח מותר: {bizDay.openTime} - {bizDay.closeTime}</p>
+                          <div className="grid grid-cols-2 gap-2">
+                            <input type="time" value={currentDay.openTime} min={bizDay.openTime} max={bizDay.closeTime} onChange={(e) => setStaffHours((prev) => prev.map((hours) => hours.day === dayIdx ? { ...hours, openTime: e.target.value } : hours))} className="border rounded-lg px-2 py-1 text-center bg-white font-bold" />
+                            <input type="time" value={currentDay.closeTime} min={bizDay.openTime} max={bizDay.closeTime} onChange={(e) => setStaffHours((prev) => prev.map((hours) => hours.day === dayIdx ? { ...hours, closeTime: e.target.value } : hours))} className="border rounded-lg px-2 py-1 text-center bg-white font-bold" />
+                          </div>
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] font-bold text-slate-500">הפסקות ({dayBreaks.length})</span>
+                            <button type="button" onClick={() => setStaffBreaks((prev) => [...prev, { day: dayIdx, startTime: '13:00', endTime: '13:30' }])} className="text-[10px] font-black text-indigo-600 cursor-pointer">+ הוסף הפסקה</button>
+                          </div>
+                          {dayBreaks.map((brk) => (
+                            <div key={brk.originalIdx} className="flex items-center gap-2 bg-white p-1.5 rounded-xl border">
+                              <input type="time" value={brk.startTime} onChange={(e) => setStaffBreaks((prev) => prev.map((item, index) => index === brk.originalIdx ? { ...item, startTime: e.target.value } : item))} className="border rounded px-1.5 py-0.5 text-center text-[11px] font-bold" />
+                              <span className="text-[10px] text-slate-400">עד</span>
+                              <input type="time" value={brk.endTime} onChange={(e) => setStaffBreaks((prev) => prev.map((item, index) => index === brk.originalIdx ? { ...item, endTime: e.target.value } : item))} className="border rounded px-1.5 py-0.5 text-center text-[11px] font-bold" />
+                              <button type="button" onClick={() => setStaffBreaks((prev) => prev.filter((_, index) => index !== brk.originalIdx))} className="mr-auto text-red-500 font-black cursor-pointer">✕</button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <button type="button" disabled={savingSchedule} onClick={handleSaveSchedule} className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl cursor-pointer">
+                {savingSchedule ? 'שומר...' : 'שמור משמרות והפסקות'}
+              </button>
+            </section>
           </>
         )}
       </main>

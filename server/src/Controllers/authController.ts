@@ -220,11 +220,22 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
       return;
     }
 
+    const digits = normalizePhone(identifier);
+    const phoneCandidates = new Set<string>();
+    if (identifier) phoneCandidates.add(identifier);
+    if (digits) phoneCandidates.add(digits);
+    if (digits.startsWith('972') && digits.length >= 11) {
+      phoneCandidates.add(`0${digits.slice(3)}`);
+    }
+    if (digits.startsWith('0') && digits.length >= 9) {
+      phoneCandidates.add(`972${digits.slice(1)}`);
+    }
+
     const user = await prisma.user.findFirst({
       where: {
         OR: [
-          { phone: identifier },
-          { email: identifier.toLowerCase() }
+          { email: identifier.toLowerCase() },
+          ...Array.from(phoneCandidates).map((phone) => ({ phone })),
         ]
       }
     });

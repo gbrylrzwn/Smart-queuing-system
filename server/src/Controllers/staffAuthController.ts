@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import bcrypt from 'bcrypt';
 import prisma from '../Config/db';
+import { AvailabilityCache } from '../Services/availabilityCache';
 
 export class StaffAuthController {
   // הנפקת או עדכון חשבון כניסה אישי לעובד ע"י בעל העסק בלבד
@@ -31,6 +32,20 @@ export class StaffAuthController {
       const hashedPassword = await bcrypt.hash(String(password), 10);
 
       if (staff.userId && staff.user) {
+        const conflict = await prisma.user.findFirst({
+          where: {
+            id: { not: staff.userId },
+            OR: [
+              { phone: cleanPhone },
+              ...(cleanEmail ? [{ email: cleanEmail }] : []),
+            ],
+          },
+        });
+        if (conflict) {
+          res.status(409).json({ error: 'מספר הטלפון או האימייל כבר רשומים במערכת למשתמש אחר.' });
+          return;
+        }
+
         const updatedUser = await prisma.user.update({
           where: { id: staff.userId },
           data: {
@@ -81,7 +96,11 @@ export class StaffAuthController {
       });
 
       res.status(201).json({ message: 'חשבון גישה אישי הונפק לעובד בהצלחה.', user: createdUser });
-    } catch (error) {
+    } catch (error: any) {
+      if (error?.code === 'P2002') {
+        res.status(409).json({ error: 'מספר הטלפון או האימייל כבר רשומים במערכת למשתמש אחר.' });
+        return;
+      }
       next(error);
     }
   }
@@ -130,7 +149,15 @@ export class StaffAuthController {
       const staffProfile = await prisma.staff.findUnique({
         where: { userId },
         include: {
-          business: { select: { id: true, name: true, address: true, category: true } },
+          business: {
+            select: {
+              id: true,
+              name: true,
+              address: true,
+              category: true,
+              workingHours: true,
+            },
+          },
           services: { select: { id: true, name: true, durationMinutes: true } },
           workingHours: true,
           breaks: true,
@@ -208,6 +235,108 @@ export class StaffAuthController {
       });
 
       res.status(200).json({ appointment: updated });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  // עדכון המשמרות וההפסקות של העובד המחובר בלבד, וסנכרון מיידי לזמינות הלקוחות
+  public static async updateMySchedule(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = Number((req as any).user?.userId || (req as any).user?.id);
+      const userRole = (req as any).user?.role;
+      const { workingHours, breaks = [] } = req.body;
+
+      if (userRole !== 'STAFF') {
+        res.status(403).json({ error: 'גישה זו מיועדת לאנשי צוות בלבד.' });
+        return;
+      }
+
+      if (!Array.isArray(workingHours)) {
+        res.status(400).json({ error: 'יש לשלוח את מערך המשמרות.' });
+        return;
+      }
+
+      const staffMember = await prisma.staff.findUnique({
+        where: { userId },
+        include: { business: { include: { workingHours: true } } },
+      });
+
+      if (!staffMember) {
+        res.status(404).json({ error: 'פרופיל איש הצוות לא נמצא או שגישתו הוסרה.' });
+        return;
+      }
+
+      const daysNames = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+
+      for (const hours of workingHours) {
+        const dayNum = Number(hours.day);
+        const businessDay = staffMember.business.workingHours.find((bh) => bh.day === dayNum);
+
+        if (hours.isOpen) {
+          if (!businessDay || !businessDay.isOpen) {
+            res.status(400).json({ error: `לא ניתן להגדיר משמרת ביום ${daysNames[dayNum]} כי העסק סגור.` });
+            return;
+          }
+          if (hours.openTime < businessDay.openTime || hours.closeTime > businessDay.closeTime) {
+            res.status(400).json({
+              error: `שעות העובד ביום ${daysNames[dayNum]} (${hours.openTime}-${hours.closeTime}) חורגות משעות העסק (${businessDay.openTime}-${businessDay.closeTime}).`,
+            });
+            return;
+          }
+          if (hours.openTime >= hours.closeTime) {
+            res.status(400).json({ error: `שעת הסיום חייבת להיות מאוחרת משעת ההתחלה ביום ${daysNames[dayNum]}.` });
+            return;
+          }
+        }
+      }
+
+      for (const brk of breaks) {
+        const dayNum = Number(brk.day);
+        const staffDay = workingHours.find((hours: any) => Number(hours.day) === dayNum);
+        if (!staffDay || !staffDay.isOpen) {
+          res.status(400).json({ error: `לא ניתן להגדיר הפסקה ביום ${daysNames[dayNum]} שבו העובד אינו עובד.` });
+          return;
+        }
+        if (brk.startTime < staffDay.openTime || brk.endTime > staffDay.closeTime || brk.startTime >= brk.endTime) {
+          res.status(400).json({
+            error: `הפסקה (${brk.startTime}-${brk.endTime}) ביום ${daysNames[dayNum]} חייבת להיות בתוך משמרת העובד (${staffDay.openTime}-${staffDay.closeTime}).`,
+          });
+          return;
+        }
+      }
+
+      const staffId = staffMember.id;
+      await prisma.$transaction(async (tx) => {
+        await tx.staffWorkingHours.deleteMany({ where: { staffId } });
+        await tx.staffBreak.deleteMany({ where: { staffId } });
+
+        for (const hours of workingHours) {
+          await tx.staffWorkingHours.create({
+            data: {
+              staffId,
+              day: Number(hours.day),
+              isOpen: Boolean(hours.isOpen),
+              openTime: hours.openTime || '09:00',
+              closeTime: hours.closeTime || '17:00',
+            },
+          });
+        }
+
+        for (const brk of breaks) {
+          await tx.staffBreak.create({
+            data: {
+              staffId,
+              day: Number(brk.day),
+              startTime: brk.startTime,
+              endTime: brk.endTime,
+            },
+          });
+        }
+      });
+
+      AvailabilityCache.invalidate(staffMember.businessId);
+      res.status(200).json({ message: 'המשמרות וההפסקות עודכנו והיומן ללקוחות סונכרן.', scheduleRevision: AvailabilityCache.current(staffMember.businessId) });
     } catch (error) {
       next(error);
     }

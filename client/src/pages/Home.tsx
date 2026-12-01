@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Navigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import { Business, BusinessCategory } from '../types';
 import Navbar from '../components/layout/Navbar';
@@ -13,9 +13,17 @@ const idsFromFavoriteRecords = (favorites: unknown): number[] => {
     .filter((id: number) => Number.isFinite(id));
 };
 
+const savedRole = (): string | null => {
+  try {
+    return JSON.parse(localStorage.getItem('user') || 'null')?.role ?? null;
+  } catch {
+    return null;
+  }
+};
+
 const Home: React.FC = () => {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
 
   const [businesses, setBusinesses] = useState<Business[]>([]);
   const [filteredBusinesses, setFilteredBusinesses] = useState<Business[]>([]);
@@ -466,6 +474,10 @@ const Home: React.FC = () => {
       alert('נכשלנו בהסרת העסק מהמועדפים.');
     }
   };
+
+  if (user?.role === 'STAFF' || (authLoading && savedRole() === 'STAFF')) {
+    return <Navigate to="/staff-dashboard" replace />;
+  }
 
   if (user?.role === 'SUPER_ADMIN') {
     return null;

@@ -3,6 +3,7 @@ import { Request, Response, NextFunction } from 'express';
 import prisma from '../Config/db';
 import { CloudinaryService } from '../Services/cloudinaryService';
 import { NotificationService } from '../Services/notificationService';
+import { AvailabilityCache } from '../Services/availabilityCache';
 
 export class BusinessController {
 
@@ -498,7 +499,11 @@ export class BusinessController {
         }
       });
 
-      res.status(200).json({ message: 'שעות הפעילות עודכנו בהצלחה במערכת.' });
+      AvailabilityCache.invalidate(businessId);
+      res.status(200).json({
+        message: 'שעות הפעילות עודכנו בהצלחה במערכת.',
+        scheduleRevision: AvailabilityCache.current(businessId),
+      });
     } catch (error) {
       next(error);
     }
@@ -732,7 +737,11 @@ export class BusinessController {
         }
       });
 
-      res.status(200).json({ message: 'משמרות והפסקות העובד עודכנו בהצלחה.' });
+      AvailabilityCache.invalidate(staffMember.businessId);
+      res.status(200).json({
+        message: 'משמרות והפסקות העובד עודכנו בהצלחה.',
+        scheduleRevision: AvailabilityCache.current(staffMember.businessId),
+      });
     } catch (error) {
       next(error);
     }
@@ -906,7 +915,7 @@ export class BusinessController {
     try {
       const businessId = Number(req.params.id);
       const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
-      const { staffId, date, startTime, endTime, reason, isFullDay } = req.body;
+      const { staffId, date, startDate, endDate, startTime, endTime, reason, isFullDay } = req.body;
 
       const business = await prisma.business.findUnique({ where: { id: businessId } });
       if (!business || business.ownerId !== ownerId) {
@@ -914,36 +923,121 @@ export class BusinessController {
         return;
       }
 
-      if (!date) {
-        res.status(400).json({ error: 'יש לבחור תאריך לחסימה.' });
+      const parseDay = (value: unknown): Date | null => {
+        const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (!match) return null;
+        const parsed = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+        if (Number.isNaN(parsed.getTime())) return null;
+        parsed.setHours(0, 0, 0, 0);
+        return parsed;
+      };
+
+      const rangeRequested = Boolean(startDate || endDate);
+      let rangeStart = parseDay(startDate || date);
+      let rangeEnd = parseDay(endDate || startDate || date);
+
+      if (!rangeStart || !rangeEnd) {
+        res.status(400).json({ error: 'יש לבחור תאריך או טווח תאריכים לסגירה.' });
         return;
       }
 
-      const finalStart = isFullDay ? '00:00' : startTime;
-      const finalEnd = isFullDay ? '23:59' : endTime;
+      if (rangeEnd < rangeStart) {
+        const swap = rangeStart;
+        rangeStart = rangeEnd;
+        rangeEnd = swap;
+      }
+
+      const note = reason ? String(reason).trim() : null;
+      const closureDates: Date[] = [];
+      if (rangeRequested || isFullDay) {
+        const cursor = new Date(rangeStart);
+        while (cursor <= rangeEnd && closureDates.length < 120) {
+          closureDates.push(new Date(cursor));
+          cursor.setDate(cursor.getDate() + 1);
+        }
+        if (cursor <= rangeEnd) {
+          res.status(400).json({ error: 'ניתן לסמן עד 120 ימים ברצף.' });
+          return;
+        }
+      }
+
+      if (closureDates.length > 0) {
+        const saved = await prisma.$transaction(async (tx) => {
+          const rows = [];
+          for (const targetDate of closureDates) {
+            const dayEnd = new Date(targetDate);
+            dayEnd.setHours(23, 59, 59, 999);
+            const existing = await tx.blockedTime.findFirst({
+              where: {
+                businessId,
+                staffId: null,
+                startTime: '00:00',
+                endTime: '23:59',
+                date: { gte: targetDate, lte: dayEnd },
+              },
+            });
+            if (existing) {
+              const updated = note
+                ? await tx.blockedTime.update({
+                    where: { id: existing.id },
+                    data: { reason: note },
+                    include: { staff: { select: { id: true, name: true } } },
+                  })
+                : existing;
+              rows.push(updated);
+              continue;
+            }
+            rows.push(await tx.blockedTime.create({
+              data: {
+                businessId,
+                staffId: null,
+                date: targetDate,
+                startTime: '00:00',
+                endTime: '23:59',
+                reason: note,
+              },
+              include: { staff: { select: { id: true, name: true } } },
+            }));
+          }
+          return rows;
+        });
+
+        AvailabilityCache.invalidate(businessId);
+        res.status(201).json({
+          message: 'ימי הסגירה נשמרו ביומן והתאריכים נחסמו לקביעת תורים.',
+          blockedTimes: saved,
+          blockedTime: saved[0] || null,
+          scheduleRevision: AvailabilityCache.current(businessId),
+        });
+        return;
+      }
+
+      const finalStart = startTime;
+      const finalEnd = endTime;
 
       if (!finalStart || !finalEnd || finalStart >= finalEnd) {
         res.status(400).json({ error: 'טווח השעות לחסימה אינו תקין.' });
         return;
       }
 
-      const [year, month, day] = String(date).split('-').map(Number);
-      const targetDate = new Date(year, month - 1, day);
-      targetDate.setHours(0, 0, 0, 0);
-
       const created = await prisma.blockedTime.create({
         data: {
           businessId,
           staffId: staffId ? Number(staffId) : null,
-          date: targetDate,
+          date: rangeStart,
           startTime: finalStart,
           endTime: finalEnd,
-          reason: reason ? String(reason).trim() : null
+          reason: note
         },
         include: { staff: { select: { id: true, name: true } } }
       });
 
-      res.status(201).json({ message: 'החסימה נשמרה בהצלחה ביומן.', blockedTime: created });
+      AvailabilityCache.invalidate(businessId);
+      res.status(201).json({
+        message: 'החסימה נשמרה בהצלחה ביומן.',
+        blockedTime: created,
+        scheduleRevision: AvailabilityCache.current(businessId),
+      });
     } catch (error) {
       next(error);
     }
@@ -969,7 +1063,11 @@ export class BusinessController {
       }
 
       await prisma.blockedTime.delete({ where: { id: blockId } });
-      res.status(200).json({ message: 'החסימה הוסרה בהצלחה.' });
+      AvailabilityCache.invalidate(block.businessId);
+      res.status(200).json({
+        message: 'החסימה הוסרה בהצלחה.',
+        scheduleRevision: AvailabilityCache.current(block.businessId),
+      });
     } catch (error) {
       next(error);
     }
