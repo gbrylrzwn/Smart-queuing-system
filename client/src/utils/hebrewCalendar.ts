@@ -210,6 +210,138 @@ export function hebrewMonthHeading(year: number, month: number): string {
   return `${months} ${years}`;
 }
 
+export type HebrewDateParts = {
+  day: number;
+  monthKey: string;
+  monthName: string;
+  year: number;
+  yearLabel: string;
+  label: string;
+};
+
+export type HebrewMonthOption = {
+  key: string;
+  name: string;
+  days: number;
+};
+
+const tishreiCache = new Map<number, string>();
+const hebrewMonthsCache = new Map<number, HebrewMonthOption[]>();
+const hebrewIsoCache = new Map<string, string>();
+
+export function hebrewDayLabel(day: number): string {
+  return gematria(day);
+}
+
+export function hebrewYearLabel(year: number): string {
+  return `ה׳${gematria(year % 1000)}`;
+}
+
+export function formatHebrewFullDate(dateKey: string): string {
+  const info = hebrewDayInfo(dateKey);
+  if (!info.dateLabel || !info.yearLabel) return '';
+  return `${info.dateLabel} ${info.yearLabel}`;
+}
+
+export function hebrewDateParts(dateKey: string): HebrewDateParts | null {
+  const date = parseDateKey(dateKey);
+  if (!date) return null;
+  const parts = hebrewParts(date);
+  if (!parts.day || !parts.monthName || !parts.year) return null;
+  const label = formatHebrewFullDate(dateKey);
+  if (!label) return null;
+  return {
+    day: parts.day,
+    monthKey: parts.monthKey,
+    monthName: parts.monthName,
+    year: parts.year,
+    yearLabel: hebrewYearLabel(parts.year),
+    label,
+  };
+}
+
+const tishreiFirstKey = (hebrewYear: number): string | null => {
+  const cached = tishreiCache.get(hebrewYear);
+  if (cached) return cached;
+
+  const cursor = new Date(hebrewYear - 3761, 7, 1, 12, 0, 0);
+  for (let offset = 0; offset < 120; offset += 1) {
+    const date = new Date(cursor);
+    date.setDate(cursor.getDate() + offset);
+    const parts = hebrewParts(date);
+    if (parts.year === hebrewYear && parts.monthKey === 'tishrei' && parts.day === 1) {
+      const key = dateKeyOf(date);
+      tishreiCache.set(hebrewYear, key);
+      return key;
+    }
+  }
+  return null;
+};
+
+export function hebrewMonthsOfYear(year: number): HebrewMonthOption[] {
+  const cached = hebrewMonthsCache.get(year);
+  if (cached) return cached;
+
+  const startKey = tishreiFirstKey(year);
+  const cursor = startKey ? parseDateKey(startKey) : null;
+  if (!cursor) return [];
+
+  const months: HebrewMonthOption[] = [];
+  for (let offset = 0; offset < 400; offset += 1) {
+    const parts = hebrewParts(cursor);
+    if (offset > 0 && parts.year === year + 1 && parts.monthKey === 'tishrei' && parts.day === 1) break;
+    const current = months[months.length - 1];
+    if (!current || current.key !== parts.monthKey) {
+      months.push({ key: parts.monthKey, name: parts.monthName, days: parts.day });
+    } else {
+      current.days = parts.day;
+    }
+    cursor.setDate(cursor.getDate() + 1);
+  }
+
+  if (months.length > 0) hebrewMonthsCache.set(year, months);
+  return months;
+}
+
+export function hebrewYearsAround(year: number, radius = 8): number[] {
+  const years: number[] = [];
+  for (let value = year - radius; value <= year + radius; value += 1) years.push(value);
+  return years;
+}
+
+const monthInYear = (year: number, monthKey: string): HebrewMonthOption | null => {
+  const months = hebrewMonthsOfYear(year);
+  const direct = months.find((item) => item.key === monthKey);
+  if (direct) return direct;
+  if (!monthKey.startsWith('adar')) return null;
+  return months.find((item) => item.key === 'adar2')
+    || months.find((item) => item.key === 'adar')
+    || months.find((item) => item.key.startsWith('adar'))
+    || null;
+};
+
+export function isoFromHebrewDate(year: number, monthKey: string, day: number): string | null {
+  const cacheKey = `${year}|${monthKey}|${day}`;
+  const cached = hebrewIsoCache.get(cacheKey);
+  if (cached) return cached;
+
+  const month = monthInYear(year, monthKey);
+  const origin = month ? parseDateKey(tishreiFirstKey(year) || '') : null;
+  if (!month || !origin) return null;
+
+  const safeDay = Math.min(Math.max(day, 1), month.days);
+  const months = hebrewMonthsOfYear(year);
+  let offset = safeDay - 1;
+  for (const item of months) {
+    if (item.key === month.key) break;
+    offset += item.days;
+  }
+  origin.setDate(origin.getDate() + offset);
+  const iso = dateKeyOf(origin);
+  hebrewIsoCache.set(cacheKey, iso);
+  return iso;
+}
+
 export function loadCalendarSystem(): CalendarSystem {
   try {
     return window.localStorage.getItem(STORAGE_KEY) === 'hebrew' ? 'hebrew' : 'gregorian';

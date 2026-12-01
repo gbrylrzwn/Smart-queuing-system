@@ -7,7 +7,68 @@ import { showConfirm } from '../components/common/GlobalAlertModal';
 import ClientProfileModal from '../components/business/ClientProfileModal';
 import SmartBiPanel from '../components/business/SmartBiPanel';
 import StaffAccessModal from '../components/business/StaffAccessModal';
-import { hebrewDayInfo, hebrewMonthHeading, loadCalendarSystem, saveCalendarSystem, CalendarSystem } from '../utils/hebrewCalendar';
+import { hebrewDayInfo, hebrewDayLabel, hebrewDateParts, hebrewMonthHeading, hebrewMonthsOfYear, hebrewYearLabel, hebrewYearsAround, isoFromHebrewDate, loadCalendarSystem, saveCalendarSystem, CalendarSystem } from '../utils/hebrewCalendar';
+
+const HebrewClosureDateField: React.FC<{ value: string; onChange: (isoDate: string) => void }> = ({ value, onChange }) => {
+    const parts = hebrewDateParts(value);
+    const months = parts ? hebrewMonthsOfYear(parts.year) : [];
+    const month = parts ? months.find((item) => item.key === parts.monthKey) : undefined;
+    if (!parts || !month) {
+        return (
+            <div className="w-full px-3 py-2 border rounded-xl bg-gray-50 font-bold text-right text-gray-400">
+                בחרו תאריך בלוח
+            </div>
+        );
+    }
+
+    const commit = (year: number, monthKey: string, day: number) => {
+        const iso = isoFromHebrewDate(year, monthKey, day);
+        if (iso) onChange(iso);
+    };
+
+    return (
+        <div className="space-y-1">
+            <div className="w-full px-2 py-2 border rounded-xl bg-white font-black text-right text-[11px] leading-tight text-gray-900">
+                {parts.label}
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+                <select
+                    aria-label="יום"
+                    required
+                    value={parts.day}
+                    onChange={(e) => commit(parts.year, parts.monthKey, Number(e.target.value))}
+                    className="w-full px-1 py-1.5 border rounded-lg bg-white font-bold text-[10px] text-right cursor-pointer"
+                >
+                    {Array.from({ length: month.days }, (_, index) => index + 1).map((day) => (
+                        <option key={day} value={day}>{hebrewDayLabel(day)}</option>
+                    ))}
+                </select>
+                <select
+                    aria-label="חודש"
+                    required
+                    value={parts.monthKey}
+                    onChange={(e) => commit(parts.year, e.target.value, parts.day)}
+                    className="w-full px-1 py-1.5 border rounded-lg bg-white font-bold text-[10px] text-right cursor-pointer"
+                >
+                    {months.map((item) => (
+                        <option key={item.key} value={item.key}>{item.name}</option>
+                    ))}
+                </select>
+                <select
+                    aria-label="שנה"
+                    required
+                    value={parts.year}
+                    onChange={(e) => commit(Number(e.target.value), parts.monthKey, parts.day)}
+                    className="w-full px-1 py-1.5 border rounded-lg bg-white font-bold text-[10px] text-right cursor-pointer"
+                >
+                    {hebrewYearsAround(parts.year).map((year) => (
+                        <option key={year} value={year}>{hebrewYearLabel(year)}</option>
+                    ))}
+                </select>
+            </div>
+        </div>
+    );
+};
 
 const Dashboard: React.FC = () => {
     const navigate = useNavigate();
@@ -1730,11 +1791,35 @@ const Dashboard: React.FC = () => {
                             <div className="grid grid-cols-2 gap-2.5">
                                 <div>
                                     <label className="block font-bold text-gray-700 mb-1">מתאריך</label>
-                                    <input type="date" required value={closureStart} onChange={(e) => { setClosureStart(e.target.value); setClosureAnchor(null); if (e.target.value > closureEnd) setClosureEnd(e.target.value); }} className="w-full px-3 py-2 border rounded-xl bg-white font-bold text-right" />
+                                    {calendarSystem === 'hebrew' ? (
+                                        <HebrewClosureDateField
+                                            value={closureStart}
+                                            onChange={(iso) => {
+                                                setClosureStart(iso);
+                                                setClosureAnchor(null);
+                                                if (iso > closureEnd) setClosureEnd(iso);
+                                                setClosureMonth(iso.slice(0, 7));
+                                            }}
+                                        />
+                                    ) : (
+                                        <input type="date" required value={closureStart} onChange={(e) => { setClosureStart(e.target.value); setClosureAnchor(null); if (e.target.value > closureEnd) setClosureEnd(e.target.value); }} className="w-full px-3 py-2 border rounded-xl bg-white font-bold text-right" />
+                                    )}
                                 </div>
                                 <div>
                                     <label className="block font-bold text-gray-700 mb-1">עד תאריך</label>
-                                    <input type="date" required value={closureEnd} onChange={(e) => { setClosureEnd(e.target.value); setClosureAnchor(null); if (e.target.value < closureStart) setClosureStart(e.target.value); }} className="w-full px-3 py-2 border rounded-xl bg-white font-bold text-right" />
+                                    {calendarSystem === 'hebrew' ? (
+                                        <HebrewClosureDateField
+                                            value={closureEnd}
+                                            onChange={(iso) => {
+                                                setClosureEnd(iso);
+                                                setClosureAnchor(null);
+                                                if (iso < closureStart) setClosureStart(iso);
+                                                setClosureMonth(iso.slice(0, 7));
+                                            }}
+                                        />
+                                    ) : (
+                                        <input type="date" required value={closureEnd} onChange={(e) => { setClosureEnd(e.target.value); setClosureAnchor(null); if (e.target.value < closureStart) setClosureStart(e.target.value); }} className="w-full px-3 py-2 border rounded-xl bg-white font-bold text-right" />
+                                    )}
                                 </div>
                             </div>
 
