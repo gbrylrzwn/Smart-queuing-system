@@ -17,6 +17,14 @@ export class SmartBiController {
         return;
       }
 
+      const [startHour, startMinute] = String(appointment.startTime || '00:00').split(':').map(Number);
+      const startAt = new Date(appointment.date);
+      startAt.setHours(startHour || 0, startMinute || 0, 0, 0);
+      if (startAt.getTime() > Date.now()) {
+        res.status(400).json({ error: 'לא ניתן לסמן אי-הגעה לפני מועד התור.' });
+        return;
+      }
+
       await prisma.appointment.update({
         where: { id: appointmentId },
         data: { status: 'CANCELED' },

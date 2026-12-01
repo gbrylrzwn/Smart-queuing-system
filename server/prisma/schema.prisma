@@ -52,6 +52,7 @@ model User {
   passkeys         Passkey[]
   reviews          Review[]
   clientPackages   ClientPackage[]
+  waitlist         Waitlist[]
     staffProfile     Staff?         @relation("StaffUserAccount")
 
 
@@ -83,6 +84,7 @@ model Business {
   smsQuota             Int               @default(150) // מכסת הודעות SMS/WhatsApp חודשית
   smsUsedThisMonth     Int               @default(0) // כמות הודעות שנוצלו החודש
   cancellationHours    Int               @default(0) // מינימום שעות מראש לביטול תור עצמי ע"י לקוח (0 = ללא הגבלה)
+  reminderLeadHours    Int               @default(2) // כמה שעות לפני התור נשלחת תזכורת אוטומטית: 1, 2, 3 או 24
   googleRefreshToken   String?
   monthlyFee           Float             @default(99) // תעריף מנוי חודשי בש"ח (ברירת מחדל 99 ₪)
   platformPayments     PlatformPayment[]
@@ -95,6 +97,7 @@ model Business {
     invoices             Invoice[]
     servicePackages ServicePackage[]
 clientPackages  ClientPackage[]
+  waitlist        Waitlist[]
 
 
 }
@@ -151,6 +154,7 @@ model Service {
   staff           Staff[]
   servicePackages ServicePackage[]
 clientPackages  ClientPackage[]
+  waitlist        Waitlist[]
 
 }
 
@@ -367,5 +371,23 @@ model ClientPackage {
   appointments      Appointment[]
 
   @@index([clientId, businessId])
+}
+
+// רשימת המתנה ליום מלא — נשמרת עד שיבוץ אוטומטי או עד סוף היום
+model Waitlist {
+  id         Int      @id @default(autoincrement())
+  businessId Int
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  clientId   Int
+  client     User     @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  serviceId  Int
+  service    Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  serviceIds Int[]    @default([])
+  staffId    Int?
+  date       DateTime
+  createdAt  DateTime @default(now())
+
+  @@unique([clientId, businessId, serviceId, date])
+  @@index([businessId, date])
 }
 

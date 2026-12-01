@@ -8,6 +8,7 @@ const MyAppointments: React.FC = () => {
   const navigate = useNavigate();
 
   const [appointments, setAppointments] = useState<any[]>([]);
+  const [waitlist, setWaitlist] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState<boolean>(false);
@@ -20,6 +21,7 @@ const MyAppointments: React.FC = () => {
       setError(null);
       const response = await axiosClient.get('/appointments/my-orders');
       setAppointments(response.data.appointments || []);
+      setWaitlist(response.data.waitlist || []);
     } catch (err: any) {
       setError('נכשלנו בטעינת רשימת התורים שלך. אנא נסה שנית.');
     } finally {
@@ -29,6 +31,16 @@ const MyAppointments: React.FC = () => {
 
   useEffect(() => {
     fetchMyAppointments();
+    const timerId = window.setInterval(async () => {
+      try {
+        const response = await axiosClient.get('/appointments/my-orders');
+        setAppointments(response.data.appointments || []);
+        setWaitlist(response.data.waitlist || []);
+      } catch {
+        // רענון שקט — משאירים את הרשימה שכבר על המסך
+      }
+    }, 20000);
+    return () => window.clearInterval(timerId);
   }, []);
 
   const handleCancelConfirm = async () => {
@@ -153,7 +165,7 @@ const MyAppointments: React.FC = () => {
 
         {loading ? (
           <div className="text-center py-12 text-xs font-bold text-gray-400 animate-pulse">טוען את התורים שלך...</div>
-        ) : visibleAppointments.length === 0 ? (
+        ) : visibleAppointments.length === 0 && !(activeTab === 'active' && waitlist.length > 0) ? (
           <div className="text-center py-16 bg-white rounded-3xl border border-gray-100 shadow-sm p-8 w-full" dir="rtl">
             <span className="text-4xl block mb-3 text-center">{activeTab === 'history' ? '🗂️' : '📱'}</span>
             <h4 className="text-sm font-bold text-gray-700 text-center">
@@ -167,6 +179,23 @@ const MyAppointments: React.FC = () => {
           </div>
         ) : (
           <div className="space-y-4 w-full" dir="rtl">
+            {activeTab === 'active' && waitlist.map((item) => (
+              <div key={`wait-${item.id}`} className="bg-amber-50 rounded-2xl border border-amber-200 shadow-sm p-5 text-right w-full" dir="rtl">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h4 className="text-sm font-black text-gray-900">{item.business?.name}</h4>
+                    <p className="text-xs font-bold text-gray-600 mt-1">{item.service?.name}</p>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-lg text-[9px] font-black bg-amber-500 text-white">⏳ ברשימת המתנה</span>
+                </div>
+                <p className="text-xs font-bold text-gray-700 mt-3">
+                  תאריך: {new Date(item.date).toLocaleDateString('he-IL')}
+                </p>
+                <p className="text-[11px] text-amber-800 mt-2 leading-relaxed">
+                  אם יתפנה מקום ביום זה, התור יישמר אוטומטית ותישלח אליך הודעה. אם היום יעבור בלי מקום פנוי, נעדכן אותך והרשומה תרד מהרשימה.
+                </p>
+              </div>
+            ))}
             {visibleAppointments.map((app) => {
               const appDate = new Date(app.date).toLocaleDateString('he-IL');
               const isCanceled = app.status === 'CANCELED';

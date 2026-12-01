@@ -24,7 +24,6 @@ const StaffDashboard: React.FC = () => {
     saveCalendarSystem(mode);
   };
   const [selectedAppointment, setSelectedAppointment] = useState<any>(null);
-  const [updatingId, setUpdatingId] = useState<number | null>(null);
   const [staffHours, setStaffHours] = useState<any[]>([]);
   const [staffBreaks, setStaffBreaks] = useState<any[]>([]);
   const [savingSchedule, setSavingSchedule] = useState<boolean>(false);
@@ -68,18 +67,6 @@ const StaffDashboard: React.FC = () => {
   useEffect(() => {
     loadDashboard();
   }, []);
-
-  const handleStatusChange = async (appointmentId: number, status: 'CONFIRMED' | 'COMPLETED') => {
-    try {
-      setUpdatingId(appointmentId);
-      await axiosClient.patch(`/staff/appointments/${appointmentId}/status`, { status });
-      await loadDashboard();
-    } catch (err: any) {
-      alert(err.response?.data?.error || 'נכשלנו בעדכון סטטוס התור.');
-    } finally {
-      setUpdatingId(null);
-    }
-  };
 
   const handleSaveSchedule = async () => {
     try {
@@ -236,14 +223,9 @@ const StaffDashboard: React.FC = () => {
                       <p className="text-xs font-black text-indigo-700">כרטיסייה: {selectedAppointment.clientPackage.title}</p>
                     )}
                     {selectedAppointment.status !== 'CANCELED' && selectedAppointment.status !== 'COMPLETED' && selectedAppointment.status !== 'PAID' && (
-                      <button
-                        type="button"
-                        disabled={updatingId === selectedAppointment.id}
-                        onClick={() => handleStatusChange(selectedAppointment.id, 'COMPLETED')}
-                        className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl cursor-pointer"
-                      >
-                        סמן כהושלם
-                      </button>
+                      <p className="text-[11px] font-bold text-slate-500 bg-slate-50 border border-slate-100 rounded-xl px-3 py-2">
+                        התור מסומן כהושלם אוטומטית כשזמן התור עובר.
+                      </p>
                     )}
                   </>
                 )}

@@ -382,8 +382,23 @@ const BusinessProfile: React.FC = () => {
 
 
     const handleJoinWaitlist = async () => {
-        alert('נרשמת בהצלחה לרשימת ההמתנה!');
-        setShowWaitlistModal(false);
+        if (!id || selectedServices.length === 0 || !selectedDate) {
+            alert('בחרו שירות ותאריך לפני ההצטרפות לרשימת ההמתנה.');
+            return;
+        }
+        try {
+            await axiosClient.post('/appointments/waitlist', {
+                businessId: Number(id),
+                serviceId: selectedServices[0],
+                serviceIds: selectedServices,
+                date: selectedDate,
+                staffId: selectedStaffId,
+            });
+            alert('נרשמת לרשימת ההמתנה. אם יתפנה מקום, התור יישמר אוטומטית ותישלח אליך הודעה.');
+            setShowWaitlistModal(false);
+        } catch (err: any) {
+            alert(err.response?.data?.error || 'לא הצלחנו לרשום אותך לרשימת ההמתנה.');
+        }
     };
     if (loading) return <div className="text-center py-20 text-gray-500 font-sans">טוען את פרטי העסק...</div>;
     if (error || !business) {

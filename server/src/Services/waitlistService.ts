@@ -1,0 +1,261 @@
+import prisma from '../Config/db';
+import { QueueService } from './queueService';
+import { NotificationService } from './notificationService';
+import { GoogleCalendarController } from '../Controllers/googleCalendarController';
+
+type WaitlistRow = Awaited<ReturnType<typeof prisma.waitlist.findMany>>[number] & {
+  client: { id: number; name: string; phone: string; email: string | null };
+  service: { id: number; name: string };
+  business: { id: number; name: string; ownerId: number; muteNotifications?: boolean };
+};
+
+const dateStamp = (value: Date) => {
+  const day = String(value.getDate()).padStart(2, '0');
+  const month = String(value.getMonth() + 1).padStart(2, '0');
+  return `${day}.${month}.${value.getFullYear()}`;
+};
+
+const dateKeyFromDate = (value: Date) =>
+  `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
+
+const localMidnight = (dateStr: string) => {
+  const [year, month, day] = dateStr.split('-').map(Number);
+  return new Date(year, (month || 1) - 1, day || 1, 0, 0, 0, 0);
+};
+
+export class WaitlistService {
+  private static busy = false;
+
+  public static async join(input: {
+    clientId: number;
+    businessId: number;
+    serviceId: number;
+    serviceIds?: number[];
+    staffId?: number | null;
+    dateStr: string;
+  }) {
+    const dateStr = String(input.dateStr || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+      throw Object.assign(new Error('יש לבחור תאריך תקין לרשימת ההמתנה.'), { status: 400 });
+    }
+
+    const date = localMidnight(dateStr);
+    const endOfDay = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59, 999);
+    if (endOfDay.getTime() <= Date.now()) {
+      throw Object.assign(new Error('היום הזה כבר עבר. אי אפשר להצטרף לרשימת המתנה לתאריך שעבר.'), { status: 400 });
+    }
+
+    const business = await prisma.business.findUnique({ where: { id: input.businessId } });
+    if (!business) {
+      throw Object.assign(new Error('העסק לא נמצא.'), { status: 404 });
+    }
+
+    const requestedIds = (input.serviceIds && input.serviceIds.length > 0 ? input.serviceIds : [input.serviceId])
+      .map(Number)
+      .filter((id) => Number.isFinite(id) && id > 0);
+    const services = await prisma.service.findMany({
+      where: { businessId: business.id, id: { in: requestedIds } },
+    });
+    if (services.length === 0 || !services.some((service) => service.id === Number(input.serviceId))) {
+      throw Object.assign(new Error('השירות שנבחר לא נמצא בעסק.'), { status: 400 });
+    }
+
+    let staffId: number | null = input.staffId ? Number(input.staffId) : null;
+    if (staffId) {
+      const staff = await prisma.staff.findFirst({ where: { id: staffId, businessId: business.id } });
+      if (!staff) staffId = null;
+    }
+
+    const primaryServiceId = Number(input.serviceId);
+    const existing = await prisma.waitlist.findFirst({
+      where: {
+        clientId: input.clientId,
+        businessId: business.id,
+        serviceId: primaryServiceId,
+        date,
+      },
+    });
+    if (existing) return existing;
+
+    const entry = await prisma.waitlist.create({
+      data: {
+        clientId: input.clientId,
+        businessId: business.id,
+        serviceId: primaryServiceId,
+        serviceIds: requestedIds,
+        staffId,
+        date,
+      },
+      include: { service: true, client: true },
+    });
+
+    const client = await prisma.user.findUnique({ where: { id: input.clientId } });
+    const owner = await prisma.user.findUnique({ where: { id: business.ownerId } });
+    const dateLabel = dateStamp(date);
+    const serviceName = entry.service?.name || 'טיפול';
+
+    if (owner && !business.muteNotifications) {
+      await NotificationService.notifyUser({
+        userId: owner.id,
+        businessId: business.id,
+        title: '🔔 לקוח נכנס לרשימת המתנה',
+        message: `${client?.name || 'לקוח'} ממתין/ה ל-${serviceName} בתאריך ${dateLabel}. אם יתפנה מקום, השיבוץ ייעשה אוטומטית.`,
+        type: 'WAITLIST',
+        skipExternal: true,
+      });
+    }
+
+    if (client) {
+      await NotificationService.notifyUser({
+        userId: client.id,
+        businessId: business.id,
+        title: '🔔 נרשמת לרשימת המתנה',
+        message: `נרשמת לרשימת המתנה ב-${business.name} ל-${serviceName} בתאריך ${dateLabel}. אם יתפנה מקום, התור יישמר אוטומטית.`,
+        type: 'WAITLIST',
+        skipExternal: true,
+      });
+    }
+
+    return entry;
+  }
+
+  public static async processAll(): Promise<void> {
+    if (WaitlistService.busy) return;
+    WaitlistService.busy = true;
+    try {
+      const rows = await prisma.waitlist.findMany({
+        include: { client: true, service: true, business: true },
+        orderBy: { createdAt: 'asc' },
+      });
+
+      const now = new Date();
+      const active: WaitlistRow[] = [];
+
+      for (const row of rows) {
+        const endOfDay = new Date(row.date.getFullYear(), row.date.getMonth(), row.date.getDate(), 23, 59, 59, 999);
+        if (endOfDay.getTime() <= now.getTime()) {
+          await prisma.waitlist.delete({ where: { id: row.id } }).catch(() => undefined);
+          await NotificationService.notifyUser({
+            userId: row.clientId,
+            businessId: row.businessId,
+            phone: row.client?.phone,
+            email: row.client?.email,
+            title: 'רשימת ההמתנה נסגרה',
+            message: `שלום ${row.client?.name || ''}, לא התפנה מקום בזמן ל${row.service?.name || 'הטיפול'} ב-${row.business?.name || 'העסק'}. הוסרת מרשימת ההמתנה.`,
+            type: 'WAITLIST',
+          });
+        } else {
+          active.push(row as WaitlistRow);
+        }
+      }
+
+      for (const row of active) {
+        await WaitlistService.tryBookEntry(row);
+      }
+    } finally {
+      WaitlistService.busy = false;
+    }
+  }
+
+  public static async convertForOwner(waitlistId: number, ownerId: number) {
+    const entry = await prisma.waitlist.findUnique({
+      where: { id: waitlistId },
+      include: { client: true, service: true, business: true },
+    });
+
+    if (!entry || entry.business.ownerId !== ownerId) {
+      throw Object.assign(new Error('אינך בעל העסק המורשה לבצע שיבוץ זה.'), { status: 403 });
+    }
+
+    const booked = await WaitlistService.tryBookEntry(entry as WaitlistRow);
+    if (!booked) {
+      throw Object.assign(new Error('לא נמצא חלון זמן פנוי לשיבוץ ביום זה.'), { status: 400 });
+    }
+    return booked;
+  }
+
+  private static async tryBookEntry(entry: WaitlistRow) {
+    const dateStr = dateKeyFromDate(entry.date);
+    const serviceIds = entry.serviceIds?.length ? entry.serviceIds : [entry.serviceId];
+
+    const sameDay = await prisma.appointment.findFirst({
+      where: {
+        clientId: entry.clientId,
+        businessId: entry.businessId,
+        date: entry.date,
+        status: { in: ['CONFIRMED', 'PENDING', 'PAID'] },
+      },
+    });
+    if (sameDay) {
+      await prisma.waitlist.delete({ where: { id: entry.id } }).catch(() => undefined);
+      return null;
+    }
+
+    let slots: string[] = [];
+    try {
+      slots = await QueueService.getAvailableSlots(entry.businessId, serviceIds, dateStr, entry.staffId);
+    } catch {
+      return null;
+    }
+
+    const now = new Date();
+    const futureSlots = slots.filter((slot) => {
+      const [hour, minute] = slot.split(':').map(Number);
+      const when = new Date(entry.date.getFullYear(), entry.date.getMonth(), entry.date.getDate(), hour || 0, minute || 0, 0, 0);
+      return when.getTime() > now.getTime();
+    });
+
+    for (const startTime of futureSlots) {
+      try {
+        const appointment = await QueueService.createAppointment({
+          userId: entry.clientId,
+          businessId: entry.businessId,
+          serviceId: serviceIds[0],
+          serviceIds,
+          staffId: entry.staffId,
+          dateStr,
+          startTime,
+        });
+
+        await prisma.waitlist.delete({ where: { id: entry.id } }).catch(() => undefined);
+
+        const when = new Date(appointment.date);
+        const dateLabel = dateStamp(when);
+        const staffNote = appointment.staffName ? ` אצל ${appointment.staffName}` : '';
+        const serviceName = appointment.service?.name || entry.service?.name || 'טיפול';
+
+        await NotificationService.notifyUser({
+          userId: entry.clientId,
+          businessId: entry.businessId,
+          phone: entry.client?.phone,
+          email: entry.client?.email,
+          title: '✅ התפנה מקום והתור שלך נקבע',
+          message: `שלום ${entry.client?.name || ''}, התפנה מקום ב-${entry.business?.name || 'העסק'}${staffNote}. התור ל-${serviceName} נקבע לתאריך ${dateLabel} בשעה ${appointment.startTime}.`,
+          type: 'WAITLIST',
+        });
+
+        if (entry.business?.ownerId && !entry.business.muteNotifications) {
+          await NotificationService.notifyUser({
+            userId: entry.business.ownerId,
+            businessId: entry.businessId,
+            title: '📅 שובץ לקוח מרשימת ההמתנה',
+            message: `${entry.client?.name || 'לקוח'} שובץ אוטומטית ל-${serviceName}${staffNote} בתאריך ${dateLabel} בשעה ${appointment.startTime}.`,
+            type: 'BOOKING',
+            skipExternal: true,
+          });
+        }
+
+        await GoogleCalendarController.syncAppointmentToGoogle(entry.businessId, {
+          ...appointment,
+          client: entry.client,
+        });
+
+        return appointment;
+      } catch {
+        continue;
+      }
+    }
+
+    return null;
+  }
+}

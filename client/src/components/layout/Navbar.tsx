@@ -327,35 +327,56 @@ const Navbar: React.FC = () => {
                                     </button>
 
                                     {isNotifOpen && (
-                                        <div className="absolute left-0 mt-2 w-72 sm:w-80 bg-white rounded-2xl shadow-2xl border border-gray-100 z-50 overflow-hidden">
-                                            <div className="px-4 py-3 bg-gray-50 border-b border-gray-100 flex items-center justify-between">
-                                                <span className="text-xs font-black text-gray-800">התראות ותזכורות</span>
+                                        <div
+                                            dir="rtl"
+                                            className={`absolute left-0 mt-2 bg-white z-50 overflow-hidden text-right ${user.role === 'BUSINESS_OWNER'
+                                                ? 'w-80 sm:w-96 rounded-3xl shadow-2xl border border-slate-200'
+                                                : 'w-72 sm:w-80 rounded-2xl shadow-2xl border border-gray-100'
+                                                }`}
+                                        >
+                                            <div className={`px-4 py-3 border-b flex items-center justify-between ${user.role === 'BUSINESS_OWNER' ? 'bg-slate-900 border-slate-800' : 'bg-gray-50 border-gray-100'}`}>
+                                                <span className={`text-xs font-black ${user.role === 'BUSINESS_OWNER' ? 'text-white' : 'text-gray-800'}`}>התראות ותזכורות</span>
                                                 <button
                                                     type="button"
                                                     onClick={() => setIsNotifOpen(false)}
-                                                    className="text-xs text-gray-400 hover:text-gray-600 font-bold cursor-pointer"
+                                                    className={`text-xs font-bold cursor-pointer ${user.role === 'BUSINESS_OWNER' ? 'text-slate-300 hover:text-white' : 'text-gray-400 hover:text-gray-600'}`}
                                                 >
                                                     ✕
                                                 </button>
                                             </div>
-                                            <div className="max-h-72 overflow-y-auto divide-y divide-gray-50">
+                                            <div className={`${user.role === 'BUSINESS_OWNER' ? 'max-h-96' : 'max-h-72'} overflow-y-auto divide-y divide-gray-50`}>
                                                 {visibleNotifications.length === 0 ? (
                                                     <p className="text-xs text-gray-400 text-center py-8 font-medium">אין התראות חדשות כרגע.</p>
                                                 ) : (
-                                                    visibleNotifications.map((n: any) => (
-                                                        <div key={n.id} className="p-3.5 hover:bg-gray-50/70 transition-colors">
-                                                            <p className="text-xs font-black text-gray-900">{n.title}</p>
-                                                            <p className="text-[11px] text-gray-600 mt-0.5 leading-relaxed">{n.message}</p>
-                                                            <span className="text-[9px] text-gray-400 block mt-1">
-                                                                {new Date(n.createdAt).toLocaleString('he-IL', {
-                                                                    hour: '2-digit',
-                                                                    minute: '2-digit',
-                                                                    day: '2-digit',
-                                                                    month: '2-digit'
-                                                                })}
-                                                            </span>
-                                                        </div>
-                                                    ))
+                                                    visibleNotifications.map((n: any) => {
+                                                        const ownerView = user.role === 'BUSINESS_OWNER';
+                                                        const typeLabel = n.type === 'BOOKING'
+                                                            ? 'תור'
+                                                            : n.type === 'CANCEL'
+                                                                ? 'ביטול'
+                                                                : n.type === 'REMINDER'
+                                                                    ? 'תזכורת'
+                                                                    : n.type === 'WAITLIST'
+                                                                        ? 'המתנה'
+                                                                        : 'עדכון';
+                                                        return (
+                                                            <div key={n.id} className={ownerView ? `px-4 py-3.5 ${n.isRead ? 'bg-white' : 'bg-sky-50/80'}` : 'p-3.5 hover:bg-gray-50/70 transition-colors'}>
+                                                                {ownerView && (
+                                                                    <span className="inline-block mb-1.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-black">{typeLabel}</span>
+                                                                )}
+                                                                <p className={ownerView ? 'text-sm font-black text-slate-900 leading-snug' : 'text-xs font-black text-gray-900'}>{n.title}</p>
+                                                                <p className={ownerView ? 'text-xs text-slate-600 mt-1 leading-relaxed whitespace-pre-line' : 'text-[11px] text-gray-600 mt-0.5 leading-relaxed'}>{n.message}</p>
+                                                                <span className="text-[9px] text-gray-400 block mt-1.5">
+                                                                    {new Date(n.createdAt).toLocaleString('he-IL', {
+                                                                        hour: '2-digit',
+                                                                        minute: '2-digit',
+                                                                        day: '2-digit',
+                                                                        month: '2-digit'
+                                                                    })}
+                                                                </span>
+                                                            </div>
+                                                        );
+                                                    })
                                                 )}
                                             </div>
                                         </div>

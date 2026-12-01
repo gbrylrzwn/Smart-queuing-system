@@ -36,6 +36,14 @@ router.post(
   AppointmentController.bookAppointment
 );
 
+router.post(
+  '/waitlist',
+  authMiddleware,
+  roleMiddleware(['CLIENT']),
+  checkActiveSubscription,
+  AppointmentController.joinWaitlist
+);
+
 // נתיב ביטול תור (פתוח ללקוח בעל התור או לבעל העסק עצמו — מאומת בבקר מול מסד הנתונים)
 router.put(
   '/:id/cancel',

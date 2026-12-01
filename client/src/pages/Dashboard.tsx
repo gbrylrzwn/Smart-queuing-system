@@ -70,6 +70,18 @@ const HebrewClosureDateField: React.FC<{ value: string; onChange: (isoDate: stri
     );
 };
 
+const hasRealClientEmail = (client: { email?: string | null } | null | undefined) => {
+    const email = String(client?.email || '').trim();
+    return email.length > 0 && !email.endsWith('@manual.smartqueue.local');
+};
+
+const appointmentHasStarted = (app: { date: string | Date; startTime?: string }, nowMs: number) => {
+    const start = new Date(app.date);
+    const [hour, minute] = String(app.startTime || '00:00').split(':').map(Number);
+    start.setHours(Number.isFinite(hour) ? hour : 0, Number.isFinite(minute) ? minute : 0, 0, 0);
+    return !Number.isNaN(start.getTime()) && start.getTime() <= nowMs;
+};
+
 const Dashboard: React.FC = () => {
     const navigate = useNavigate();
     const { user } = useAuth();
@@ -80,7 +92,12 @@ const Dashboard: React.FC = () => {
     const [error, setError] = useState<string | null>(null);
     const [waitlist, setWaitlist] = useState<any[]>([]);
 
-    const [reminderModalApp, setReminderModalApp] = useState<any | null>(null);
+    const [shareApp, setShareApp] = useState<any | null>(null);
+    const [nowTick, setNowTick] = useState<number>(() => Date.now());
+    useEffect(() => {
+        const timerId = window.setInterval(() => setNowTick(Date.now()), 30000);
+        return () => window.clearInterval(timerId);
+    }, []);
     const [platformSupportPhone, setPlatformSupportPhone] = useState<string>('972500000000');
     const [selectedClientIdForCrm, setSelectedClientIdForCrm] = useState<number | null>(null);
     const [showSmartBiModal, setShowSmartBiModal] = useState<boolean>(false);
@@ -358,13 +375,32 @@ const Dashboard: React.FC = () => {
             if (myBusiness?.id) await fetchBlockedTimes(myBusiness.id);
         }
     };
-    const sendWhatsAppReminder = (app: any) => {
-        const rawPhone = (app.client?.phone || '').replace(/\D/g, '');
-        const intlPhone = rawPhone.startsWith('0') ? '972' + rawPhone.slice(1) : rawPhone;
-        const formattedDate = new Date(app.date).toLocaleDateString('he-IL');
-        const text = `היי ${app.client?.name || ''}, תזכורת ידידותית לתור שלך ב-${myBusiness?.name || 'העסק שלנו'} בתאריך ${formattedDate} בשעה ${app.startTime}. נשמח לראותך!`;
+    const appointmentShareText = (app: any) => {
+        const when = new Date(app.date);
+        const formattedDate = `${String(when.getDate()).padStart(2, '0')}.${String(when.getMonth() + 1).padStart(2, '0')}.${when.getFullYear()}`;
+        const link = myBusiness?.id ? `${window.location.origin}/business/${myBusiness.id}` : window.location.origin;
+        return `שלום ${app.client?.name || ''}, פרטי התור שלך ב-${myBusiness?.name || 'העסק'}: ${app.service?.name || 'טיפול'} בתאריך ${formattedDate} בשעה ${app.startTime}.\nלצפייה בקביעת תורים: ${link}`;
+    };
+
+    const shareAppointmentBySms = (app: any) => {
+        const phone = String(app.client?.phone || '').replace(/[^\d+]/g, '');
+        window.location.href = `sms:${phone}?&body=${encodeURIComponent(appointmentShareText(app))}`;
+        setShareApp(null);
+    };
+
+    const shareAppointmentByWhatsApp = (app: any) => {
+        const rawPhone = String(app.client?.phone || '').replace(/\D/g, '');
+        const intlPhone = rawPhone.startsWith('0') ? `972${rawPhone.slice(1)}` : rawPhone;
         const waBase = 'https://' + 'wa.me/';
-        window.open(waBase + intlPhone + '?text=' + encodeURIComponent(text), '_blank');
+        window.open(`${waBase}${intlPhone}?text=${encodeURIComponent(appointmentShareText(app))}`, '_blank', 'noopener,noreferrer');
+        setShareApp(null);
+    };
+
+    const shareAppointmentByEmail = (app: any) => {
+        const email = String(app.client?.email || '');
+        const subject = `פרטי התור שלך ב-${myBusiness?.name || 'העסק'}`;
+        window.location.href = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(appointmentShareText(app))}`;
+        setShareApp(null);
     };
 
 
@@ -419,6 +455,34 @@ const Dashboard: React.FC = () => {
         };
 
         fetchDashboardData();
+
+        const refreshTimer = window.setInterval(async () => {
+            try {
+                let queryStr = `date=${selectedDate}`;
+                if (calendarView === 'WEEK') {
+                    const base = new Date(selectedDate);
+                    const dayOfWeek = base.getDay();
+                    const start = new Date(base);
+                    start.setDate(base.getDate() - dayOfWeek);
+                    const end = new Date(start);
+                    end.setDate(start.getDate() + 6);
+                    queryStr = `startDate=${start.toISOString().split('T')[0]}&endDate=${end.toISOString().split('T')[0]}`;
+                } else if (calendarView === 'MONTH') {
+                    const base = new Date(selectedDate);
+                    const start = new Date(base.getFullYear(), base.getMonth(), 1);
+                    const end = new Date(base.getFullYear(), base.getMonth() + 1, 0);
+                    queryStr = `startDate=${start.toISOString().split('T')[0]}&endDate=${end.toISOString().split('T')[0]}`;
+                }
+                const appRes = await axiosClient.get(`/appointments/business-orders?${queryStr}`);
+                if (appRes.data) {
+                    setAppointments(appRes.data.appointments || []);
+                    setWaitlist(appRes.data.waitlist || []);
+                }
+            } catch {
+                // רענון שקט של היומן ורשימת ההמתנה
+            }
+        }, 20000);
+        return () => window.clearInterval(refreshTimer);
     }, [selectedDate, calendarView]);
 
     const handleAddOrUpdateStaff = async (e: React.FormEvent) => {
@@ -630,17 +694,6 @@ const Dashboard: React.FC = () => {
                                         type="button"
                                         onClick={() => {
                                             const smartUrl = `${window.location.origin}/business/${myBusiness.id}`;
-                                            navigator.clipboard.writeText(smartUrl);
-                                            alert('הקישור החכם לקביעת תור הועתק ללוח!');
-                                        }}
-                                        className="px-3 py-2 rounded-xl text-xs font-black bg-cyan-50 text-cyan-700 border border-cyan-200 hover:bg-cyan-100 transition-all cursor-pointer"
-                                    >
-                                        🔗 העתק קישור
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            const smartUrl = `${window.location.origin}/business/${myBusiness.id}`;
                                             const msg = `היי! מוזמנים לקבוע תור אונליין בקליק אחד אצל ${myBusiness.name}:\n${smartUrl}`;
                                             const waLink = ['https:/', 'wa.me', `?text=${encodeURIComponent(msg)}`].join('/');
                                             window.open(waLink, '_blank', 'noopener,noreferrer');
@@ -702,47 +755,52 @@ const Dashboard: React.FC = () => {
 
 
                     {myBusiness && (<>
-                        <div className="mt-2 pt-4 border-t border-gray-100 flex flex-col items-start gap-2 w-full text-right" dir="rtl">
-                            <label className="block text-xs font-bold text-gray-500 text-right">תמונת הפרופיל של העסק לפרסום:</label>
-                            <div className="flex flex-col sm:flex-row sm:items-center gap-4 w-full justify-start">
-                                <label className="cursor-pointer bg-blue-50 text-blue-700 hover:bg-blue-100 px-4 py-2 rounded-xl text-xs font-bold border border-blue-200 transition-all active:scale-95 shadow-sm whitespace-nowrap text-center">
-                                    {myBusiness.imageUrl ? '🔄 החלף תמונת פרופיל...' : '📁 בחר קובץ תמונה מהמכשיר...'}
-                                    <input
-                                        type="file"
-                                        accept="image/*"
-                                        className="hidden"
-                                        onChange={async (e) => {
-                                            const file = e.target.files?.[0];
-                                            if (!file) return;
-                                            const reader = new FileReader();
-                                            reader.onloadend = async () => {
-                                                const base64String = reader.result as string;
-                                                try {
-                                                    await axiosClient.put('/business/update-my-business', {
-                                                        ...myBusiness,
-                                                        imageUrl: base64String
-                                                    });
-                                                    alert('תמונת העסק עודכנה בהצלחה!');
-                                                    window.location.reload();
-                                                } catch (err) {
-                                                    alert('נכשלנו בשמירת התמונה בשרת.');
-                                                }
-                                            };
-                                            reader.readAsDataURL(file);
-                                        }}
-                                    />
-                                </label>
-
-                                {myBusiness.imageUrl && (
-                                    <div className="flex items-center gap-3 animate-fade-in">
-                                        <img src={myBusiness.imageUrl} alt="תצוגה מקדימה" className="w-10 h-10 object-cover rounded-xl border border-gray-200 shadow-sm" />
+                        <div className="mt-2 pt-4 border-t border-gray-100 w-full text-right" dir="rtl">
+                            <p className="text-xs font-bold text-gray-500 mb-3">תמונת הפרופיל של העסק</p>
+                            <div className="flex items-center gap-4">
+                                <div className="w-16 h-16 rounded-full overflow-hidden border-2 border-white shadow-md bg-slate-100 shrink-0">
+                                    {myBusiness.imageUrl ? (
+                                        <img src={myBusiness.imageUrl} alt="תמונת העסק" className="w-full h-full object-cover" />
+                                    ) : (
+                                        <div className="w-full h-full flex items-center justify-center text-slate-400 text-xl">📷</div>
+                                    )}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <label className="cursor-pointer px-3 py-1.5 rounded-full bg-slate-900 text-white text-[11px] font-black hover:bg-slate-800">
+                                        {myBusiness.imageUrl ? 'החלפת תמונה' : 'העלאת תמונה'}
+                                        <input
+                                            type="file"
+                                            accept="image/*"
+                                            className="hidden"
+                                            onChange={async (e) => {
+                                                const file = e.target.files?.[0];
+                                                if (!file) return;
+                                                const reader = new FileReader();
+                                                reader.onloadend = async () => {
+                                                    const base64String = reader.result as string;
+                                                    try {
+                                                        await axiosClient.put('/business/update-my-business', {
+                                                            ...myBusiness,
+                                                            imageUrl: base64String
+                                                        });
+                                                        alert('תמונת העסק עודכנה בהצלחה!');
+                                                        window.location.reload();
+                                                    } catch (err) {
+                                                        alert('נכשלנו בשמירת התמונה בשרת.');
+                                                    }
+                                                };
+                                                reader.readAsDataURL(file);
+                                            }}
+                                        />
+                                    </label>
+                                    {myBusiness.imageUrl && (
                                         <button
                                             type="button"
                                             onClick={async () => {
                                                 const ok = await showConfirm({
-                                                    title: 'אישור פעולה',
-                                                    message: 'האם אתה בטוח שברצונך לבצע פעולה זו?',
-                                                    confirmText: 'כן, המשך',
+                                                    title: 'הסרת תמונת העסק',
+                                                    message: 'להסיר את תמונת הפרופיל של העסק?',
+                                                    confirmText: 'כן, הסר',
                                                     cancelText: 'ביטול',
                                                     isDanger: true,
                                                 });
@@ -760,12 +818,12 @@ const Dashboard: React.FC = () => {
                                                     alert('נכשלנו במחיקת התמונה מהשרת.');
                                                 }
                                             }}
-                                            className="px-3 py-2 bg-red-50 text-red-600 hover:bg-red-100 border border-red-200 text-xs font-bold rounded-xl cursor-pointer"
+                                            className="px-3 py-1.5 rounded-full bg-white text-red-600 border border-red-200 text-[11px] font-black cursor-pointer"
                                         >
-                                            ✕ מחק תמונה
+                                            הסרה
                                         </button>
-                                    </div>
-                                )}
+                                    )}
+                                </div>
                             </div>
                         </div>
                         <div className="mt-3 pt-3 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
@@ -796,6 +854,34 @@ const Dashboard: React.FC = () => {
                                 <option value={12}>עד 12 שעות לפני התור</option>
                                 <option value={24}>עד 24 שעות לפני התור</option>
                                 <option value={48}>עד 48 שעות לפני התור</option>
+                            </select>
+                        </div>
+                        <div className="mt-3 pt-3 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
+                            <div>
+                                <span className="block text-xs font-black text-gray-800">תזכורת אוטומטית ללקוח לפני התור</span>
+                                <span className="block text-[11px] text-gray-400">התזכורת נשלחת לבד. כאן בוחרים כמה זמן מראש</span>
+                            </div>
+                            <select
+                                value={myBusiness.reminderLeadHours ?? 2}
+                                onChange={async (e) => {
+                                    const reminderLeadHours = Number(e.target.value);
+                                    try {
+                                        await axiosClient.put('/business/update-my-business', {
+                                            ...myBusiness,
+                                            reminderLeadHours,
+                                        });
+                                        setMyBusiness({ ...myBusiness, reminderLeadHours });
+                                        alert('מועד התזכורת האוטומטית עודכן.');
+                                    } catch {
+                                        alert('נכשלנו בעדכון מועד התזכורת.');
+                                    }
+                                }}
+                                className="px-3.5 py-2 border border-gray-200 bg-gray-50 rounded-xl text-xs font-black text-gray-800 cursor-pointer"
+                            >
+                                <option value={1}>שעה לפני התור</option>
+                                <option value={2}>שעתיים לפני התור</option>
+                                <option value={3}>3 שעות לפני התור</option>
+                                <option value={24}>24 שעות לפני התור</option>
                             </select>
                         </div>
 
@@ -1058,13 +1144,13 @@ const Dashboard: React.FC = () => {
                                                                             </span>
                                                                         )}
 
-                                                                        {(app.client?.phone || app.client?.email) && (
+                                                                        {(app.client?.phone || hasRealClientEmail(app.client)) && (
                                                                             <button
                                                                                 type="button"
-                                                                                onClick={() => setReminderModalApp(app)}
-                                                                                className="px-2 py-0.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-black rounded-lg transition-all cursor-pointer"
+                                                                                onClick={() => setShareApp(app)}
+                                                                                className="px-2 py-0.5 bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 text-[10px] font-black rounded-lg transition-all cursor-pointer"
                                                                             >
-                                                                                📲 תזכורת ללקוח
+                                                                                שיתוף ללקוח
                                                                             </button>
                                                                         )}
                                                                         {(app.client?.id || app.clientId) && (
@@ -1076,15 +1162,41 @@ const Dashboard: React.FC = () => {
                                                                                 📂 תיק לקוח
                                                                             </button>
                                                                         )}
-                                                                        {myBusiness?.smartBiEnabled !== false && app.status !== 'CANCELED' && (
-                                                                            <button
-                                                                                type="button"
-                                                                                onClick={() => setNoShowConfirmApp(app)}
-                                                                                className="px-2 py-0.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-[10px] font-black rounded-lg transition-all cursor-pointer"
-                                                                            >
-                                                                                🚫 לא הגיע
-                                                                            </button>
-                                                                        )}
+                                                                        {app.status !== 'PAID' && (() => {
+                                                                            const started = appointmentHasStarted(app, nowTick);
+                                                                            const lockedTitle = 'הכפתור ייפתח ברגע ששעת התור מגיעה';
+                                                                            return (
+                                                                                <>
+                                                                                    <span title={started ? undefined : lockedTitle} className="inline-flex">
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            disabled={!started}
+                                                                                            onClick={async () => {
+                                                                                                try {
+                                                                                                    await axiosClient.put(`/appointments/${app.id}/mark-as-paid`);
+                                                                                                    setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? { ...item, status: 'PAID' } : item));
+                                                                                                } catch (err: any) {
+                                                                                                    alert(err.response?.data?.error || 'לא ניתן לסמן את התור כרגע.');
+                                                                                                }
+                                                                                            }}
+                                                                                            className={`px-2 py-0.5 text-[10px] font-black rounded-lg border ${started ? 'bg-blue-600 hover:bg-blue-700 text-white border-blue-700 cursor-pointer' : 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'}`}
+                                                                                        >
+                                                                                            בוצע ושולם
+                                                                                        </button>
+                                                                                    </span>
+                                                                                    <span title={started ? undefined : lockedTitle} className="inline-flex">
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            disabled={!started}
+                                                                                            onClick={() => setNoShowConfirmApp(app)}
+                                                                                            className={`px-2 py-0.5 text-[10px] font-black rounded-lg border ${started ? 'bg-red-50 hover:bg-red-100 text-red-700 border-red-200 cursor-pointer' : 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'}`}
+                                                                                        >
+                                                                                            לא הגיע
+                                                                                        </button>
+                                                                                    </span>
+                                                                                </>
+                                                                            );
+                                                                        })()}
 
 
 
@@ -1388,82 +1500,54 @@ const Dashboard: React.FC = () => {
                 </div>
             )}
 
-            {/* חלון בחירת ערוץ שליחת תזכורת ללקוח (WhatsApp / אימייל / SMS) */}
-            {reminderModalApp && (
+            {shareApp && (
                 <div
                     dir="rtl"
                     style={{ zIndex: 9999 }}
                     className="fixed inset-0 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4"
-                    onClick={() => setReminderModalApp(null)}
+                    onClick={() => setShareApp(null)}
                 >
                     <div
                         className="bg-white rounded-3xl shadow-2xl border border-gray-100 max-w-md w-full p-7 text-center"
                         onClick={(e) => e.stopPropagation()}
                     >
-                        <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center text-3xl shadow-sm">
-                            📲
-                        </div>
-                        <h3 className="text-xl font-black text-gray-900 mb-1">שליחת תזכורת ללקוח</h3>
+                        <h3 className="text-xl font-black text-gray-900 mb-1">שליחת פרטי התור ללקוח</h3>
                         <p className="text-sm text-gray-500 mb-6">
-                            בחר באיזה ערוץ לשלוח תזכורת עבור{' '}
-                            <span className="font-bold text-gray-800">{reminderModalApp.client?.name || 'הלקוח/ה'}</span>{' '}
-                            (שעה {reminderModalApp.startTime})
+                            {shareApp.client?.name || 'הלקוח/ה'} • שעה {shareApp.startTime}
                         </p>
 
-                        <div className="grid grid-cols-3 gap-3 mb-6">
+                        <div className={`grid ${hasRealClientEmail(shareApp.client) ? 'grid-cols-3' : 'grid-cols-2'} gap-3 mb-6`}>
                             <button
                                 type="button"
-                                onClick={() => {
-                                    sendWhatsAppReminder(reminderModalApp);
-                                    setReminderModalApp(null);
-                                }}
-                                className="flex flex-col items-center justify-center gap-2 p-4 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-2xl font-bold text-xs transition-all cursor-pointer"
-                            >
-                                <span className="text-2xl">💬</span>
-                                <span>WhatsApp</span>
-                            </button>
-
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    const formattedDate = new Date(reminderModalApp.date).toLocaleDateString('he-IL');
-                                    const subject = `תזכורת לתור שלך ב-${myBusiness?.name || 'העסק שלנו'}`;
-                                    const body = `היי ${reminderModalApp.client?.name || ''},\nתזכורת ידידותית לתור שלך בתאריך ${formattedDate} בשעה ${reminderModalApp.startTime}.\nנשמח לראותך!`;
-                                    const emailTo = reminderModalApp.client?.email || '';
-                                    window.location.href = `mailto:${encodeURIComponent(emailTo)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-                                    setReminderModalApp(null);
-                                }}
-                                className="flex flex-col items-center justify-center gap-2 p-4 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-2xl font-bold text-xs transition-all cursor-pointer"
-                            >
-                                <span className="text-2xl">✉️</span>
-                                <span>אימייל</span>
-                            </button>
-
-                            <button
-                                type="button"
-                                onClick={async () => {
-                                    const formattedDate = new Date(reminderModalApp.date).toLocaleDateString('he-IL');
-                                    const text = `היי ${reminderModalApp.client?.name || ''}, תזכורת לתור שלך ב-${myBusiness?.name || 'העסק שלנו'} בתאריך ${formattedDate} בשעה ${reminderModalApp.startTime}.`;
-                                    const phone = reminderModalApp.client?.phone || '';
-                                    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-                                    if (isMobile) {
-                                        window.location.href = `sms:${phone}?&body=${encodeURIComponent(text)}`;
-                                    } else {
-                                        await navigator.clipboard.writeText(text);
-                                        alert(`הודעת ה-SMS ללקוח (${phone}) הועתקה ללוח ומוכנה לשליחה!`);
-                                    }
-                                    setReminderModalApp(null);
-                                }}
-                                className="flex flex-col items-center justify-center gap-2 p-4 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-2xl font-bold text-xs transition-all cursor-pointer"
+                                onClick={() => shareAppointmentBySms(shareApp)}
+                                className="flex flex-col items-center justify-center gap-2 p-4 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded-2xl font-bold text-xs transition-all cursor-pointer"
                             >
                                 <span className="text-2xl">📱</span>
-                                <span>SMS</span>
+                                <span>מסרון</span>
                             </button>
+                            <button
+                                type="button"
+                                onClick={() => shareAppointmentByWhatsApp(shareApp)}
+                                className="flex flex-col items-center justify-center gap-2 p-4 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-2xl font-bold text-xs transition-all cursor-pointer"
+                            >
+                                <span className="text-2xl">💬</span>
+                                <span>וואטסאפ</span>
+                            </button>
+                            {hasRealClientEmail(shareApp.client) && (
+                                <button
+                                    type="button"
+                                    onClick={() => shareAppointmentByEmail(shareApp)}
+                                    className="flex flex-col items-center justify-center gap-2 p-4 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-2xl font-bold text-xs transition-all cursor-pointer"
+                                >
+                                    <span className="text-2xl">✉️</span>
+                                    <span>דואר אלקטרוני</span>
+                                </button>
+                            )}
                         </div>
 
                         <button
                             type="button"
-                            onClick={() => setReminderModalApp(null)}
+                            onClick={() => setShareApp(null)}
                             className="w-full py-3 rounded-2xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-sm transition-all cursor-pointer"
                         >
                             סגור

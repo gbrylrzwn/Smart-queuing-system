@@ -276,7 +276,7 @@ export class BusinessController {
   public static async updateBusiness(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
-      const { name, category, address, imageUrl, cancellationHours } = req.body;
+      const { name, category, address, imageUrl, cancellationHours, reminderLeadHours } = req.body;
 
       if (!ownerId || isNaN(ownerId)) {
         res.status(401).json({ error: 'Unauthorized. Missing authentication token.' });
@@ -307,6 +307,11 @@ export class BusinessController {
 
       if (typeof cancellationHours === 'number' && cancellationHours >= 0) {
         dataToUpdate.cancellationHours = cancellationHours;
+      }
+
+      const leadHours = Number(reminderLeadHours);
+      if ([1, 2, 3, 24].includes(leadHours)) {
+        dataToUpdate.reminderLeadHours = leadHours;
       }
 
       const updatedBusiness = await prisma.business.update({

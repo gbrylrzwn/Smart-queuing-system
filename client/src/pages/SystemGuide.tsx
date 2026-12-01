@@ -9,6 +9,7 @@ const SystemGuide: React.FC = () => {
   const { user } = useAuth();
   const isAdmin = user?.role === 'SUPER_ADMIN';
   const isStaff = user?.role === 'STAFF';
+  const isOwner = user?.role === 'BUSINESS_OWNER';
 
   const adminSteps = [
     {
@@ -63,7 +64,38 @@ const SystemGuide: React.FC = () => {
     },
   ];
 
-  const stepsToShow = isAdmin ? adminSteps : isStaff ? staffSteps : clientSteps;
+  const ownerSteps = [
+    {
+      title: '1. היומן',
+      desc: 'בלוח הבקרה רואים את התורים לפי יום, שבוע או חודש, בלוח לועזי או עברי. תור שהשעה שלו עברה מסומן כשהסתיים, בלי צורך בסימון ידני.',
+    },
+    {
+      title: '2. תור שנקבע מהעסק',
+      desc: 'תור שמזינים ידנית ללקוח נכנס ליומן, להתראות ולתזכורת האוטומטית כמו תור שהלקוח קבע בעצמו.',
+    },
+    {
+      title: '3. תזכורת לפני התור',
+      desc: 'התזכורת נשלחת לבד. בהגדרות היומן בוחרים אם זה שעה, שעתיים, 3 שעות או 24 שעות לפני המועד.',
+    },
+    {
+      title: '4. לא הגיע, ובוצע ושולם',
+      desc: 'שני הכפתורים נעולים עד שעת התור. מרגע שהשעה הגיעה אפשר לסמן אי-הגעה או שהטיפול בוצע ושולם.',
+    },
+    {
+      title: '5. רשימת המתנה',
+      desc: 'כשיום מלא, לקוח יכול להיכנס לרשימה ומופיע אצלך ביומן. אם מתפנה מקום, הלקוח הבא משובץ ומקבל הודעה. אם היום עובר בלי מקום פנוי, הרשימה מתנקה והלקוח מקבל הודעה.',
+    },
+    {
+      title: '6. שליחת פרטי התור ללקוח',
+      desc: 'מכרטיס התור שולחים את הפרטים במסרון, בוואטסאפ, או בדואר אלקטרוני אם יש ללקוח כתובת במערכת.',
+    },
+    {
+      title: '7. צוות, שעות וסגירות',
+      desc: 'מוסיפים אנשי צוות ומשמרות, קובעים שעות פעילות, ומסמנים ימי סגירה ביומן. איש צוות שנכנס לחשבון שלו רואה רק את התורים ששובצו אליו.',
+    },
+  ];
+
+  const stepsToShow = isAdmin ? adminSteps : isStaff ? staffSteps : isOwner ? ownerSteps : clientSteps;
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans" dir="rtl">
@@ -75,14 +107,16 @@ const SystemGuide: React.FC = () => {
             <SmartQueueLogo size="lg" showTagline />
           </div>
           <h1 className="text-2xl sm:text-4xl font-black text-slate-900 pt-2">
-            {isAdmin ? 'מדריך ניהול ותפעול הפלטפורמה — מנהל מערכת' : isStaff ? 'היומן של איש הצוות' : 'איך קובעים תור'}
+            {isAdmin ? 'מדריך ניהול ותפעול הפלטפורמה — מנהל מערכת' : isStaff ? 'היומן של איש הצוות' : isOwner ? 'היכרות עם ניהול העסק' : 'איך קובעים תור'}
           </h1>
           <p className="max-w-2xl mx-auto text-xs sm:text-sm text-slate-500 leading-relaxed">
             {isAdmin
               ? 'סקירה של כלי השליטה, ניהול המנויים, מכסות ההודעות ואבטחת המידע במרכז השליטה.'
               : isStaff
                 ? 'הסבר קצר על מה שיש במסך שלך: התורים ששובצו אליך, פרטי הלקוח של כל תור, והמשמרות וההפסקות שאתה מעדכן.'
-                : 'הסבר קצר על מה שאפשר לעשות כלקוח: למצוא עסק, לקבוע תור, לראות אותו ולבטל אם צריך.'}
+                : isOwner
+                  ? 'הסבר קצר על מה שיש בלוח הבקרה: יומן, תזכורות, רשימת המתנה וסימון תורים.'
+                  : 'הסבר קצר על מה שאפשר לעשות כלקוח: למצוא עסק, לקבוע תור, לראות אותו ולבטל אם צריך.'}
           </p>
         </div>
 
@@ -101,22 +135,24 @@ const SystemGuide: React.FC = () => {
         <div className="bg-slate-900 p-8 rounded-3xl text-white flex flex-col sm:flex-row items-center justify-between gap-4 shadow-lg">
           <div className="text-right">
             <h2 className="text-lg font-black">
-              {isAdmin ? 'חזרה למרכז השליטה הראשי' : isStaff ? 'חזרה ליומן שלך' : 'אפשר להתחיל'}
+              {isAdmin ? 'חזרה למרכז השליטה הראשי' : isStaff ? 'חזרה ליומן שלך' : isOwner ? 'חזרה ללוח הבקרה' : 'אפשר להתחיל'}
             </h2>
             <p className="text-xs text-slate-300 mt-1">
               {isAdmin
                 ? 'ניהול העסקים, המנויים ומכסות ה-SMS נשאר בלוח הבקרה.'
                 : isStaff
                   ? 'התורים, פרטי הלקוחות והמשמרות נמצאים ביומן האישי.'
-                  : 'חיפוש העסקים נמצא בדף הבית.'}
+                  : isOwner
+                    ? 'היומן, הצוות וההגדרות נמצאים בלוח הבקרה.'
+                    : 'חיפוש העסקים נמצא בדף הבית.'}
             </p>
           </div>
           <button
             type="button"
-            onClick={() => navigate(isAdmin ? '/admin' : isStaff ? '/staff-dashboard' : '/')}
+            onClick={() => navigate(isAdmin ? '/admin' : isStaff ? '/staff-dashboard' : isOwner ? '/dashboard' : '/')}
             className="px-6 py-3 bg-white text-slate-900 hover:bg-slate-100 text-xs font-black rounded-xl shadow-md transition-all cursor-pointer shrink-0"
           >
-            {isAdmin ? 'מעבר ללוח בקרת מנהל' : isStaff ? 'מעבר ליומן שלי' : 'מעבר לחיפוש עסקים'}
+            {isAdmin ? 'מעבר ללוח בקרת מנהל' : isStaff ? 'מעבר ליומן שלי' : isOwner ? 'מעבר ללוח הבקרה' : 'מעבר לחיפוש עסקים'}
           </button>
         </div>
       </main>

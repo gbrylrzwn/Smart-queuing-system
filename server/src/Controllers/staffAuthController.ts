@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import bcrypt from 'bcrypt';
 import prisma from '../Config/db';
 import { AvailabilityCache } from '../Services/availabilityCache';
+import { AppointmentController } from './appointmentController';
 
 export class StaffAuthController {
   // הנפקת או עדכון חשבון כניסה אישי לעובד ע"י בעל העסק בלבד
@@ -168,6 +169,8 @@ export class StaffAuthController {
         res.status(404).json({ error: 'פרופיל איש הצוות לא נמצא או שגישתו הוסרה.' });
         return;
       }
+
+      await AppointmentController.autoCompletePastAppointments(staffProfile.businessId);
 
       const appointments = await prisma.appointment.findMany({
         where: {

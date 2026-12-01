@@ -141,6 +141,9 @@ export class NotificationService {
         const u = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
         targetEmail = u?.email || null;
       }
+      if (targetEmail && targetEmail.endsWith('@manual.smartqueue.local')) {
+        targetEmail = null;
+      }
       if (targetEmail && !skipExternal) {
         await this.sendEmailMessage(targetEmail, title, message);
       }
@@ -252,6 +255,12 @@ export class NotificationService {
     const runCheck = async () => {
       try {
         await this.purgeExpiredNotifications();
+        try {
+          const { WaitlistService } = await import('./waitlistService');
+          await WaitlistService.processAll();
+        } catch (waitlistError) {
+          console.error('Waitlist processor error:', waitlistError);
+        }
         const now = new Date();
         const todayStart = new Date(now);
         todayStart.setHours(0, 0, 0, 0);
@@ -277,47 +286,46 @@ export class NotificationService {
           if (diffHours <= 0) continue;
 
           const staffText = app.staffName ? ` אצל ${app.staffName}` : '';
-          const dateLabel = appDate.toLocaleDateString('he-IL');
+          const dateLabel = `${String(appDate.getDate()).padStart(2, '0')}.${String(appDate.getMonth() + 1).padStart(2, '0')}.${appDate.getFullYear()}`;
+          const configuredLead = Number(app.business.reminderLeadHours);
+          const leadHours = [1, 2, 3, 24].includes(configuredLead) ? configuredLead : 2;
+          const alreadySent = leadHours >= 24 ? app.reminder24hSent : app.reminder2hSent;
+          const slackHours = leadHours >= 24 ? 1 : 0.5;
+          if (alreadySent || diffHours > leadHours + slackHours) continue;
 
-          if (!app.reminder24hSent && diffHours <= 25 && diffHours > 4) {
-            const token = app.confirmToken || crypto.randomBytes(24).toString('hex');
-            const confirmLink = `${clientBaseUrl}/confirm-appointment/${token}`;
+          const token = app.confirmToken || crypto.randomBytes(24).toString('hex');
+          const confirmLink = `${clientBaseUrl}/confirm-appointment/${token}`;
+          const leadText = leadHours >= 24 ? 'ליום המחר' : leadHours === 1 ? 'לשעה הקרובה' : `לעוד כ-${leadHours} שעות`;
 
+          await this.notifyUser({
+            userId: app.clientId,
+            businessId: app.businessId,
+            phone: app.client?.phone,
+            email: app.client?.email,
+            title: `⏰ תזכורת לתור ${leadText}`,
+            message: `שלום ${app.client?.name}, תזכורת לתור שלך ב-${app.business.name}${staffText} בתאריך ${dateLabel} בשעה ${app.startTime} (${app.service.name}).\nלאישור הגעה מהיר בלחיצה: ${confirmLink}`,
+            type: 'REMINDER',
+          });
+
+          if (!app.business.muteNotifications) {
             await this.notifyUser({
-              userId: app.clientId,
+              userId: app.business.ownerId,
               businessId: app.businessId,
-              phone: app.client?.phone,
-              email: app.client?.email,
-              title: '📅 תזכורת לתור מחר',
-              message: `שלום ${app.client?.name}, תזכורת לתור שלך ב-${app.business.name}${staffText} בתאריך ${dateLabel} בשעה ${app.startTime}.\nלאישור הגעה מהיר בלחיצה: ${confirmLink}`,
+              title: '⏰ תזכורת נשלחה ללקוח',
+              message: `נשלחה תזכורת אל ${app.client?.name || 'הלקוח'} לתור ב-${app.business.name} בתאריך ${dateLabel} בשעה ${app.startTime}.`,
               type: 'REMINDER',
-            });
-
-            await prisma.appointment.update({
-              where: { id: app.id },
-              data: {
-                reminder24hSent: true,
-                confirmToken: token,
-              },
+              skipExternal: true,
             });
           }
 
-          if (!app.reminder2hSent && diffHours <= 2.5 && diffHours > 0.2) {
-            await this.notifyUser({
-              userId: app.clientId,
-              businessId: app.businessId,
-              phone: app.client?.phone,
-              email: app.client?.email,
-              title: '⏰ התור שלך בעוד כשעתיים',
-              message: `שלום ${app.client?.name}, מחכים לך היום ב-${app.business.name}${staffText} בשעה ${app.startTime} (${app.service.name}).`,
-              type: 'REMINDER',
-            });
-
-            await prisma.appointment.update({
-              where: { id: app.id },
-              data: { reminder2hSent: true },
-            });
-          }
+          await prisma.appointment.update({
+            where: { id: app.id },
+            data: {
+              reminder24hSent: true,
+              reminder2hSent: true,
+              confirmToken: token,
+            },
+          });
         }
       } catch (err) {
         console.error('ReminderScheduler error:', err);

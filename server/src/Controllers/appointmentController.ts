@@ -3,6 +3,7 @@ import prisma from '../Config/db';
 import { QueueService } from '../Services/queueService';
 import { AvailabilityCache } from '../Services/availabilityCache';
 import { NotificationService } from '../Services/notificationService';
+import { WaitlistService } from '../Services/waitlistService';
 import jwt from 'jsonwebtoken';
 import { GoogleCalendarController } from './googleCalendarController';
 
@@ -145,6 +146,12 @@ export class AppointmentController {
           message: `הלקוח/ה ${appointment.client?.name || ''} ביטל/ה את התור ל-${appointment.service?.name || 'טיפול'} בתאריך ${dateStr} בשעה ${appointment.startTime}. השעה התפנתה מחדש ביומן.`,
           type: 'CANCEL'
         });
+      }
+
+      try {
+        await WaitlistService.processAll();
+      } catch (promoteError) {
+        console.error('Waitlist promote error:', promoteError);
       }
 
       res.status(200).json({
@@ -507,6 +514,33 @@ export class AppointmentController {
         client: clientUser,
       });
 
+      const manualWhen = new Date(newAppointment.date);
+      const manualDateLabel = `${String(manualWhen.getDate()).padStart(2, '0')}.${String(manualWhen.getMonth() + 1).padStart(2, '0')}.${manualWhen.getFullYear()}`;
+      const manualStaffNote = newAppointment.staffName ? ` אצל ${newAppointment.staffName}` : '';
+      const manualServiceName = newAppointment.service?.name || 'טיפול';
+      const ownerUser = await prisma.user.findUnique({ where: { id: business.ownerId } });
+
+      if (ownerUser) {
+        await NotificationService.notifyUser({
+          userId: ownerUser.id,
+          businessId: business.id,
+          title: '📅 תור חדש נקבע ביומן',
+          message: `${clientUser.name} נקבע לו תור ל-${manualServiceName}${manualStaffNote} בתאריך ${manualDateLabel} בשעה ${newAppointment.startTime}.`,
+          type: 'BOOKING',
+          skipExternal: true,
+        });
+      }
+
+      await NotificationService.notifyUser({
+        userId: clientUser.id,
+        businessId: business.id,
+        phone: clientUser.phone,
+        email: clientUser.email,
+        title: '✅ התור שלך אושר',
+        message: `התור שלך ב-${newAppointment.business?.name || business.name}${manualStaffNote} נקבע לתאריך ${manualDateLabel} בשעה ${newAppointment.startTime}.`,
+        type: 'BOOKING',
+      });
+
       res.status(201).json({
         message: 'התור הידני שוריין בהצלחה ביומן!',
         appointment: newAppointment
@@ -604,6 +638,12 @@ export class AppointmentController {
           message: `התור שלך ב-${appointment.business.name} ל-${appointment.service?.name || 'טיפול'} בתאריך ${dateStr} בשעה ${appointment.startTime} בוטל בהצלחה. המשבצת שוחררה ביומן.`,
           type: 'CANCEL'
         });
+      }
+
+      try {
+        await WaitlistService.processAll();
+      } catch (promoteError) {
+        console.error('Waitlist promote error:', promoteError);
       }
 
       res.status(200).json({ message: 'Appointment canceled successfully.', appointment: updatedAppointment });
@@ -704,7 +744,23 @@ export class AppointmentController {
       });
 
       const enrichedAppointments = await AppointmentController.enrichMultiServiceAppointments(appointments);
-      const waitlist: any[] = [];
+      let waitlist: any[] = [];
+      try {
+        await WaitlistService.processAll();
+        waitlist = await prisma.waitlist.findMany({
+          where: {
+            businessId: business.id,
+            date: { gte: rangeStart, lte: rangeEnd },
+          },
+          include: {
+            client: { select: { id: true, name: true, phone: true, email: true } },
+            service: { select: { id: true, name: true } },
+          },
+          orderBy: { createdAt: 'asc' },
+        });
+      } catch (waitlistError) {
+        console.error('Waitlist load error:', waitlistError);
+      }
 
       res.status(200).json({ appointments: enrichedAppointments, waitlist });
     } catch (error) {
@@ -751,6 +807,20 @@ export class AppointmentController {
       });
 
       const enrichedAppointments = await AppointmentController.enrichMultiServiceAppointments(appointments);
+      let waitlist: any[] = [];
+      try {
+        await WaitlistService.processAll();
+        waitlist = await prisma.waitlist.findMany({
+          where: { clientId },
+          include: {
+            business: { select: { id: true, name: true, address: true } },
+            service: { select: { id: true, name: true, durationMinutes: true } },
+          },
+          orderBy: { date: 'asc' },
+        });
+      } catch (waitlistError) {
+        console.error('Waitlist client load error:', waitlistError);
+      }
       const now = new Date();
       const isPastDue = (app: { date: Date; endTime: string | null }) => {
         const appEnd = new Date(app.date);
@@ -766,7 +836,7 @@ export class AppointmentController {
         (app) => app.status === 'PAID' || app.status === 'CANCELED' || isPastDue(app)
       );
 
-      res.status(200).json({ appointments: enrichedAppointments, active, history });
+      res.status(200).json({ appointments: enrichedAppointments, active, history, waitlist });
     } catch (error) {
       next(error);
     }
@@ -910,8 +980,43 @@ export class AppointmentController {
         });
       }
 
+      try {
+        await WaitlistService.processAll();
+      } catch (promoteError) {
+        console.error('Waitlist promote error:', promoteError);
+      }
+
       res.status(200).json({ message: 'התור נדחה ובוטל בהצלחה.', appointment: updated });
     } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async joinWaitlist(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const clientId = Number((req as any).user?.userId || (req as any).user?.id);
+      const { businessId, serviceId, serviceIds, date, staffId } = req.body;
+
+      if (!clientId || !businessId || !serviceId || !date) {
+        res.status(400).json({ error: 'חסרים פרטים להצטרפות לרשימת ההמתנה.' });
+        return;
+      }
+
+      const entry = await WaitlistService.join({
+        clientId,
+        businessId: Number(businessId),
+        serviceId: Number(serviceId),
+        serviceIds: Array.isArray(serviceIds) ? serviceIds.map(Number) : undefined,
+        staffId: staffId ? Number(staffId) : null,
+        dateStr: String(date),
+      });
+
+      res.status(201).json({ message: 'נרשמת לרשימת ההמתנה.', waitlist: entry });
+    } catch (error: any) {
+      if (error?.status) {
+        res.status(error.status).json({ error: error.message });
+        return;
+      }
       next(error);
     }
   }
@@ -921,71 +1026,13 @@ export class AppointmentController {
       const waitlistId = Number(req.params.waitlistId);
       const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
 
-      const db: any = prisma;
-      if (!db.waitlist) {
-        res.status(400).json({ error: 'מערכת רשימת ההמתנה נמצאת בתהליך עדכון בבסיס הנתונים.' });
+      const appointment = await WaitlistService.convertForOwner(waitlistId, ownerId);
+      res.status(200).json({ message: 'הלקוח שובץ בהצלחה והודעה נשלחה אליו.', appointment });
+    } catch (error: any) {
+      if (error?.status) {
+        res.status(error.status).json({ error: error.message });
         return;
       }
-
-      const waitlistItem = await db.waitlist.findUnique({
-        where: { id: waitlistId },
-        include: { business: true }
-      });
-
-      if (!waitlistItem || waitlistItem.business.ownerId !== ownerId) {
-        res.status(403).json({ error: 'אינך בעל העסק המורשה לבצע שיבוץ זה.' });
-        return;
-      }
-
-      const availableSlots = await QueueService.getAvailableSlots(
-        waitlistItem.businessId,
-        waitlistItem.serviceId,
-        waitlistItem.date.toISOString().split('T')
-      );
-
-      if (availableSlots.length === 0) {
-        res.status(400).json({ error: 'לא נמצאו חלונות זמן פנויים לשיבוץ אוטומטי ביום זה.' });
-        return;
-      }
-
-      const startTime = availableSlots[0];
-      const service = await prisma.service.findUnique({ where: { id: waitlistItem.serviceId } });
-      const duration = service ? service.durationMinutes : 30;
-      
-      const [h, m] = startTime.split(':').map(Number);
-      const totalMin = h * 60 + m + duration;
-      const endTime = `${String(Math.floor(totalMin / 60)).padStart(2, '0')}:${String(totalMin % 60).padStart(2, '0')}`;
-
-      const createdAppointment = await prisma.$transaction(async (tx) => {
-        const appointment = await tx.appointment.create({
-          data: {
-            businessId: waitlistItem.businessId,
-            clientId: waitlistItem.clientId,
-            serviceId: waitlistItem.serviceId,
-            date: waitlistItem.date,
-            startTime,
-            endTime,
-            status: 'CONFIRMED'
-          }
-        });
-
-        const txDb: any = tx;
-        await txDb.waitlist.delete({
-          where: { id: waitlistId }
-        });
-
-        return appointment;
-      });
-
-      const waitlistClient = await prisma.user.findUnique({ where: { id: waitlistItem.clientId } });
-      await GoogleCalendarController.syncAppointmentToGoogle(waitlistItem.businessId, {
-        ...createdAppointment,
-        client: waitlistClient,
-        service,
-      });
-
-      res.status(200).json({ message: 'הלקוח שובץ בהצלחה בתור הפנוי הראשון בבוקר.' });
-    } catch (error) {
       next(error);
     }
   }
@@ -1090,6 +1137,14 @@ export class AppointmentController {
         return;
       }
 
+      const [paidHour, paidMinute] = String(appointment.startTime || '00:00').split(':').map(Number);
+      const paidStart = new Date(appointment.date);
+      paidStart.setHours(paidHour || 0, paidMinute || 0, 0, 0);
+      if (paidStart.getTime() > Date.now()) {
+        res.status(400).json({ error: 'לא ניתן לסמן תור כבוצע ושולם לפני מועד התור.' });
+        return;
+      }
+
       const updatedAppointment = await prisma.appointment.update({
         where: { id: appointmentId },
         data: { status: 'PAID' as any }
@@ -1152,13 +1207,19 @@ export class AppointmentController {
         where: { id: appointmentId }
       });
 
+      try {
+        await WaitlistService.processAll();
+      } catch (promoteError) {
+        console.error('Waitlist promote error:', promoteError);
+      }
+
       res.status(200).json({ message: 'התור נמחק לצמיתות ממסד הנתונים.' });
     } catch (error) {
       next(error);
     }
   }
 
-  private static async autoCompletePastAppointments(
+  public static async autoCompletePastAppointments(
     businessIdOrScope: number | { businessId?: number; clientId?: number }
   ): Promise<void> {
     const scope = typeof businessIdOrScope === 'number'
