@@ -17,7 +17,10 @@ const Favorites: React.FC = () => {
       try {
         setLoading(true);
         setError(null);
-        const response = await axiosClient.get('/business/my-favorites');
+        const response = await axiosClient.get('/business/my-favorites', {
+          params: { _: Date.now() },
+          headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+        });
         setFavoriteBusinesses(response.data.favorites || []);
       } catch (err) {
         setError('נכשלנו בטעינת העסקים המועדפים שלך. אנא נסה לרענן את העמוד.');
@@ -31,9 +34,21 @@ const Favorites: React.FC = () => {
 
   const confirmRemoveFavorite = async () => {
     if (!businessToRemove) return;
+    const removedId = Number(businessToRemove.id);
     try {
-      await axiosClient.delete(`/business/${businessToRemove.id}/favorite`);
-      setFavoriteBusinesses((prev) => prev.filter((b) => b.id !== businessToRemove.id));
+      const response = await axiosClient.delete(`/business/${removedId}/favorite`);
+      const returnedIds: number[] | null = Array.isArray(response.data?.favoriteIds)
+        ? response.data.favoriteIds.map((id: unknown) => Number(id)).filter((id: number) => Number.isFinite(id))
+        : null;
+      if (returnedIds?.includes(removedId)) {
+        alert('נכשלנו בהסרת העסק מהמועדפים.');
+        return;
+      }
+      setFavoriteBusinesses((prev) =>
+        returnedIds
+          ? prev.filter((b) => returnedIds.includes(Number(b.id)))
+          : prev.filter((b) => Number(b.id) !== removedId)
+      );
       setBusinessToRemove(null);
     } catch (err) {
       alert('נכשלנו בהסרת העסק מהמועדפים.');

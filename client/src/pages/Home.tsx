@@ -30,8 +30,10 @@ const Home: React.FC = () => {
   const [businessToRemove, setBusinessToRemove] = useState<Business | null>(null);
   const [userLocation, setUserLocation] = useState<{ lat: number; lon: number } | null>(null);
   const [filterByLocation, setFilterByLocation] = useState<boolean>(false);
+  const [showAllCountry, setShowAllCountry] = useState<boolean>(false);
   const [locationLoading, setLocationLoading] = useState<boolean>(false);
   const autoLocationAppliedRef = useRef(false);
+  const favoritesRequestRef = useRef(0);
   const voiceTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const stopVoiceRecognition = React.useCallback(() => {
@@ -154,6 +156,17 @@ const Home: React.FC = () => {
   const handleToggleLocationFilter = () => {
     if (filterByLocation) {
       setFilterByLocation(false);
+      setShowAllCountry(true);
+      return;
+    }
+
+    const enableNearby = () => {
+      setShowAllCountry(false);
+      setFilterByLocation(true);
+    };
+
+    if (userLocation) {
+      enableNearby();
       return;
     }
 
@@ -169,7 +182,7 @@ const Home: React.FC = () => {
           lat: position.coords.latitude,
           lon: position.coords.longitude
         });
-        setFilterByLocation(true);
+        enableNearby();
         setLocationLoading(false);
       },
       () => {
@@ -234,9 +247,19 @@ const Home: React.FC = () => {
         setBusinesses(response.data.businesses || []);
 
         if (user) {
-          const favResponse = await axiosClient.get('/business/my-favorites');
-          const favList: Business[] = favResponse.data.favorites || [];
-          setFavorites(favList.map((b) => b.id));
+          const favoritesRequestId = ++favoritesRequestRef.current;
+          const favResponse = await axiosClient.get('/business/my-favorites', {
+            params: { _: Date.now() },
+            headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+          });
+          if (favoritesRequestId === favoritesRequestRef.current) {
+            const favList: any[] = favResponse.data.favorites || [];
+            setFavorites(
+              favList
+                .map((item) => Number(item?.businessId ?? item?.business?.id ?? item?.id))
+                .filter((id) => Number.isFinite(id))
+            );
+          }
 
           const ordersRes = await axiosClient.get('/appointments/my-orders');
           const allOrders: any[] = ordersRes.data.appointments || [];
@@ -318,15 +341,15 @@ const Home: React.FC = () => {
 
   useEffect(() => {
     const singleBusiness = businesses.length === 1;
-    const isSearching = activeSearchTerm.trim() !== '' || activeCategory !== 'ALL' || filterByLocation;
+    const query = activeSearchTerm.trim().toLowerCase();
+    const isSearching = query !== '' || activeCategory !== 'ALL' || filterByLocation || showAllCountry;
     let results = [...businesses];
 
     if (isSearching) {
       if (activeCategory !== 'ALL') {
         results = results.filter(b => b.category === activeCategory);
       }
-      if (activeSearchTerm.trim() !== '') {
-        const query = activeSearchTerm.trim().toLowerCase();
+      if (query !== '') {
         results = results.filter(b => {
           const matchesNameOrAddress =
             b.name.toLowerCase().includes(query) ||
@@ -345,20 +368,43 @@ const Home: React.FC = () => {
       }
 
       if (filterByLocation && userLocation) {
-        results = results
-          .filter(b => {
-            const bAny = b as any;
-            if (!bAny.latitude || !bAny.longitude) return false;
-            const dist = calculateDistanceKm(userLocation.lat, userLocation.lon, bAny.latitude, bAny.longitude);
-            return dist <= 20;
-          })
-          .sort((a, b) => {
-            const aAny = a as any;
-            const bAny = b as any;
-            const distA = calculateDistanceKm(userLocation.lat, userLocation.lon, aAny.latitude, aAny.longitude);
-            const distB = calculateDistanceKm(userLocation.lat, userLocation.lon, bAny.latitude, bAny.longitude);
-            return distA - distB;
+        const categoryLabels = new Set(
+          businesses.map((b) => getCategoryTheme(b.category).text.trim().toLowerCase())
+        );
+        const serviceNames = new Set<string>();
+        businesses.forEach((b) => {
+          const servicesList = (b as any).services || [];
+          if (!Array.isArray(servicesList)) return;
+          servicesList.forEach((service: any) => {
+            if (service?.name) serviceNames.add(String(service.name).trim().toLowerCase());
           });
+        });
+        const queryIsGeneric = query !== '' && (categoryLabels.has(query) || serviceNames.has(query));
+        const isExplicitNameMatch = (business: Business) => {
+          if (!query) return false;
+          const name = business.name.trim().toLowerCase();
+          if (name === query) return true;
+          if (queryIsGeneric) return false;
+          return name.includes(query);
+        };
+
+        results = results
+          .map((business) => {
+            const latitude = (business as any).latitude;
+            const longitude = (business as any).longitude;
+            const hasCoords = Boolean(latitude) && Boolean(longitude);
+            const distance = hasCoords
+              ? calculateDistanceKm(userLocation.lat, userLocation.lon, Number(latitude), Number(longitude))
+              : Number.POSITIVE_INFINITY;
+            return {
+              business,
+              distance,
+              keep: isExplicitNameMatch(business) || (hasCoords && distance <= 25),
+            };
+          })
+          .filter((item) => item.keep)
+          .sort((a, b) => a.distance - b.distance)
+          .map((item) => item.business);
       }
     } else if (singleBusiness) {
       results = [...businesses];
@@ -367,7 +413,7 @@ const Home: React.FC = () => {
     }
 
     setFilteredBusinesses(results);
-  }, [activeSearchTerm, activeCategory, businesses, favorites, filterByLocation, userLocation]);
+  }, [activeSearchTerm, activeCategory, businesses, favorites, filterByLocation, showAllCountry, userLocation]);
   const handleSearchSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setActiveSearchTerm(searchTerm);
@@ -376,13 +422,16 @@ const Home: React.FC = () => {
 
   const toggleFavorite = async (e: React.MouseEvent, business: Business) => {
     e.stopPropagation();
-    const isFav = favorites.includes(business.id);
+    const businessId = Number(business.id);
+    if (!Number.isFinite(businessId)) return;
+    const isFav = favorites.includes(businessId);
     if (isFav) {
       setBusinessToRemove(business);
     } else {
+      favoritesRequestRef.current += 1;
       try {
-        await axiosClient.post(`/business/${business.id}/favorite`);
-        setFavorites([...favorites, business.id]);
+        await axiosClient.post(`/business/${businessId}/favorite`);
+        setFavorites((prev) => (prev.includes(businessId) ? prev : [...prev, businessId]));
       } catch (err) {
         alert('נכשלנו בשמירת העסק במועדפים.');
       }
@@ -391,10 +440,24 @@ const Home: React.FC = () => {
 
   const confirmRemoveFavorite = async () => {
     if (!businessToRemove) return;
+    const businessId = Number(businessToRemove.id);
+    if (!Number.isFinite(businessId)) return;
+    favoritesRequestRef.current += 1;
     try {
-      await axiosClient.delete(`/business/${businessToRemove.id}/favorite`);
-      const updatedFavs = favorites.filter(id => id !== businessToRemove.id);
-      setFavorites(updatedFavs);
+      const response = await axiosClient.delete(`/business/${businessId}/favorite`);
+      const returnedIds = Array.isArray(response.data?.favoriteIds)
+        ? response.data.favoriteIds.map((id: unknown) => Number(id)).filter((id: number) => Number.isFinite(id))
+        : null;
+      if (returnedIds?.includes(businessId)) {
+        setFavorites(returnedIds);
+        alert('נכשלנו בהסרת העסק מהמועדפים.');
+        return;
+      }
+      if (returnedIds) {
+        setFavorites(returnedIds);
+      } else {
+        setFavorites((prev) => prev.filter((id) => id !== businessId));
+      }
       setBusinessToRemove(null);
     } catch (err) {
       alert('נכשלנו בהסרת העסק מהמועדפים.');
@@ -405,7 +468,7 @@ const Home: React.FC = () => {
     return null;
   }
 
-  const isSearchingActive = activeSearchTerm.trim() !== '' || activeCategory !== 'ALL' || filterByLocation;
+  const isSearchingActive = activeSearchTerm.trim() !== '' || activeCategory !== 'ALL' || filterByLocation || showAllCountry;
   const showBusinessResults = isSearchingActive || businesses.length === 1;
 
   const handleOpenBusiness = (businessId: number) => {
@@ -544,7 +607,7 @@ const Home: React.FC = () => {
               <circle cx="12" cy="11" r="2.5" />
             </svg>
             <span>
-              {locationLoading ? 'מאתר מיקום...' : filterByLocation ? 'קרוב אליי (עד 20 ק"מ)' : 'סנן לפי המיקום שלי'}
+              {locationLoading ? 'מאתר מיקום...' : filterByLocation ? 'הצג עסקים מכל הארץ' : 'סנן לפי קרובים אליי'}
             </span>
           </button>
         </form>
@@ -573,7 +636,7 @@ const Home: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mt-12">
               {filteredBusinesses.map((b) => {
                 const theme = getCategoryTheme(b.category);
-                const isFav = favorites.includes(b.id);
+                const isFav = favorites.includes(Number(b.id));
                 return (
                   <div
                     key={b.id}

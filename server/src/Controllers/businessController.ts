@@ -787,19 +787,26 @@ export class BusinessController {
       const businessId = parseInt(String(req.params.id), 10);
       const userId = Number((req as any).user?.userId || (req as any).user?.id);
 
-      if (isNaN(businessId)) {
+      if (!Number.isInteger(businessId) || businessId <= 0 || !Number.isInteger(userId) || userId <= 0) {
         res.status(400).json({ error: 'מזהה עסק לא תקין.' });
         return;
       }
 
-      // מחיקת הרשומה לפי המפתח הייחודי
-      await prisma.favorite.delete({
-        where: {
-          userId_businessId: { userId, businessId }
-        }
+      await prisma.favorite.deleteMany({
+        where: { userId, businessId }
       });
 
-      res.status(200).json({ message: 'העסק הוסר מהמועדפים בהצלחה.' });
+      const remaining = await prisma.favorite.findMany({
+        where: { userId },
+        select: { businessId: true }
+      });
+      const favoriteIds = remaining.map((row) => row.businessId);
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json({
+        message: 'העסק הוסר מהמועדפים בהצלחה.',
+        favoriteIds
+      });
     } catch (error) {
       next(error);
     }
@@ -813,6 +820,11 @@ export class BusinessController {
     try {
       const userId = Number((req as any).user?.userId || (req as any).user?.id);
 
+      if (!Number.isInteger(userId) || userId <= 0) {
+        res.status(401).json({ error: 'משתמש לא מורשה במערכת.' });
+        return;
+      }
+
       // שליפת כל הרשומות מטבלת Favorite המשויכות למשתמש, כולל פרטי העסק המלאים
       const favorites = await prisma.favorite.findMany({
         where: { userId },
@@ -822,8 +834,11 @@ export class BusinessController {
       });
 
       // חילוץ מערך העסקים הנקי מתוך טבלת הקשר
-      const favoriteBusinesses = favorites.map(fav => fav.business);
+      const favoriteBusinesses = favorites
+        .map(fav => fav.business)
+        .filter((business): business is NonNullable<typeof business> => Boolean(business));
 
+      res.setHeader('Cache-Control', 'no-store');
       res.status(200).json({ favorites: favoriteBusinesses });
     } catch (error) {
       next(error);
