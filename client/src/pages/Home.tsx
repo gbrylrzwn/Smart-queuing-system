@@ -31,6 +31,7 @@ const Home: React.FC = () => {
   const [userLocation, setUserLocation] = useState<{ lat: number; lon: number } | null>(null);
   const [filterByLocation, setFilterByLocation] = useState<boolean>(false);
   const [locationLoading, setLocationLoading] = useState<boolean>(false);
+  const autoLocationAppliedRef = useRef(false);
   const voiceTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const stopVoiceRecognition = React.useCallback(() => {
@@ -262,7 +263,61 @@ const Home: React.FC = () => {
 
     fetchHomeData();
   }, [user, navigate]);
+
   useEffect(() => {
+    if (loading || businesses.length === 0 || autoLocationAppliedRef.current) return;
+    if (businesses.length === 1 || !navigator.geolocation) {
+      autoLocationAppliedRef.current = true;
+      return;
+    }
+
+    let cancelled = false;
+
+    const markApplied = () => {
+      if (!cancelled) autoLocationAppliedRef.current = true;
+    };
+
+    const applyGrantedLocation = async () => {
+      try {
+        if (!navigator.permissions?.query) {
+          markApplied();
+          return;
+        }
+        const status = await navigator.permissions.query({ name: 'geolocation' as PermissionName });
+        if (cancelled || status.state !== 'granted') {
+          markApplied();
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(
+          (position) => {
+            if (cancelled) return;
+            autoLocationAppliedRef.current = true;
+            setUserLocation({
+              lat: position.coords.latitude,
+              lon: position.coords.longitude,
+            });
+            setFilterByLocation(true);
+          },
+          () => markApplied(),
+          {
+            enableHighAccuracy: false,
+            timeout: 8000,
+            maximumAge: 5 * 60 * 1000,
+          }
+        );
+      } catch {
+        markApplied();
+      }
+    };
+
+    applyGrantedLocation();
+    return () => {
+      cancelled = true;
+    };
+  }, [loading, businesses.length]);
+
+  useEffect(() => {
+    const singleBusiness = businesses.length === 1;
     const isSearching = activeSearchTerm.trim() !== '' || activeCategory !== 'ALL' || filterByLocation;
     let results = [...businesses];
 
@@ -305,6 +360,8 @@ const Home: React.FC = () => {
             return distA - distB;
           });
       }
+    } else if (singleBusiness) {
+      results = [...businesses];
     } else {
       results = [];
     }
@@ -349,6 +406,7 @@ const Home: React.FC = () => {
   }
 
   const isSearchingActive = activeSearchTerm.trim() !== '' || activeCategory !== 'ALL' || filterByLocation;
+  const showBusinessResults = isSearchingActive || businesses.length === 1;
 
   const handleOpenBusiness = (businessId: number) => {
     if (activeAppointmentsCount >= 3) {
@@ -498,7 +556,7 @@ const Home: React.FC = () => {
         )}
 
         {error && <div className="text-center text-red-600 font-medium py-10 bg-red-50 rounded-2xl border border-red-100 my-8 max-w-3xl mx-auto text-right px-6" dir="rtl">{error}</div>}
-        {!loading && !error && isSearchingActive && (
+        {!loading && !error && showBusinessResults && (
           filteredBusinesses.length === 0 ? (
             <div className="text-center text-gray-400 py-16 bg-white rounded-2xl border border-gray-100 shadow-sm mt-8 max-w-xl mx-auto p-8" dir="rtl">
               <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-slate-100 text-slate-500 flex items-center justify-center">

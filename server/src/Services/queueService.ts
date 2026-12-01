@@ -215,7 +215,97 @@ export class QueueService {
     return Array.from(combinedSlotsSet).sort();
   }
 
-  
+  /**
+   * קורא את שעות הפעילות והמשמרות העדכניות מהמסד ממש לפני יצירת תור.
+   * OUTSIDE_BUSINESS_HOURS — השעה מחוץ לחלון העדכני.
+   * STAFF_OFF_DAY — לעובד שנבחר אין משמרת ביום הזה.
+   */
+  public static async assertSlotInsideLiveHours(data: {
+    businessId: number;
+    serviceIds: number[];
+    staffId?: number | null;
+    dateStr: string;
+    startTime: string;
+  }): Promise<void> {
+    const [year, month, day] = String(data.dateStr).split('-').map(Number);
+    if (!year || !month || !day) {
+      throw new Error('תאריך לא תקין.');
+    }
+
+    const dayOfWeek = new Date(year, month - 1, day, 12, 0, 0).getDay();
+    const services = await prisma.service.findMany({
+      where: { id: { in: data.serviceIds } },
+    });
+    const duration = services.length > 0
+      ? services.reduce((sum, service) => sum + service.durationMinutes, 0)
+      : 30;
+
+    const startMin = QueueService.clockToMinutes(data.startTime);
+    if (Number.isNaN(startMin)) {
+      throw new Error('OUTSIDE_BUSINESS_HOURS');
+    }
+    const endMin = startMin + duration;
+
+    const businessHours = await prisma.workingHours.findFirst({
+      where: { businessId: data.businessId, day: dayOfWeek },
+    });
+
+    const fitsWindow = (openTime: string, closeTime: string): boolean => {
+      const open = QueueService.clockToMinutes(openTime);
+      const close = QueueService.clockToMinutes(closeTime);
+      if (Number.isNaN(open) || Number.isNaN(close)) return false;
+      return startMin >= open && endMin <= close;
+    };
+
+    if (!businessHours || !businessHours.isOpen || !fitsWindow(businessHours.openTime, businessHours.closeTime)) {
+      throw new Error('OUTSIDE_BUSINESS_HOURS');
+    }
+
+    const staff = await prisma.staff.findMany({
+      where: { businessId: data.businessId },
+      include: { workingHours: true },
+    });
+
+    if (staff.length === 0) return;
+
+    const memberFits = (member: (typeof staff)[number]): boolean => {
+      if (member.workingHours.length === 0) return true;
+      const today = member.workingHours.find((hours) => hours.day === dayOfWeek);
+      if (!today || !today.isOpen) return false;
+      return fitsWindow(today.openTime, today.closeTime);
+    };
+
+    if (data.staffId) {
+      const member = staff.find((item) => item.id === Number(data.staffId));
+      if (!member) {
+        throw new Error('איש הצוות שנבחר אינו קיים.');
+      }
+      if (member.workingHours.length > 0) {
+        const today = member.workingHours.find((hours) => hours.day === dayOfWeek);
+        if (!today || !today.isOpen) {
+          throw new Error('STAFF_OFF_DAY');
+        }
+      }
+      if (!memberFits(member)) {
+        throw new Error('OUTSIDE_BUSINESS_HOURS');
+      }
+      return;
+    }
+
+    if (!staff.some((member) => memberFits(member))) {
+      throw new Error('OUTSIDE_BUSINESS_HOURS');
+    }
+  }
+
+  private static clockToMinutes(timeStr: string): number {
+    const match = String(timeStr || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!match) return Number.NaN;
+    const hours = Number(match[1]);
+    const minutes = Number(match[2]);
+    if (hours > 23 || minutes > 59) return Number.NaN;
+    return hours * 60 + minutes;
+  }
+
   public static async createAppointment(data: {
     userId: number;
     businessId: number;

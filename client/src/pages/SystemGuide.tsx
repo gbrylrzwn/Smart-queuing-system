@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import Navbar from '../components/layout/Navbar';
 import { SmartQueueLogo } from '../components/common/SmartQueueLogo';
@@ -8,7 +8,6 @@ const SystemGuide: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const isAdmin = user?.role === 'SUPER_ADMIN';
-  const [roleTab, setRoleTab] = useState<'CLIENT' | 'OWNER'>('CLIENT');
 
   const adminSteps = [
     {
@@ -31,47 +30,24 @@ const SystemGuide: React.FC = () => {
 
   const clientSteps = [
     {
-      title: '1. איתור עסק חכם — בטקסט, בקול או לפי מיקום',
-      desc: 'חפשו מספרה, קליניקה, מכון יופי, ספא או סטודיו כושר באמצעות הקלדה, חיפוש קולי בעברית במיקרופון או סינון לפי עסקים קרובים אליכם.',
+      title: '1. מציאת עסק',
+      desc: 'אפשר לחפש לפי שם העסק, סוג השירות או הכתובת, גם בהקלדה וגם בדיבור. אם אישרתם מיקום, עסקים קרובים מוצגים לפי מרחק. כשיש עסק אחד במערכת הוא מוצג מיד.',
     },
     {
-      title: '2. בחירת שירות, איש צוות ומועד פנוי בזמן אמת',
-      desc: 'צפו במחירון השירותים, משך הטיפול והצוות הזמין, ובחרו את המשבצת המדויקת שנוחה לכם ביומן.',
+      title: '2. בחירת תור',
+      desc: 'בוחרים איש צוות, שירות, תאריך ושעה פנויה. אם העובד לא עובד באותו יום מופיעה על כך הודעה. השעה נבדקת שוב מול שעות הפעילות לפני האישור.',
     },
     {
-      title: '3. אישור מיידי, תזכורות וניהול תורים בקליק',
-      desc: 'קבלו אישור תור ותזכורות אוטומטיות, שמרו עסקים אהובים במועדפים ונהלו או בטלו תורים בקלות מתוך "התורים שלי".',
+      title: '3. התורים שלי',
+      desc: 'תורים שעוד לא התקיימו נמצאים ב"התורים שלי". אפשר לבטל תור פעיל, ולמחוק את היסטוריית התורים שעברו בלחיצה אחת.',
     },
     {
-      title: '4. עוזר AI ממוסגר לשאלות מהירות',
-      desc: 'בכל עמוד תוכלו לפתוח את העוזר החכם כדי לברר שעות פתיחה, מחירי שירותים או לקבל הסבר מיידי על אפשרויות האתר.',
+      title: '4. תזכורת לפני התור',
+      desc: 'לפני המועד מתקבלת תזכורת בהתראות. צליל ההתראה נשמע פעם אחת. תזכורת לתור שכבר עבר יורדת מהרשימה.',
     },
   ];
 
-  const ownerSteps = [
-    {
-      title: '1. הקמת דף עסק דיגיטלי מלא תוך דקות',
-      desc: 'הגדירו שעות פעילות, הפסקות, שירותים, מחירים, אנשי צוות ומיקום מפה כדי שלקוחות ימצאו אתכם מיד.',
-    },
-    {
-      title: '2. יומן חכם, מניעת כפילויות וסנכרון Google Calendar',
-      desc: 'ניהול תורים בזמן אמת, חסימת זמנים פרטיים, סנכרון דו-כיווני ליומן Google והתראות אוטומטיות ללקוחות.',
-    },
-    {
-      title: '3. הפקת חשבוניות וקבלות דיגיטליות מאובטחות',
-      desc: 'הפיקו חשבוניות/קבלות ממותגות בלחיצת כפתור מתוך תורים ששולמו או ידנית, עם מספור רץ והורדת PDF תחת הפרדת נתונים מוחלטת.',
-    },
-    {
-      title: '4. דוחות פיננסיים ואנליטיקה עסקית',
-      desc: 'עקבו אחרי הכנסות בפועל מול צפי עתידי, ביצועי שירותים וצמיחת העסק במקום אחד.',
-    },
-  ];
-
-  const stepsToShow = isAdmin
-    ? adminSteps
-    : roleTab === 'CLIENT'
-    ? clientSteps
-    : ownerSteps;
+  const stepsToShow = isAdmin ? adminSteps : clientSteps;
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans" dir="rtl">
@@ -83,42 +59,13 @@ const SystemGuide: React.FC = () => {
             <SmartQueueLogo size="lg" showTagline />
           </div>
           <h1 className="text-2xl sm:text-4xl font-black text-slate-900 pt-2">
-            {isAdmin
-              ? 'מדריך ניהול ותפעול הפלטפורמה — מנהל מערכת'
-              : 'היכרות עם המערכת — איך זה עובד?'}
+            {isAdmin ? 'מדריך ניהול ותפעול הפלטפורמה — מנהל מערכת' : 'איך קובעים תור'}
           </h1>
           <p className="max-w-2xl mx-auto text-xs sm:text-sm text-slate-500 leading-relaxed">
             {isAdmin
-              ? 'סקירה מלאה של כלי השליטה, ניהול המנויים, מכסות ההודעות ואבטחת המידע העומדים לרשותך במרכז השליטה הראשי.'
-              : 'SmartQueue מחברת בין לקוחות לעסקים בצורה חכמה, מהירה ומאובטחת. בחרו את המסלול שלכם כדי להכיר את כל הכלים שעומדים לרשותכם.'}
+              ? 'סקירה של כלי השליטה, ניהול המנויים, מכסות ההודעות ואבטחת המידע במרכז השליטה.'
+              : 'הסבר קצר על מה שאפשר לעשות כלקוח: למצוא עסק, לקבוע תור, לראות אותו ולבטל אם צריך.'}
           </p>
-
-          {!isAdmin && (
-            <div className="inline-flex p-1.5 bg-slate-100 rounded-2xl gap-1">
-              <button
-                type="button"
-                onClick={() => setRoleTab('CLIENT')}
-                className={`px-5 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
-                  roleTab === 'CLIENT'
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : 'text-slate-700 hover:text-slate-900'
-                }`}
-              >
-                אני לקוח — קביעת תורים
-              </button>
-              <button
-                type="button"
-                onClick={() => setRoleTab('OWNER')}
-                className={`px-5 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
-                  roleTab === 'OWNER'
-                    ? 'bg-indigo-600 text-white shadow-sm'
-                    : 'text-slate-700 hover:text-slate-900'
-                }`}
-              >
-                אני בעל עסק — ניהול וצמיחה
-              </button>
-            </div>
-          )}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -133,29 +80,23 @@ const SystemGuide: React.FC = () => {
           ))}
         </div>
 
-        <div className="bg-gradient-to-r from-blue-600 to-indigo-700 p-8 rounded-3xl text-white flex flex-col sm:flex-row items-center justify-between gap-4 shadow-lg">
+        <div className="bg-slate-900 p-8 rounded-3xl text-white flex flex-col sm:flex-row items-center justify-between gap-4 shadow-lg">
           <div className="text-right">
             <h2 className="text-lg font-black">
-              {isAdmin ? 'חזרה למרכז השליטה הראשי' : 'מוכנים להתחיל?'}
+              {isAdmin ? 'חזרה למרכז השליטה הראשי' : 'אפשר להתחיל'}
             </h2>
-            <p className="text-xs text-blue-100 mt-1">
+            <p className="text-xs text-slate-300 mt-1">
               {isAdmin
-                ? 'נהלו את העסקים, המנויים, מכסות ה-SMS והגדרות המערכת בזמן אמת.'
-                : roleTab === 'CLIENT'
-                ? 'חפשו עכשיו עסק באזורכם ושריינו תור תוך שניות.'
-                : 'הצטרפו כבעלי עסקים ונהלו את היומן והחשבוניות במקום אחד.'}
+                ? 'ניהול העסקים, המנויים ומכסות ה-SMS נשאר בלוח הבקרה.'
+                : 'חיפוש העסקים נמצא בדף הבית.'}
             </p>
           </div>
           <button
             type="button"
-            onClick={() => navigate(isAdmin ? '/admin' : roleTab === 'CLIENT' ? '/' : '/register')}
-            className="px-6 py-3 bg-white text-blue-700 hover:bg-blue-50 text-xs font-black rounded-xl shadow-md transition-all cursor-pointer shrink-0"
+            onClick={() => navigate(isAdmin ? '/admin' : '/')}
+            className="px-6 py-3 bg-white text-slate-900 hover:bg-slate-100 text-xs font-black rounded-xl shadow-md transition-all cursor-pointer shrink-0"
           >
-            {isAdmin
-              ? 'מעבר ללוח בקרת מנהל'
-              : roleTab === 'CLIENT'
-              ? 'מעבר לחיפוש עסקים'
-              : 'פתיחת חשבון עסקי'}
+            {isAdmin ? 'מעבר ללוח בקרת מנהל' : 'מעבר לחיפוש עסקים'}
           </button>
         </div>
       </main>

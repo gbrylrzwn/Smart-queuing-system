@@ -1,10 +1,73 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import axiosClient from '../../api/axiosClient';
 import { registerBiometricPasskey, getBiometricCapability, BiometricCapability } from '../../utils/passkeyHelper';
 import { SmartQueueLogo } from '../common/SmartQueueLogo';
 import { SmartQueueAssistant } from '../common/SmartQueueAssistant';
+
+const chimedNotificationIds = new Set<number>();
+let reminderChimePrimedForUserId: number | null = null;
+let reminderChimePlaying = false;
+
+function isClientNotificationExpired(notification: { title?: string; message?: string }): boolean {
+    const now = new Date();
+    const text = `${notification.title || ''} ${notification.message || ''}`.replace(/[\u200e\u200f]/g, '');
+    const timeMatch = text.match(/בשעה\s*(\d{1,2}):(\d{2})/);
+    const dateMatch = text.match(/(\d{1,2})[./](\d{1,2})[./](\d{2,4})/);
+
+    let year: number;
+    let month: number;
+    let day: number;
+
+    if (dateMatch) {
+        day = Number(dateMatch[1]);
+        month = Number(dateMatch[2]) - 1;
+        const rawYear = dateMatch[3];
+        year = rawYear.length === 2 ? 2000 + Number(rawYear) : Number(rawYear);
+    } else if (timeMatch && text.includes('היום')) {
+        year = now.getFullYear();
+        month = now.getMonth();
+        day = now.getDate();
+    } else {
+        return false;
+    }
+
+    const hour = timeMatch ? Number(timeMatch[1]) : 23;
+    const minute = timeMatch ? Number(timeMatch[2]) : 59;
+    if (month < 0 || month > 11 || day < 1 || day > 31 || hour > 23 || minute > 59) return false;
+
+    const moment = new Date(year, month, day, hour, minute, timeMatch ? 0 : 59, timeMatch ? 0 : 999);
+    return !Number.isNaN(moment.getTime()) && moment.getTime() <= now.getTime();
+}
+
+function playReminderChimeOnce(): void {
+    if (reminderChimePlaying) return;
+    reminderChimePlaying = true;
+
+    try {
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880, ctx.currentTime);
+        osc.frequency.setValueAtTime(1174.66, ctx.currentTime + 0.12);
+        gain.gain.setValueAtTime(0.15, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        const release = () => {
+            reminderChimePlaying = false;
+            ctx.close().catch(() => undefined);
+        };
+        osc.onended = release;
+        osc.start(ctx.currentTime);
+        osc.stop(ctx.currentTime + 0.35);
+    } catch {
+        reminderChimePlaying = false;
+    }
+}
 
 const Navbar: React.FC = () => {
     const { user, logout } = useAuth();
@@ -30,50 +93,46 @@ const Navbar: React.FC = () => {
     const [deleteNotice, setDeleteNotice] = useState<string | null>(null);
     const [loadingAction, setLoadingAction] = useState<boolean>(false);
     const [notifications, setNotifications] = useState<any[]>([]);
+    const [notificationsReady, setNotificationsReady] = useState<boolean>(false);
     const [isNotifOpen, setIsNotifOpen] = useState<boolean>(false);
 
-    const unreadCount = notifications.filter(n => !n.isRead).length;
-    const isFirstLoadRef = useRef<boolean>(true);
-    const prevCountRef = useRef<number>(0);
-    useEffect(() => {
-        if (user?.role !== 'CLIENT') return;
+    const visibleNotifications = notifications.filter((notification) => !isClientNotificationExpired(notification));
+    const unreadCount = visibleNotifications.filter(n => !n.isRead).length;
 
-        if (isFirstLoadRef.current) {
-            isFirstLoadRef.current = false;
-            prevCountRef.current = unreadCount;
+    useEffect(() => {
+        if (user?.role !== 'CLIENT' || !notificationsReady) return;
+
+        const unreadIds = visibleNotifications
+            .filter((notification) => !notification.isRead)
+            .map((notification) => Number(notification.id))
+            .filter((id) => Number.isFinite(id));
+
+        if (reminderChimePrimedForUserId !== user.id) {
+            unreadIds.forEach((id) => chimedNotificationIds.add(id));
+            reminderChimePrimedForUserId = user.id;
             return;
         }
 
-        if (unreadCount > prevCountRef.current) {
-            try {
-                const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-                const ctx = new AudioCtx();
-                const osc = ctx.createOscillator();
-                const gain = ctx.createGain();
-                osc.type = 'sine';
-                osc.frequency.setValueAtTime(880, ctx.currentTime);
-                osc.frequency.setValueAtTime(1174.66, ctx.currentTime + 0.12);
-                gain.gain.setValueAtTime(0.15, ctx.currentTime);
-                gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
-                osc.connect(gain);
-                gain.connect(ctx.destination);
-                osc.start();
-                osc.stop(ctx.currentTime + 0.35);
-            } catch { }
+        const freshIds = unreadIds.filter((id) => !chimedNotificationIds.has(id));
+        freshIds.forEach((id) => chimedNotificationIds.add(id));
+        if (freshIds.length > 0) {
+            playReminderChimeOnce();
         }
-        prevCountRef.current = unreadCount;
-    }, [unreadCount, user]);
+    }, [visibleNotifications, notificationsReady, user?.role, user?.id]);
 
     useEffect(() => {
         if (!user || user.role === 'SUPER_ADMIN') {
             setNotifications([]);
+            setNotificationsReady(false);
             return;
         }
 
         const fetchNotifications = async () => {
             try {
                 const res = await axiosClient.get('/business/notifications/my');
-                setNotifications(res.data.notifications || []);
+                const list = Array.isArray(res.data.notifications) ? res.data.notifications : [];
+                setNotifications(list.filter((notification: { title?: string; message?: string }) => !isClientNotificationExpired(notification)));
+                setNotificationsReady(true);
             } catch { }
         };
 
@@ -265,10 +324,10 @@ const Navbar: React.FC = () => {
                                                 </button>
                                             </div>
                                             <div className="max-h-72 overflow-y-auto divide-y divide-gray-50">
-                                                {notifications.length === 0 ? (
+                                                {visibleNotifications.length === 0 ? (
                                                     <p className="text-xs text-gray-400 text-center py-8 font-medium">אין התראות חדשות כרגע.</p>
                                                 ) : (
-                                                    notifications.map((n: any) => (
+                                                    visibleNotifications.map((n: any) => (
                                                         <div key={n.id} className="p-3.5 hover:bg-gray-50/70 transition-colors">
                                                             <p className="text-xs font-black text-gray-900">{n.title}</p>
                                                             <p className="text-[11px] text-gray-600 mt-0.5 leading-relaxed">{n.message}</p>

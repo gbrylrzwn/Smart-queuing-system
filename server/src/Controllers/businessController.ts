@@ -2,6 +2,7 @@
 import { Request, Response, NextFunction } from 'express';
 import prisma from '../Config/db';
 import { CloudinaryService } from '../Services/cloudinaryService';
+import { NotificationService } from '../Services/notificationService';
 
 export class BusinessController {
 
@@ -925,46 +926,21 @@ export class BusinessController {
   public static async getMyNotifications(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const userId = Number((req as any).user?.userId || (req as any).user?.id);
-      const now = new Date();
-      const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
 
-      await prisma.notification.deleteMany({
-        where: {
-          userId,
-          createdAt: { lt: startOfToday },
-        },
-      });
+      if (!userId || Number.isNaN(userId)) {
+        res.status(401).json({ error: 'משתמש לא מורשה במערכת.' });
+        return;
+      }
 
-      const allNotifications = await prisma.notification.findMany({
+      await NotificationService.purgeExpiredNotifications(userId);
+
+      const notifications = await prisma.notification.findMany({
         where: { userId },
         orderBy: { createdAt: 'desc' },
         take: 30,
       });
 
-      const expiredIds: number[] = [];
-      const activeNotifications = allNotifications.filter((n: any) => {
-        const text = `${n.title || ''} ${n.message || ''}`;
-        const dateMatch = text.match(/(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?/);
-        if (dateMatch) {
-          const day = Number(dateMatch.at(1));
-          const month = Number(dateMatch.at(2)) - 1;
-          const year = dateMatch.at(3) ? Number(dateMatch.at(3)) : startOfToday.getFullYear();
-          const targetDate = new Date(year, month, day, 23, 59, 59, 999);
-          if (!isNaN(targetDate.getTime()) && targetDate < startOfToday) {
-            expiredIds.push(n.id);
-            return false;
-          }
-        }
-        return true;
-      });
-
-      if (expiredIds.length > 0) {
-        await prisma.notification.deleteMany({
-          where: { id: { in: expiredIds } },
-        });
-      }
-
-      res.status(200).json({ notifications: activeNotifications });
+      res.status(200).json({ notifications });
     } catch (error) {
       next(error);
     }

@@ -175,11 +175,83 @@ export class NotificationService {
       console.error('NotificationService.notifyUser error:', err);
     }
   }
+  /**
+   * מוחק התראות ותזכורות שמועד התור שלהן כבר עבר.
+   * הודעה בלי תאריך/שעת תור נשארת — לא מוחקים התראות כלליות.
+   */
+  public static async purgeExpiredNotifications(userId?: number): Promise<number> {
+    const rows = await prisma.notification.findMany({
+      where: userId ? { userId } : {},
+      select: { id: true, title: true, message: true },
+    });
+
+    const now = new Date();
+    const expiredIds = rows
+      .filter((row) => NotificationService.isNotificationExpired(row.title, row.message, now))
+      .map((row) => row.id);
+
+    if (expiredIds.length === 0) return 0;
+
+    await prisma.notification.deleteMany({
+      where: { id: { in: expiredIds } },
+    });
+
+    return expiredIds.length;
+  }
+
+  public static isNotificationExpired(title: string, message: string, now: Date = new Date()): boolean {
+    const when = NotificationService.appointmentMomentFromText(title, message, now);
+    if (!when) return false;
+    return when.getTime() <= now.getTime();
+  }
+
+  private static appointmentMomentFromText(title: string, message: string, now: Date): Date | null {
+    const text = `${title || ''} ${message || ''}`.replace(/[\u200e\u200f]/g, '');
+    const timeMatch = text.match(/בשעה\s*(\d{1,2}):(\d{2})/);
+    const dateMatch = text.match(/(\d{1,2})[./](\d{1,2})[./](\d{2,4})/);
+
+    let year: number;
+    let month: number;
+    let day: number;
+
+    if (dateMatch) {
+      day = Number(dateMatch[1]);
+      month = Number(dateMatch[2]) - 1;
+      const rawYear = dateMatch[3];
+      year = rawYear.length === 2 ? 2000 + Number(rawYear) : Number(rawYear);
+    } else if (timeMatch && text.includes('היום')) {
+      year = now.getFullYear();
+      month = now.getMonth();
+      day = now.getDate();
+    } else {
+      return null;
+    }
+
+    if (month < 0 || month > 11 || day < 1 || day > 31) return null;
+
+    const hour = timeMatch ? Number(timeMatch[1]) : 23;
+    const minute = timeMatch ? Number(timeMatch[2]) : 59;
+    if (hour > 23 || minute > 59) return null;
+
+    const moment = new Date(year, month, day, hour, minute, timeMatch ? 0 : 59, timeMatch ? 0 : 999);
+    if (
+      Number.isNaN(moment.getTime()) ||
+      moment.getFullYear() !== year ||
+      moment.getMonth() !== month ||
+      moment.getDate() !== day
+    ) {
+      return null;
+    }
+
+    return moment;
+  }
+
   public static startReminderScheduler(): void {
     const clientBaseUrl = (process.env.CLIENT_URL || 'http://localhost:3000').replace(/\/$/, '');
 
     const runCheck = async () => {
       try {
+        await this.purgeExpiredNotifications();
         const now = new Date();
         const todayStart = new Date(now);
         todayStart.setHours(0, 0, 0, 0);

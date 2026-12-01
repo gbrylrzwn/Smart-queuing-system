@@ -179,6 +179,12 @@ export class AppointmentController {
       }
 
       const slots = await QueueService.getAvailableSlots(businessId, serviceIds, dateStr, staffId);
+
+      if (staffId && await AppointmentController.isStaffOffDay(staffId, dateStr)) {
+        res.status(200).json({ slots: [], staffOffDay: true });
+        return;
+      }
+
       res.status(200).json({ slots });
     } catch (error: any) {
       if (error.message === 'BUSINESS_CLOSED_TODAY') {
@@ -186,6 +192,48 @@ export class AppointmentController {
       } else {
         next(error);
       }
+    }
+  }
+
+  private static async isStaffOffDay(staffId: number, dateStr: string): Promise<boolean> {
+    const hours = await prisma.staffWorkingHours.findMany({
+      where: { staffId },
+    });
+    if (hours.length === 0) return false;
+
+    const [year, month, day] = dateStr.split('-').map(Number);
+    if (!year || !month || !day) return false;
+
+    const dayOfWeek = new Date(year, month - 1, day, 12, 0, 0).getDay();
+    const today = hours.find((item) => item.day === dayOfWeek);
+    return !today || !today.isOpen;
+  }
+
+  private static async rejectIfOutsideLiveHours(
+    res: Response,
+    args: {
+      businessId: number;
+      serviceIds: number[];
+      staffId?: number | null;
+      dateStr: string;
+      startTime: string;
+    }
+  ): Promise<boolean> {
+    try {
+      await QueueService.assertSlotInsideLiveHours(args);
+      return false;
+    } catch (error: any) {
+      if (error?.message === 'OUTSIDE_BUSINESS_HOURS') {
+        res.status(409).json({
+          error: 'שעות הפעילות של העסק עודכנו והשעה שנבחרה אינה בתוך שעות העבודה. אנא בחר משבצת אחרת.',
+        });
+        return true;
+      }
+      if (error?.message === 'STAFF_OFF_DAY') {
+        res.status(409).json({ error: 'העובד אינו עובד ביום זה' });
+        return true;
+      }
+      throw error;
     }
   }
 
@@ -259,6 +307,15 @@ export class AppointmentController {
         });
         return;
       }
+
+      const outsideLiveHours = await AppointmentController.rejectIfOutsideLiveHours(res, {
+        businessId: Number(businessId),
+        serviceIds: parsedServiceIds,
+        staffId: staffId ? Number(staffId) : null,
+        dateStr: String(date),
+        startTime: String(startTime),
+      });
+      if (outsideLiveHours) return;
 
       const newAppointment = await QueueService.createAppointment({
         userId: clientId,
@@ -661,6 +718,51 @@ export class AppointmentController {
       next(error);
     }
   }
+
+  public static async clearClientHistory(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const clientId = Number((req as any).user?.userId || (req as any).user?.id);
+
+      if (!clientId || Number.isNaN(clientId)) {
+        res.status(401).json({ error: 'משתמש לא מורשה במערכת.' });
+        return;
+      }
+
+      const appointments = await prisma.appointment.findMany({
+        where: { clientId },
+      });
+
+      const now = new Date();
+      const historyIds = appointments
+        .filter((app) => {
+          if (app.status === 'CANCELED' || app.status === 'PAID') return true;
+          const appEnd = new Date(app.date);
+          const [endH, endM] = (app.endTime || '23:59').split(':').map(Number);
+          appEnd.setHours(endH || 0, endM || 0, 0, 0);
+          return !Number.isNaN(appEnd.getTime()) && appEnd.getTime() <= now.getTime();
+        })
+        .map((app) => app.id);
+
+      if (historyIds.length > 0) {
+        await prisma.review.deleteMany({
+          where: { appointmentId: { in: historyIds } },
+        });
+        await prisma.appointment.deleteMany({
+          where: { id: { in: historyIds }, clientId },
+        });
+      }
+
+      await NotificationService.purgeExpiredNotifications(clientId);
+
+      res.status(200).json({
+        message: 'היסטוריית התורים נמחקה בהצלחה.',
+        deletedAppointments: historyIds.length,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   public static async approveAppointment(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const appointmentId = Number(req.body.appointmentId || req.params.id);
@@ -1176,6 +1278,15 @@ export class AppointmentController {
         res.status(400).json({ error: 'כבר קיים לך תור פעיל בעסק זה בתאריך המבוקש.' });
         return;
       }
+
+      const outsideLiveHours = await AppointmentController.rejectIfOutsideLiveHours(res, {
+        businessId: Number(businessId),
+        serviceIds: parsedServiceIds,
+        staffId: staffId ? Number(staffId) : null,
+        dateStr: String(date),
+        startTime: String(startTime),
+      });
+      if (outsideLiveHours) return;
 
       const newAppointment = await QueueService.createAppointment({
         userId: clientUser.id,

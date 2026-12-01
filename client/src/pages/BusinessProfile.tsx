@@ -61,6 +61,7 @@ const BusinessProfile: React.FC = () => {
 
     const [showWaitlistModal, setShowWaitlistModal] = useState<boolean>(false);
     const [isDayClosed, setIsDayClosed] = useState<boolean>(false);
+    const [staffOffDay, setStaffOffDay] = useState<boolean>(false);
 
     const [currentCalendarDate, setCurrentCalendarDate] = useState<Date>(new Date());
     const [calendarMode, setCalendarMode] = useState<'gregorian' | 'hebrew'>('gregorian');
@@ -88,12 +89,15 @@ const BusinessProfile: React.FC = () => {
                 setSlotsLoading(true);
                 setSelectedSlot(null);
                 setIsDayClosed(false);
+                setStaffOffDay(false);
 
                 const staffQuery = selectedStaffId ? `&staffId=${selectedStaffId}` : '';
                 const response = await axiosClient.get(
                     `/appointments/available?businessId=${id}&serviceId=${selectedServices.join(',')}&date=${selectedDate}${staffQuery}`
                 );
                 setIsDayClosed(Boolean(response.data?.closedToday));
+                setStaffOffDay(Boolean(response.data?.staffOffDay));
+                setShabbatMessage(response.data?.isShabbatNow ? (response.data.message || '🕯️ לא ניתן לקבוע תורים בשבת') : null);
 
                 setAvailableSlots(response.data.slots || []);
             } catch (err: any) {
@@ -116,6 +120,8 @@ const BusinessProfile: React.FC = () => {
                     );
                     const freshSlots: string[] = res.data.slots || [];
                     setAvailableSlots(freshSlots);
+                    setIsDayClosed(Boolean(res.data?.closedToday));
+                    setStaffOffDay(Boolean(res.data?.staffOffDay));
                     setShabbatMessage(res.data?.isShabbatNow ? (res.data.message || '🕯️ לא ניתן לקבוע תורים בשבת') : null);
 
                     setSelectedSlot(prev => (prev && !freshSlots.includes(prev) ? null : prev));
@@ -297,6 +303,35 @@ const BusinessProfile: React.FC = () => {
         if (bookingLoading) return;
         try {
             setBookingLoading(true);
+
+            const staffQuery = selectedStaffId ? `&staffId=${selectedStaffId}` : '';
+            const freshResponse = await axiosClient.get(
+                `/appointments/available?businessId=${id}&serviceId=${selectedServices.join(',')}&date=${selectedDate}${staffQuery}`
+            );
+            const freshSlots: string[] = freshResponse.data?.slots || [];
+            const freshStaffOffDay = Boolean(freshResponse.data?.staffOffDay);
+            const freshClosed = Boolean(freshResponse.data?.closedToday);
+            const freshShabbat = Boolean(freshResponse.data?.isShabbatNow);
+            setAvailableSlots(freshSlots);
+            setStaffOffDay(freshStaffOffDay);
+            setIsDayClosed(freshClosed);
+            setShabbatMessage(freshShabbat ? (freshResponse.data?.message || '🕯️ לא ניתן לקבוע תורים בשבת') : null);
+
+            const slotStillOpen = Boolean(selectedSlot) && freshSlots.includes(selectedSlot as string);
+            if (freshStaffOffDay || freshClosed || freshShabbat || !slotStillOpen) {
+                setSelectedSlot(null);
+                setCurrentStep(3);
+                if (freshStaffOffDay) {
+                    alert('העובד אינו עובד ביום זה');
+                } else if (freshShabbat) {
+                    alert(freshResponse.data?.message || 'לא ניתן לקבוע תורים בשבת.');
+                } else if (freshClosed || freshSlots.length === 0) {
+                    alert('שעות הפעילות של העסק עודכנו והשעה שנבחרה אינה בתוך שעות העבודה. אנא בחר משבצת אחרת.');
+                } else {
+                    alert('המשבצת נתפסה. נא לבחור שעה אחרת.');
+                }
+                return;
+            }
 
             await axiosClient.post('/appointments/book', {
                 businessId: Number(id),
@@ -639,6 +674,10 @@ const BusinessProfile: React.FC = () => {
                                 <div className="text-center py-8 bg-amber-50 rounded-2xl border border-amber-200 w-full p-6 flex flex-col items-center gap-2">
                                     <span className="text-2xl">🕯️</span>
                                     <span className="text-xs font-black text-amber-800">{shabbatMessage}</span>
+                                </div>
+                            ) : staffOffDay ? (
+                                <div className="text-center py-10 bg-slate-50 text-slate-700 rounded-2xl border border-slate-200 w-full text-xs font-black">
+                                    העובד אינו עובד ביום זה
                                 </div>
                             ) : availableSlots.length === 0 ? (
                                 <div className="text-center py-8 bg-red-50 rounded-2xl border border-red-100/50 w-full p-6 flex flex-col items-center gap-3">

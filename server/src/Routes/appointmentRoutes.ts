@@ -21,6 +21,13 @@ router.get(
   AppointmentController.getClientAppointments
 );
 
+router.delete(
+  '/my-history',
+  authMiddleware,
+  roleMiddleware(['CLIENT']),
+  AppointmentController.clearClientHistory
+);
+
 router.post(
   '/book',
   authMiddleware,

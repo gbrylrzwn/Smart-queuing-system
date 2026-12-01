@@ -47,55 +47,29 @@ const MyAppointments: React.FC = () => {
   };
 
   const handleDeleteCard = (appointmentId: number) => {
-    const handleDeleteCard = async (appointmentId: number) => {
-      const ok = await showConfirm({
-        title: 'הסרת כרטיסייה מהתצוגה',
-        message: 'האם להסיר כרטיסייה זו מרשימת התצוגה שלך?',
-        confirmText: 'כן, הסר',
-        cancelText: 'ביטול',
-        isDanger: true,
-      });
-      if (!ok) return;
-      setAppointments((prev) => prev.filter((item) => item.id !== appointmentId));
-    };
-
     setAppointments((prev) => prev.filter((item) => item.id !== appointmentId));
   };
 
-  const handleInviteFriend = (app: any) => {
-    const rawDate = new Date(app.date);
-    const yyyy = rawDate.getFullYear();
-    const mm = String(rawDate.getMonth() + 1).padStart(2, '0');
-    const dd = String(rawDate.getDate()).padStart(2, '0');
-    const isoDate = `${yyyy}-${mm}-${dd}`;
-    const displayDate = rawDate.toLocaleDateString('he-IL');
+  const handleClearHistory = async () => {
+    const ok = await showConfirm({
+      title: 'ניקוי היסטוריית תורים',
+      message: 'למחוק את כל התורים שעברו, התורים שבוטלו ואת ההתראות שפג תוקפן? תורים פעילים יישארו.',
+      confirmText: 'מחק היסטוריה',
+      cancelText: 'ביטול',
+      isDanger: true,
+    });
+    if (!ok) return;
 
-    const shareUrl = `${window.location.origin}/business/${app.businessId}?date=${isoDate}`;
-    const text = `היי! קבעתי תור ל-${app.business?.name || 'העסק'} בתאריך ${displayDate} בשעה ${app.startTime}. בוא/י לקבוע תור צמוד אליי בקישור המהיר:\n${shareUrl}`;
-    window.open(`https://wa.me{encodeURIComponent(text)}`, '_blank');
-  };
-  const buildGoogleCalendarUrl = (app: any) => {
-    const d = new Date(app.date);
-    const yyyy = d.getFullYear();
-    const mm = String(d.getMonth() + 1).padStart(2, '0');
-    const dd = String(d.getDate()).padStart(2, '0');
-
-    const startTimeStr = app.startTime || '09:00';
-    const [sH, sM] = startTimeStr.split(':').map(Number);
-    const duration = app.service?.durationMinutes || 30;
-    const endTotalMin = sH * 60 + sM + duration;
-    const eH = String(Math.floor(endTotalMin / 60)).padStart(2, '0');
-    const eM = String(endTotalMin % 60).padStart(2, '0');
-
-    const startFormatted = `${yyyy}${mm}${dd}T${String(sH).padStart(2, '0')}${String(sM).padStart(2, '0')}00`;
-    const endFormatted = `${yyyy}${mm}${dd}T${eH}${eM}00`;
-
-    const title = `תור ל-${app.service?.name || 'טיפול'} ב-${app.business?.name || 'עסק'}`;
-    const details = `איש צוות: ${app.staffName || 'צוות העסק'} | נקבע דרך SmartQueue`;
-    const location = app.business?.address || '';
-
-    const base = 'https://calendar.google.com/calendar/render?action=TEMPLATE';
-    return `${base}&text=${encodeURIComponent(title)}&dates=${startFormatted}/${endFormatted}&details=${encodeURIComponent(details)}&location=${encodeURIComponent(location)}&ctz=Asia/Jerusalem`;
+    try {
+      setActionLoading(true);
+      await axiosClient.delete('/appointments/my-history');
+      setAppointments((prev) => prev.filter((item) => !isHistoryAppointment(item)));
+      alert('היסטוריית התורים נמחקה בהצלחה.');
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'לא הצלחנו לנקות את היסטוריית התורים.');
+    } finally {
+      setActionLoading(false);
+    }
   };
 
   const isAppointmentExpired = (app: any) => {
@@ -164,6 +138,17 @@ const MyAppointments: React.FC = () => {
           </button>
         </div>
 
+        {activeTab === 'history' && (
+          <button
+            type="button"
+            disabled={actionLoading}
+            onClick={handleClearHistory}
+            className="w-full mb-4 py-2.5 bg-white hover:bg-red-50 border border-red-100 text-red-600 text-xs font-black rounded-2xl shadow-sm transition-all active:scale-[0.99] cursor-pointer disabled:opacity-40"
+          >
+            נקה היסטוריית תורים
+          </button>
+        )}
+
         {error && <div className="mb-6 w-full p-4 bg-red-50 text-red-600 border border-red-100 rounded-2xl text-xs font-bold text-right" dir="rtl">{error}</div>}
 
         {loading ? (
@@ -186,18 +171,6 @@ const MyAppointments: React.FC = () => {
               const appDate = new Date(app.date).toLocaleDateString('he-IL');
               const isCanceled = app.status === 'CANCELED';
               const isHistory = isHistoryAppointment(app);
-              const hasCoords = typeof app.business?.latitude === 'number' && typeof app.business?.longitude === 'number';
-              const addressQuery = encodeURIComponent(
-                [app.business?.name, app.business?.address].filter(Boolean).join(', ')
-              );
-              const wazeQuery = hasCoords
-                ? `ll=${app.business.latitude},${app.business.longitude}&navigate=yes`
-                : `q=${addressQuery}&navigate=yes`;
-              const wazeUrl = `https://waze.com{wazeQuery}`;
-
-
-
-
               return (
                 <div
                   key={app.id}
@@ -303,19 +276,7 @@ const MyAppointments: React.FC = () => {
                     )}
 
                     {!isHistory && app.status !== 'PENDING' && (
-                      <div className="mt-4 pt-2.5 border-t border-gray-100 flex items-center justify-between gap-2 w-full">
-                        <button type="button" onClick={() => handleInviteFriend(app)} className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 text-[10px] font-black rounded-xl transition-all active:scale-95 cursor-pointer">
-                          📲שתף עם חבר
-                        </button>
-                        <a
-                          href={buildGoogleCalendarUrl(app)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 text-[10px] font-black rounded-xl transition-all active:scale-95 cursor-pointer"
-                        >
-                          📅 הוסף ליומן Google
-                        </a>
-
+                      <div className="mt-4 pt-2.5 border-t border-gray-100 flex items-center justify-end gap-2 w-full">
                         <button type="button" disabled={actionLoading} onClick={() => setAppToCancel(app)} className="px-3 py-1.5 bg-gray-50 hover:bg-gray-100 border border-gray-200 text-gray-600 text-[10px] font-bold rounded-xl transition-all active:scale-95 cursor-pointer disabled:opacity-40">
                           ❌ ביטול תור
                         </button>
