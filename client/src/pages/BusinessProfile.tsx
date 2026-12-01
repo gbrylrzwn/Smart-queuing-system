@@ -58,6 +58,7 @@ const BusinessProfile: React.FC = () => {
 
     const [slotsLoading, setSlotsLoading] = useState<boolean>(false);
     const [bookingLoading, setBookingLoading] = useState<boolean>(false);
+    const [awaitingOwnerApproval, setAwaitingOwnerApproval] = useState<boolean>(false);
 
     const [showWaitlistModal, setShowWaitlistModal] = useState<boolean>(false);
     const [isDayClosed, setIsDayClosed] = useState<boolean>(false);
@@ -341,7 +342,7 @@ const BusinessProfile: React.FC = () => {
                 return;
             }
 
-            await axiosClient.post('/appointments/book', {
+            const bookingResponse = await axiosClient.post('/appointments/book', {
                 businessId: Number(id),
                 serviceId: selectedServices,
                 serviceIds: selectedServices,
@@ -350,6 +351,8 @@ const BusinessProfile: React.FC = () => {
                 date: selectedDate,
                 startTime: selectedSlot
             });
+            const bookedStatus = bookingResponse.data?.appointment?.status;
+            setAwaitingOwnerApproval(bookedStatus === 'PENDING' || bookingResponse.data?.awaitingApproval === true);
 
             try {
                 const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
@@ -457,6 +460,14 @@ const BusinessProfile: React.FC = () => {
             <div className="pt-10 pb-4 text-center bg-white border-b border-gray-100">
                 <h1 className="text-xl font-black text-gray-900">{business.name}</h1>
                 <p className="text-gray-400 text-xs mt-0.5"> {business.address}</p>
+                {business.contactPhone && (
+                    <a
+                        href={`tel:${String(business.contactPhone).replace(/[^\d+]/g, '')}`}
+                        className="inline-flex mt-2 text-xs font-black text-cyan-700 bg-cyan-50 border border-cyan-100 px-3 py-1.5 rounded-full"
+                    >
+                        התקשר לעסק
+                    </a>
+                )}
             </div>
 
             <main className="flex-1 max-w-md w-full mx-auto px-4 py-6 flex flex-col items-center">
@@ -875,12 +886,18 @@ const BusinessProfile: React.FC = () => {
 
                 {currentStep === 5 && (
                     <div className="text-center py-8 space-y-5 flex flex-col items-center w-full">
-                        <div className="w-16 h-16 bg-emerald-50 rounded-full flex items-center justify-center text-emerald-600 border border-emerald-100 text-3xl shadow-sm">✓</div>
+                        <div className={`w-16 h-16 rounded-full flex items-center justify-center border text-3xl shadow-sm ${awaitingOwnerApproval ? 'bg-amber-50 text-amber-600 border-amber-200' : 'bg-emerald-50 text-emerald-600 border-emerald-100'}`}>{awaitingOwnerApproval ? '⏳' : '✓'}</div>
                         <div>
-                            <h3 className="text-xl font-black text-gray-900 mb-1.5 text-center">נקבע בהצלחה!</h3>
-                            <p className="text-xs text-gray-400 font-medium max-w-xs mx-auto leading-relaxed text-center">
-                                התור שוריין במערכת בהצלחה ותזכורת תישלח אליך לפני המועד.
-                            </p>
+                            <h3 className="text-xl font-black text-gray-900 mb-1.5 text-center">{awaitingOwnerApproval ? 'הבקשה ממתינה לאישור' : 'נקבע בהצלחה!'}</h3>
+                            {awaitingOwnerApproval ? (
+                                <p className="text-sm font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 max-w-xs mx-auto leading-relaxed text-center">
+                                    בקשת התור נשלחה לבעל העסק וממתינה לאישור. התור עדיין לא נקבע סופית — תקבלו הודעה כשהעסק יאשר או ידחה את הבקשה.
+                                </p>
+                            ) : (
+                                <p className="text-xs text-gray-400 font-medium max-w-xs mx-auto leading-relaxed text-center">
+                                    התור שוריין במערכת בהצלחה ותזכורת תישלח אליך לפני המועד.
+                                </p>
+                            )}
                         </div>
 
                         <div className="flex flex-col gap-2.5 w-full max-w-[240px] pt-2">

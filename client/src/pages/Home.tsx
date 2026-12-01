@@ -717,7 +717,8 @@ const Home: React.FC = () => {
                         </p>
                       </div>
 
-                      <div className="mt-5 pt-3 border-t border-gray-50 flex items-center justify-between">
+                      <div className="mt-5 pt-3 border-t border-gray-50 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -732,6 +733,16 @@ const Home: React.FC = () => {
                         >
                           קביעת תור
                         </button>
+                        {(b as any).contactPhone && (
+                          <a
+                            href={`tel:${String((b as any).contactPhone).replace(/[^\d+]/g, '')}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="px-3 py-2 text-xs font-black rounded-xl bg-cyan-50 text-cyan-700 border border-cyan-100"
+                          >
+                            התקשר לעסק
+                          </a>
+                        )}
+                        </div>
 
                         <button
                           type="button"

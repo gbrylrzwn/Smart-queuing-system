@@ -5,41 +5,11 @@ import axiosClient from '../../api/axiosClient';
 import { registerBiometricPasskey, getBiometricCapability, BiometricCapability } from '../../utils/passkeyHelper';
 import { SmartQueueLogo } from '../common/SmartQueueLogo';
 import { SmartQueueAssistant } from '../common/SmartQueueAssistant';
+import { isAppointmentNoticeExpired } from '../../utils/notificationExpiry';
 
 const chimedNotificationIds = new Set<number>();
 let reminderChimePrimedForUserId: number | null = null;
 let reminderChimePlaying = false;
-
-function isClientNotificationExpired(notification: { title?: string; message?: string }): boolean {
-    const now = new Date();
-    const text = `${notification.title || ''} ${notification.message || ''}`.replace(/[\u200e\u200f]/g, '');
-    const timeMatch = text.match(/בשעה\s*(\d{1,2}):(\d{2})/);
-    const dateMatch = text.match(/(\d{1,2})[./](\d{1,2})[./](\d{2,4})/);
-
-    let year: number;
-    let month: number;
-    let day: number;
-
-    if (dateMatch) {
-        day = Number(dateMatch[1]);
-        month = Number(dateMatch[2]) - 1;
-        const rawYear = dateMatch[3];
-        year = rawYear.length === 2 ? 2000 + Number(rawYear) : Number(rawYear);
-    } else if (timeMatch && text.includes('היום')) {
-        year = now.getFullYear();
-        month = now.getMonth();
-        day = now.getDate();
-    } else {
-        return false;
-    }
-
-    const hour = timeMatch ? Number(timeMatch[1]) : 23;
-    const minute = timeMatch ? Number(timeMatch[2]) : 59;
-    if (month < 0 || month > 11 || day < 1 || day > 31 || hour > 23 || minute > 59) return false;
-
-    const moment = new Date(year, month, day, hour, minute, timeMatch ? 0 : 59, timeMatch ? 0 : 999);
-    return !Number.isNaN(moment.getTime()) && moment.getTime() <= now.getTime();
-}
 
 function playReminderChimeOnce(): void {
     if (reminderChimePlaying) return;
@@ -96,7 +66,13 @@ const Navbar: React.FC = () => {
     const [notificationsReady, setNotificationsReady] = useState<boolean>(false);
     const [isNotifOpen, setIsNotifOpen] = useState<boolean>(false);
 
-    const visibleNotifications = notifications.filter((notification) => !isClientNotificationExpired(notification));
+    const [noticeClock, setNoticeClock] = useState<number>(() => Date.now());
+    useEffect(() => {
+        const clockId = window.setInterval(() => setNoticeClock(Date.now()), 15000);
+        return () => window.clearInterval(clockId);
+    }, []);
+
+    const visibleNotifications = notifications.filter((notification) => !isAppointmentNoticeExpired(notification, noticeClock));
     const unreadCount = visibleNotifications.filter(n => !n.isRead).length;
 
     useEffect(() => {
@@ -131,7 +107,7 @@ const Navbar: React.FC = () => {
             try {
                 const res = await axiosClient.get('/business/notifications/my');
                 const list = Array.isArray(res.data.notifications) ? res.data.notifications : [];
-                setNotifications(list.filter((notification: { title?: string; message?: string }) => !isClientNotificationExpired(notification)));
+                setNotifications(list.filter((notification: { title?: string; message?: string; type?: string; createdAt?: string }) => !isAppointmentNoticeExpired(notification)));
                 setNotificationsReady(true);
             } catch { }
         };

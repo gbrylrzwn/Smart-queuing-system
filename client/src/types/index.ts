@@ -61,6 +61,7 @@ export interface Business {
   name: string;
   category: BusinessCategory;
   address: string;
+  contactPhone?: string | null;
   ownerId: number;
   createdAt: string;
   updatedAt: string;

@@ -18,6 +18,21 @@ const dateStamp = (value: Date) => {
 const dateKeyFromDate = (value: Date) =>
   `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
 
+const jerusalemDateKey = (value: Date) => {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jerusalem',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(value).slice(0, 10);
+  } catch {
+    return dateKeyFromDate(value);
+  }
+};
+
+const calendarKeys = (value: Date) => Array.from(new Set([dateKeyFromDate(value), jerusalemDateKey(value)]));
+
 const localMidnight = (dateStr: string) => {
   const [year, month, day] = dateStr.split('-').map(Number);
   return new Date(year, (month || 1) - 1, day || 1, 0, 0, 0, 0);
@@ -130,10 +145,11 @@ export class WaitlistService {
 
       const now = new Date();
       const active: WaitlistRow[] = [];
+      const cutoff = calendarKeys(now).slice().sort()[0];
 
       for (const row of rows) {
-        const endOfDay = new Date(row.date.getFullYear(), row.date.getMonth(), row.date.getDate(), 23, 59, 59, 999);
-        if (endOfDay.getTime() <= now.getTime()) {
+        const rowKeys = calendarKeys(new Date(row.date));
+        if (rowKeys.every((key) => key < cutoff)) {
           await prisma.waitlist.delete({ where: { id: row.id } }).catch(() => undefined);
           await NotificationService.notifyUser({
             userId: row.clientId,
@@ -257,5 +273,28 @@ export class WaitlistService {
     }
 
     return null;
+  }
+
+  public static async listForBusinessDateRange(businessId: number, fromKey: string, toKey: string) {
+    const [startYear, startMonth, startDay] = fromKey.split('-').map(Number);
+    const [endYear, endMonth, endDay] = toKey.split('-').map(Number);
+    const windowStart = new Date(startYear, (startMonth || 1) - 1, (startDay || 1) - 2, 0, 0, 0, 0);
+    const windowEnd = new Date(endYear, (endMonth || 1) - 1, (endDay || 1) + 2, 23, 59, 59, 999);
+
+    const rows = await prisma.waitlist.findMany({
+      where: {
+        businessId,
+        date: { gte: windowStart, lte: windowEnd },
+      },
+      include: {
+        client: { select: { id: true, name: true, phone: true, email: true } },
+        service: { select: { id: true, name: true } },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    return rows.filter((row) =>
+      calendarKeys(new Date(row.date)).some((key) => key >= fromKey && key <= toKey)
+    );
   }
 }

@@ -464,9 +464,13 @@ export class AppointmentController {
         }
       });
 
-      res.status(201).json({ 
-        message: 'Appointment booked successfully.', 
-        appointment: responseAppointment 
+      const awaitingApproval = responseAppointment.status === 'PENDING';
+      res.status(201).json({
+        message: awaitingApproval
+          ? 'בקשת התור נשלחה לבעל העסק וממתינה לאישור. התור ייקבע רק לאחר אישור בעל העסק.'
+          : 'Appointment booked successfully.',
+        awaitingApproval,
+        appointment: responseAppointment
       });
     } catch (error: any) {
       if (AppointmentController.respondIfBookingPolicyError(res, error)) return;
@@ -776,18 +780,28 @@ export class AppointmentController {
       const enrichedAppointments = await AppointmentController.enrichMultiServiceAppointments(appointments);
       let waitlist: any[] = [];
       try {
-        await WaitlistService.processAll();
-        waitlist = await prisma.waitlist.findMany({
-          where: {
-            businessId: business.id,
-            date: { gte: rangeStart, lte: rangeEnd },
-          },
-          include: {
-            client: { select: { id: true, name: true, phone: true, email: true } },
-            service: { select: { id: true, name: true } },
-          },
-          orderBy: { createdAt: 'asc' },
-        });
+        try {
+          await WaitlistService.processAll();
+        } catch (processError) {
+          console.error('Waitlist processor error:', processError);
+        }
+        const fromKey = String(startDateStr || dateStr).slice(0, 10);
+        const toKey = String(endDateStr || dateStr || fromKey).slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(fromKey) && /^\d{4}-\d{2}-\d{2}$/.test(toKey)) {
+          waitlist = await WaitlistService.listForBusinessDateRange(business.id, fromKey, toKey);
+        } else {
+          waitlist = await prisma.waitlist.findMany({
+            where: {
+              businessId: business.id,
+              date: { gte: rangeStart, lte: rangeEnd },
+            },
+            include: {
+              client: { select: { id: true, name: true, phone: true, email: true } },
+              service: { select: { id: true, name: true } },
+            },
+            orderBy: { createdAt: 'asc' },
+          });
+        }
       } catch (waitlistError) {
         console.error('Waitlist load error:', waitlistError);
       }
@@ -1518,7 +1532,10 @@ export class AppointmentController {
         );
 
         res.status(201).json({
-          message: 'התור נקבע בהצלחה!',
+          message: awaitingApproval
+            ? 'בקשת התור נשלחה לבעל העסק וממתינה לאישור. התור ייקבע רק לאחר אישור בעל העסק.'
+            : 'התור נקבע בהצלחה!',
+          awaitingApproval,
           appointment: quickAppointment,
           token,
           user: {
@@ -1533,7 +1550,10 @@ export class AppointmentController {
       }
 
       res.status(201).json({
-        message: 'התור נקבע בהצלחה! פרטי התור נשלחו אליך לווטסאפ.',
+        message: awaitingApproval
+          ? 'בקשת התור נשלחה לבעל העסק וממתינה לאישור. התור ייקבע רק לאחר אישור בעל העסק.'
+          : 'התור נקבע בהצלחה! פרטי התור נשלחו אליך לווטסאפ.',
+        awaitingApproval,
         appointment: quickAppointment
       });
     } catch (error: any) {

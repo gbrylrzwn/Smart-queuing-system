@@ -185,21 +185,86 @@ export class NotificationService {
   public static async purgeExpiredNotifications(userId?: number): Promise<number> {
     const rows = await prisma.notification.findMany({
       where: userId ? { userId } : {},
-      select: { id: true, title: true, message: true },
+      select: { id: true, userId: true, title: true, message: true, type: true, createdAt: true },
     });
 
     const now = new Date();
-    const expiredIds = rows
-      .filter((row) => NotificationService.isNotificationExpired(row.title, row.message, now))
-      .map((row) => row.id);
+    const expired = new Set<number>();
 
-    if (expiredIds.length === 0) return 0;
+    for (const row of rows) {
+      if (NotificationService.isNotificationExpired(row.title, row.message, now)) {
+        expired.add(row.id);
+        continue;
+      }
+      if (row.type === 'REMINDER') {
+        const created = new Date(row.createdAt).getTime();
+        if (Number.isFinite(created) && now.getTime() - created > 4 * 60 * 60 * 1000) {
+          expired.add(row.id);
+        }
+      }
+    }
 
-    await prisma.notification.deleteMany({
-      where: { id: { in: expiredIds } },
+    const since = new Date(now);
+    since.setDate(since.getDate() - 45);
+    const appointments = await prisma.appointment.findMany({
+      where: {
+        date: { gte: since },
+        ...(userId
+          ? { OR: [{ clientId: userId }, { business: { ownerId: userId } }] }
+          : {}),
+      },
+      select: {
+        date: true,
+        startTime: true,
+        clientId: true,
+        business: { select: { ownerId: true } },
+      },
     });
 
-    return expiredIds.length;
+    const needles: Array<{ userIds: number[]; dates: string[]; times: string[] }> = [];
+    for (const app of appointments) {
+      const start = new Date(app.date);
+      const [hour, minute] = String(app.startTime || '00:00').split(':').map(Number);
+      start.setHours(hour || 0, minute || 0, 0, 0);
+      if (start.getTime() > now.getTime()) continue;
+      const day = start.getDate();
+      const month = start.getMonth() + 1;
+      const year = start.getFullYear();
+      const paddedTime = `${String(hour || 0).padStart(2, '0')}:${String(minute || 0).padStart(2, '0')}`;
+      const plainTime = `${hour || 0}:${String(minute || 0).padStart(2, '0')}`;
+      needles.push({
+        userIds: [app.clientId, app.business.ownerId],
+        dates: [
+          `${day}.${month}.${year}`,
+          `${String(day).padStart(2, '0')}.${String(month).padStart(2, '0')}.${year}`,
+          `${day}/${month}/${year}`,
+          `${String(day).padStart(2, '0')}/${String(month).padStart(2, '0')}/${year}`,
+        ],
+        times: Array.from(new Set([paddedTime, plainTime, String(app.startTime || '')])),
+      });
+    }
+
+    for (const row of rows) {
+      if (expired.has(row.id)) continue;
+      const text = `${row.title || ''} ${row.message || ''}`;
+      for (const needle of needles) {
+        if (!needle.userIds.includes(row.userId)) continue;
+        const timeHit = needle.times.some((time) => time && text.includes(time));
+        const dateHit = needle.dates.some((date) => text.includes(date));
+        if (timeHit && dateHit) {
+          expired.add(row.id);
+          break;
+        }
+      }
+    }
+
+    if (expired.size === 0) return 0;
+
+    await prisma.notification.deleteMany({
+      where: { id: { in: Array.from(expired) } },
+    });
+
+    return expired.size;
   }
 
   public static isNotificationExpired(title: string, message: string, now: Date = new Date()): boolean {
@@ -209,19 +274,46 @@ export class NotificationService {
   }
 
   private static appointmentMomentFromText(title: string, message: string, now: Date): Date | null {
-    const text = `${title || ''} ${message || ''}`.replace(/[\u200e\u200f]/g, '');
-    const timeMatch = text.match(/בשעה\s*(\d{1,2}):(\d{2})/);
-    const dateMatch = text.match(/(\d{1,2})[./](\d{1,2})[./](\d{2,4})/);
+    const text = `${title || ''} ${message || ''}`
+      .replace(/[\u200e\u200f\u202a-\u202e]/g, '')
+      .replace(/[\u2024\uFF0E]/g, '.');
+    const hebrewMonths: Record<string, number> = {
+      ינואר: 0, פברואר: 1, מרץ: 2, אפריל: 3, מאי: 4, יוני: 5,
+      יולי: 6, אוגוסט: 7, ספטמבר: 8, אוקטובר: 9, נובמבר: 10, דצמבר: 11,
+    };
+    const timeMatch = text.match(/בשעה\s*(\d{1,2})[:.](\d{2})/);
+    const labeled = text.match(/תאריך\s*(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/);
+    const labeledIso = text.match(/תאריך\s*(\d{4})-(\d{2})-(\d{2})/);
+    const hebrew = text.match(/(\d{1,2})\s+ב?([א-ת]{3,10})[׳']?\s+(\d{4})/);
+    const numeric = text.match(/(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/);
+    const iso = text.match(/(\d{4})-(\d{2})-(\d{2})/);
 
-    let year: number;
-    let month: number;
-    let day: number;
+    let year: number | null = null;
+    let month: number | null = null;
+    let day: number | null = null;
 
-    if (dateMatch) {
-      day = Number(dateMatch[1]);
-      month = Number(dateMatch[2]) - 1;
-      const rawYear = dateMatch[3];
-      year = rawYear.length === 2 ? 2000 + Number(rawYear) : Number(rawYear);
+    const applyNumeric = (dayRaw: string, monthRaw: string, yearRaw: string) => {
+      day = Number(dayRaw);
+      month = Number(monthRaw) - 1;
+      year = yearRaw.length === 2 ? 2000 + Number(yearRaw) : Number(yearRaw);
+    };
+
+    if (labeled) {
+      applyNumeric(labeled[1], labeled[2], labeled[3]);
+    } else if (labeledIso) {
+      year = Number(labeledIso[1]);
+      month = Number(labeledIso[2]) - 1;
+      day = Number(labeledIso[3]);
+    } else if (hebrew && hebrewMonths[hebrew[2]] !== undefined) {
+      day = Number(hebrew[1]);
+      month = hebrewMonths[hebrew[2]];
+      year = Number(hebrew[3]);
+    } else if (numeric) {
+      applyNumeric(numeric[1], numeric[2], numeric[3]);
+    } else if (iso) {
+      year = Number(iso[1]);
+      month = Number(iso[2]) - 1;
+      day = Number(iso[3]);
     } else if (timeMatch && text.includes('היום')) {
       year = now.getFullYear();
       month = now.getMonth();
@@ -230,6 +322,7 @@ export class NotificationService {
       return null;
     }
 
+    if (year === null || month === null || day === null) return null;
     if (month < 0 || month > 11 || day < 1 || day > 31) return null;
 
     const hour = timeMatch ? Number(timeMatch[1]) : 23;

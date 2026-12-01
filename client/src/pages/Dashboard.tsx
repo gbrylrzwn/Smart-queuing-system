@@ -163,6 +163,7 @@ const Dashboard: React.FC = () => {
     const [loading, setLoading] = useState<boolean>(true);
     const [error, setError] = useState<string | null>(null);
     const [waitlist, setWaitlist] = useState<any[]>([]);
+    const [contactPhoneDraft, setContactPhoneDraft] = useState<string>('');
     const dashboardLoadedRef = useRef(false);
 
     const [showInviteMenu, setShowInviteMenu] = useState<boolean>(false);
@@ -171,6 +172,9 @@ const Dashboard: React.FC = () => {
         const timerId = window.setInterval(() => setNowTick(Date.now()), 30000);
         return () => window.clearInterval(timerId);
     }, []);
+    useEffect(() => {
+        setContactPhoneDraft(String(myBusiness?.contactPhone || ''));
+    }, [myBusiness?.contactPhone]);
     const [platformSupportPhone, setPlatformSupportPhone] = useState<string>('972500000000');
     const [selectedClientIdForCrm, setSelectedClientIdForCrm] = useState<number | null>(null);
     const [showSmartBiModal, setShowSmartBiModal] = useState<boolean>(false);
@@ -234,15 +238,7 @@ const Dashboard: React.FC = () => {
 
     const shareInviteBySms = () => {
         const msg = bookingInviteText();
-        const ua = navigator.userAgent || '';
-        const isMobile = /iPhone|iPad|iPod|Android/i.test(ua);
-        const isIOS = /iPhone|iPad|iPod/i.test(ua);
-        if (isMobile) {
-            const sep = isIOS ? '&' : '?';
-            window.location.href = `sms:${sep}body=${encodeURIComponent(msg)}`;
-        } else {
-            window.location.href = `sms:?&body=${encodeURIComponent(msg)}`;
-        }
+        window.location.href = `sms:?body=${encodeURIComponent(msg)}`;
         setShowInviteMenu(false);
     };
 
@@ -936,6 +932,42 @@ const Dashboard: React.FC = () => {
                                 <option value={3}>3 שעות לפני התור</option>
                             </select>
                         </div>
+                        <form
+                            className="mt-3 pt-3 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full"
+                            onSubmit={async (e) => {
+                                e.preventDefault();
+                                const contactPhone = contactPhoneDraft.trim();
+                                try {
+                                    const res = await axiosClient.put('/business/update-my-business', {
+                                        ...myBusiness,
+                                        contactPhone,
+                                    });
+                                    const saved = res.data?.business?.contactPhone || '';
+                                    setMyBusiness((prev: any) => prev ? { ...prev, contactPhone: saved || null } : prev);
+                                    setContactPhoneDraft(saved);
+                                    alert(saved ? 'טלפון העסק נשמר. לקוחות יוכלו להתקשר בלחיצה.' : 'טלפון העסק הוסר.');
+                                } catch (err: any) {
+                                    alert(err.response?.data?.error || 'נכשלנו בשמירת טלפון העסק.');
+                                }
+                            }}
+                        >
+                            <div>
+                                <span className="block text-xs font-black text-gray-800">טלפון העסק ליצירת קשר (אופציונלי)</span>
+                                <span className="block text-[11px] text-gray-400">אם השדה מלא, לקוחות יראו כפתור התקשרות לעסק</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <input
+                                    type="tel"
+                                    inputMode="tel"
+                                    dir="ltr"
+                                    value={contactPhoneDraft}
+                                    onChange={(e) => setContactPhoneDraft(e.target.value)}
+                                    placeholder="050-0000000"
+                                    className="w-40 px-3 py-2 border border-gray-200 bg-gray-50 rounded-xl text-xs font-bold text-gray-800 text-left"
+                                />
+                                <button type="submit" className="px-3 py-2 rounded-xl bg-slate-900 text-white text-[11px] font-black cursor-pointer">שמירה</button>
+                            </div>
+                        </form>
                         <div className="mt-3 pt-3 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
                             <div>
                                 <span className="block text-xs font-black text-gray-800">מדיניות זמן מינימום מראש לקביעת תור</span>
@@ -1242,35 +1274,16 @@ const Dashboard: React.FC = () => {
                                                                             const started = appointmentHasStarted(app, nowTick);
                                                                             const lockedTitle = 'הכפתור ייפתח ברגע ששעת התור מגיעה';
                                                                             return (
-                                                                                <>
-                                                                                    <span title={started ? undefined : lockedTitle} className="inline-flex">
-                                                                                        <button
-                                                                                            type="button"
-                                                                                            disabled={!started}
-                                                                                            onClick={async () => {
-                                                                                                try {
-                                                                                                    await axiosClient.put(`/appointments/${app.id}/mark-as-paid`);
-                                                                                                    setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? { ...item, status: 'PAID' } : item));
-                                                                                                } catch (err: any) {
-                                                                                                    alert(err.response?.data?.error || 'לא ניתן לסמן את התור כרגע.');
-                                                                                                }
-                                                                                            }}
-                                                                                            className={`px-2 py-0.5 text-[10px] font-black rounded-lg border ${started ? 'bg-blue-600 hover:bg-blue-700 text-white border-blue-700 cursor-pointer' : 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'}`}
-                                                                                        >
-                                                                                            בוצע ושולם
-                                                                                        </button>
-                                                                                    </span>
-                                                                                    <span title={started ? undefined : lockedTitle} className="inline-flex">
-                                                                                        <button
-                                                                                            type="button"
-                                                                                            disabled={!started}
-                                                                                            onClick={() => setNoShowConfirmApp(app)}
-                                                                                            className={`px-2 py-0.5 text-[10px] font-black rounded-lg border ${started ? 'bg-red-50 hover:bg-red-100 text-red-700 border-red-200 cursor-pointer' : 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'}`}
-                                                                                        >
-                                                                                            לא הגיע
-                                                                                        </button>
-                                                                                    </span>
-                                                                                </>
+                                                                                <span title={started ? undefined : lockedTitle} className="inline-flex">
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        disabled={!started}
+                                                                                        onClick={() => setNoShowConfirmApp(app)}
+                                                                                        className={`px-2 py-0.5 text-[10px] font-black rounded-lg border ${started ? 'bg-red-50 hover:bg-red-100 text-red-700 border-red-200 cursor-pointer' : 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'}`}
+                                                                                    >
+                                                                                        לא הגיע
+                                                                                    </button>
+                                                                                </span>
                                                                             );
                                                                         })()}
 

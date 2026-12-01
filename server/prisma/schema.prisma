@@ -64,6 +64,7 @@ model Business {
   name         String
   category     BusinessCategory
   address      String
+  contactPhone String? // טלפון העסק ליצירת קשר — אופציונלי, מוצג ללקוח כקישור חיוג
   imageUrl     String? // 🔥 הוספת שורה זו עבור תמונת העסק
   ownerId      Int
   owner        User             @relation(fields: [ownerId], references: [id])

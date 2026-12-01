@@ -225,6 +225,7 @@ export class BusinessController {
           id: true,
           name: true,
           address: true,
+          contactPhone: true,
           category: true,
           imageUrl: true,
           latitude: true,
@@ -278,7 +279,7 @@ export class BusinessController {
   public static async updateBusiness(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
-      const { name, category, address, imageUrl, cancellationHours, reminderLeadHours, smartBiEnabled, maxNoShowsAllowed, flashDiscountPercent, minAdvanceMinutes } = req.body;
+      const { name, category, address, imageUrl, cancellationHours, reminderLeadHours, smartBiEnabled, maxNoShowsAllowed, flashDiscountPercent, minAdvanceMinutes, contactPhone } = req.body;
 
       if (!ownerId || isNaN(ownerId)) {
         res.status(401).json({ error: 'Unauthorized. Missing authentication token.' });
@@ -333,6 +334,20 @@ export class BusinessController {
       const advanceMinutes = Number(minAdvanceMinutes);
       if ([0, 30, 60, 120, 180].includes(advanceMinutes)) {
         dataToUpdate.minAdvanceMinutes = advanceMinutes;
+      }
+
+      if (typeof contactPhone === 'string') {
+        const trimmedPhone = contactPhone.trim();
+        if (!trimmedPhone) {
+          dataToUpdate.contactPhone = null;
+        } else {
+          const phoneDigits = trimmedPhone.replace(/\D/g, '');
+          if (phoneDigits.length < 9 || phoneDigits.length > 15) {
+            res.status(400).json({ error: 'מספר הטלפון של העסק אינו תקין.' });
+            return;
+          }
+          dataToUpdate.contactPhone = trimmedPhone.slice(0, 20);
+        }
       }
 
       const updatedBusiness = await prisma.business.update({
