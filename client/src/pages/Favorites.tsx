@@ -1,8 +1,31 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import { Business, BusinessCategory } from '../types';
 import Navbar from '../components/layout/Navbar';
+import { forgetCachedBusiness, readFavoriteIds, writeCachedFavoriteIds } from '../utils/favoriteCache';
+
+const normalizeFavoriteBusinesses = (payload: { favorites?: unknown } | null | undefined): Business[] => {
+  const raw = payload?.favorites;
+  if (!Array.isArray(raw)) return [];
+
+  return raw.flatMap((item) => {
+    const source = item && typeof item === 'object' && 'business' in item && (item as { business?: unknown }).business
+      ? (item as { business: Record<string, unknown> }).business
+      : item;
+    if (!source || typeof source !== 'object') return [];
+    const record = source as Partial<Business> & { id?: unknown; name?: unknown };
+    const id = Number(record.id);
+    if (!Number.isFinite(id) || typeof record.name !== 'string' || record.name.length === 0) return [];
+    return [{
+      ...record,
+      id,
+      name: record.name,
+      address: typeof record.address === 'string' ? record.address : '',
+      category: record.category as BusinessCategory,
+    } as Business];
+  });
+};
 
 const Favorites: React.FC = () => {
   const navigate = useNavigate();
@@ -11,21 +34,28 @@ const Favorites: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [businessToRemove, setBusinessToRemove] = useState<Business | null>(null);
+  const favoritesRequestRef = useRef(0);
 
   useEffect(() => {
     const fetchFavorites = async () => {
+      const requestId = ++favoritesRequestRef.current;
       try {
         setLoading(true);
         setError(null);
         const response = await axiosClient.get('/business/my-favorites', {
           params: { _: Date.now() },
-          headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
         });
-        setFavoriteBusinesses(response.data.favorites || []);
+        if (requestId !== favoritesRequestRef.current) return;
+        const businesses = normalizeFavoriteBusinesses(response.data);
+        setFavoriteBusinesses(businesses);
+        writeCachedFavoriteIds(
+          readFavoriteIds(response.data) ?? businesses.map((business) => Number(business.id))
+        );
       } catch (err) {
+        if (requestId !== favoritesRequestRef.current) return;
         setError('נכשלנו בטעינת העסקים המועדפים שלך. אנא נסה לרענן את העמוד.');
       } finally {
-        setLoading(false);
+        if (requestId === favoritesRequestRef.current) setLoading(false);
       }
     };
 
@@ -35,20 +65,25 @@ const Favorites: React.FC = () => {
   const confirmRemoveFavorite = async () => {
     if (!businessToRemove) return;
     const removedId = Number(businessToRemove.id);
+    favoritesRequestRef.current += 1;
     try {
       const response = await axiosClient.delete(`/business/${removedId}/favorite`);
-      const returnedIds: number[] | null = Array.isArray(response.data?.favoriteIds)
-        ? response.data.favoriteIds.map((id: unknown) => Number(id)).filter((id: number) => Number.isFinite(id))
-        : null;
+      const returnedIds = readFavoriteIds(response.data);
       if (returnedIds?.includes(removedId)) {
         alert('נכשלנו בהסרת העסק מהמועדפים.');
         return;
       }
-      setFavoriteBusinesses((prev) =>
-        returnedIds
-          ? prev.filter((b) => returnedIds.includes(Number(b.id)))
-          : prev.filter((b) => Number(b.id) !== removedId)
-      );
+      const returnedBusinesses = Array.isArray(response.data?.favorites)
+        ? normalizeFavoriteBusinesses(response.data)
+        : null;
+      setFavoriteBusinesses((prev) => {
+        if (returnedBusinesses) return returnedBusinesses.filter((b) => Number(b.id) !== removedId);
+        if (returnedIds) return prev.filter((b) => returnedIds.includes(Number(b.id)) && Number(b.id) !== removedId);
+        return prev.filter((b) => Number(b.id) !== removedId);
+      });
+      const nextIds = (returnedIds ?? favoriteBusinesses.map((b) => Number(b.id))).filter((id) => id !== removedId);
+      forgetCachedBusiness(removedId);
+      writeCachedFavoriteIds(nextIds);
       setBusinessToRemove(null);
     } catch (err) {
       alert('נכשלנו בהסרת העסק מהמועדפים.');
@@ -138,7 +173,7 @@ const Favorites: React.FC = () => {
                         />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center bg-slate-800 text-white text-2xl font-black">
-                          {b.name.substring(0, 2)}
+                          {(b.name || '').substring(0, 2)}
                         </div>
                       )}
                       <span className={`absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black border shadow-sm backdrop-blur-md ${theme.bg}`}>

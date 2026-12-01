@@ -4,6 +4,14 @@ import axiosClient from '../api/axiosClient';
 import { Business, BusinessCategory } from '../types';
 import Navbar from '../components/layout/Navbar';
 import { useAuth } from '../context/AuthContext';
+import { forgetCachedBusiness, readFavoriteIds, writeCachedFavoriteIds } from '../utils/favoriteCache';
+
+const idsFromFavoriteRecords = (favorites: unknown): number[] => {
+  if (!Array.isArray(favorites)) return [];
+  return favorites
+    .map((item: any) => Number(item?.businessId ?? item?.business?.id ?? item?.id))
+    .filter((id: number) => Number.isFinite(id));
+};
 
 const Home: React.FC = () => {
   const navigate = useNavigate();
@@ -248,17 +256,17 @@ const Home: React.FC = () => {
 
         if (user) {
           const favoritesRequestId = ++favoritesRequestRef.current;
-          const favResponse = await axiosClient.get('/business/my-favorites', {
-            params: { _: Date.now() },
-            headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
-          });
-          if (favoritesRequestId === favoritesRequestRef.current) {
-            const favList: any[] = favResponse.data.favorites || [];
-            setFavorites(
-              favList
-                .map((item) => Number(item?.businessId ?? item?.business?.id ?? item?.id))
-                .filter((id) => Number.isFinite(id))
-            );
+          try {
+            const favResponse = await axiosClient.get('/business/my-favorites', {
+              params: { _: Date.now() },
+            });
+            if (favoritesRequestId === favoritesRequestRef.current) {
+              const favoriteIds = readFavoriteIds(favResponse.data) ?? idsFromFavoriteRecords(favResponse.data?.favorites);
+              setFavorites(favoriteIds);
+              writeCachedFavoriteIds(favoriteIds);
+            }
+          } catch {
+            // Keep the business catalog usable when favorites cannot be loaded.
           }
 
           const ordersRes = await axiosClient.get('/appointments/my-orders');
@@ -431,7 +439,11 @@ const Home: React.FC = () => {
       favoritesRequestRef.current += 1;
       try {
         await axiosClient.post(`/business/${businessId}/favorite`);
-        setFavorites((prev) => (prev.includes(businessId) ? prev : [...prev, businessId]));
+        setFavorites((prev) => {
+          const next = prev.includes(businessId) ? prev : [...prev, businessId];
+          writeCachedFavoriteIds(next);
+          return next;
+        });
       } catch (err) {
         alert('נכשלנו בשמירת העסק במועדפים.');
       }
@@ -445,19 +457,15 @@ const Home: React.FC = () => {
     favoritesRequestRef.current += 1;
     try {
       const response = await axiosClient.delete(`/business/${businessId}/favorite`);
-      const returnedIds = Array.isArray(response.data?.favoriteIds)
-        ? response.data.favoriteIds.map((id: unknown) => Number(id)).filter((id: number) => Number.isFinite(id))
-        : null;
+      const returnedIds = readFavoriteIds(response.data);
       if (returnedIds?.includes(businessId)) {
-        setFavorites(returnedIds);
         alert('נכשלנו בהסרת העסק מהמועדפים.');
         return;
       }
-      if (returnedIds) {
-        setFavorites(returnedIds);
-      } else {
-        setFavorites((prev) => prev.filter((id) => id !== businessId));
-      }
+      const nextIds = (returnedIds ?? favorites.filter((id) => id !== businessId)).filter((id) => id !== businessId);
+      setFavorites(nextIds);
+      forgetCachedBusiness(businessId);
+      writeCachedFavoriteIds(nextIds);
       setBusinessToRemove(null);
     } catch (err) {
       alert('נכשלנו בהסרת העסק מהמועדפים.');

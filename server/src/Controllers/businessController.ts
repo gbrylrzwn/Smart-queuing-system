@@ -740,6 +740,56 @@ export class BusinessController {
 
 
   /**
+   * Full business cards for Favorites.tsx, plus ids for Home.tsx.
+   * Always arrays — an empty list is [] with HTTP 200, never an error.
+   */
+  private static async loadUserFavorites(userId: number): Promise<{
+    favorites: Array<{
+      id: number;
+      name: string;
+      category: string;
+      address: string;
+      imageUrl: string | null;
+      ownerId: number;
+      latitude: number | null;
+      longitude: number | null;
+      createdAt: Date;
+      updatedAt: Date;
+    }>;
+    favoriteIds: number[];
+  }> {
+    const rows = await prisma.favorite.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        business: {
+          select: {
+            id: true,
+            name: true,
+            category: true,
+            address: true,
+            imageUrl: true,
+            ownerId: true,
+            latitude: true,
+            longitude: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+        },
+      },
+    });
+
+    const favorites = rows
+      .map((row) => row.business)
+      .filter((business): business is NonNullable<typeof business> => Boolean(business));
+
+    return {
+      favorites,
+      favoriteIds: favorites.map((business) => business.id),
+    };
+  }
+
+  /**
  * הוספת עסק לרשימת המועדפים של המשתמש
  * POST /api/business/:id/favorite
  */
@@ -796,15 +846,12 @@ export class BusinessController {
         where: { userId, businessId }
       });
 
-      const remaining = await prisma.favorite.findMany({
-        where: { userId },
-        select: { businessId: true }
-      });
-      const favoriteIds = remaining.map((row) => row.businessId);
+      const { favorites, favoriteIds } = await BusinessController.loadUserFavorites(userId);
 
       res.setHeader('Cache-Control', 'no-store');
       res.status(200).json({
         message: 'העסק הוסר מהמועדפים בהצלחה.',
+        favorites,
         favoriteIds
       });
     } catch (error) {
@@ -825,21 +872,10 @@ export class BusinessController {
         return;
       }
 
-      // שליפת כל הרשומות מטבלת Favorite המשויכות למשתמש, כולל פרטי העסק המלאים
-      const favorites = await prisma.favorite.findMany({
-        where: { userId },
-        include: {
-          business: true // מביא את השם, הכתובת והתמונה של העסק לרינדור בדף הבית
-        }
-      });
-
-      // חילוץ מערך העסקים הנקי מתוך טבלת הקשר
-      const favoriteBusinesses = favorites
-        .map(fav => fav.business)
-        .filter((business): business is NonNullable<typeof business> => Boolean(business));
+      const { favorites, favoriteIds } = await BusinessController.loadUserFavorites(userId);
 
       res.setHeader('Cache-Control', 'no-store');
-      res.status(200).json({ favorites: favoriteBusinesses });
+      res.status(200).json({ favorites, favoriteIds });
     } catch (error) {
       next(error);
     }
