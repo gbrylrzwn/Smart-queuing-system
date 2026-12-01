@@ -9,6 +9,83 @@ import SmartBiPanel from '../components/business/SmartBiPanel';
 import StaffAccessModal from '../components/business/StaffAccessModal';
 import { hebrewDayInfo, hebrewDayLabel, hebrewDateParts, hebrewMonthHeading, hebrewMonthsOfYear, hebrewYearLabel, hebrewYearsAround, isoFromHebrewDate, loadCalendarSystem, saveCalendarSystem, CalendarSystem } from '../utils/hebrewCalendar';
 
+const SCHEDULE_DAY_NAMES = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+
+const isMidnightEnd = (value?: string) => {
+    const time = String(value || '').trim();
+    return time === '00:00' || time === '24:00' || time === '0:00';
+};
+
+const clockToMinutes = (timeStr: string, asEnd = false): number => {
+    const match = String(timeStr || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!match) return Number.NaN;
+    const hours = Number(match[1]);
+    const minutes = Number(match[2]);
+    if (!Number.isInteger(hours) || !Number.isInteger(minutes) || hours < 0 || minutes < 0 || minutes > 59) return Number.NaN;
+    if (hours === 24 && minutes === 0) return 1440;
+    if (asEnd && hours === 0 && minutes === 0) return 1440;
+    if (hours > 23) return Number.NaN;
+    return hours * 60 + minutes;
+};
+
+const timeInputValue = (value?: string) => (String(value || '').trim() === '24:00' ? '00:00' : String(value || ''));
+
+const timeInputMax = (closeTime?: string) => (closeTime && !isMidnightEnd(closeTime) ? closeTime : undefined);
+
+const validateBusinessHours = (hoursList: Array<{ day: number; isOpen?: boolean; openTime?: string; closeTime?: string }>): string | null => {
+    for (const hours of hoursList) {
+        if (!hours?.isOpen) continue;
+        const dayNum = Number(hours.day);
+        const openMin = clockToMinutes(String(hours.openTime || ''));
+        const closeMin = clockToMinutes(String(hours.closeTime || ''), true);
+        if (Number.isNaN(openMin) || Number.isNaN(closeMin) || openMin >= closeMin) {
+            return `שעת הסיום חייבת להיות מאוחרת משעת ההתחלה ביום ${SCHEDULE_DAY_NAMES[dayNum]}.`;
+        }
+    }
+    return null;
+};
+
+const validateStaffSchedule = (
+    workingHours: Array<{ day: number; isOpen?: boolean; openTime?: string; closeTime?: string }>,
+    breaks: Array<{ day: number; startTime?: string; endTime?: string }>,
+    businessHours: Array<{ day: number; isOpen?: boolean; openTime?: string; closeTime?: string }>
+): string | null => {
+    for (const hours of workingHours) {
+        if (!hours?.isOpen) continue;
+        const dayNum = Number(hours.day);
+        const businessDay = businessHours.find((item) => Number(item.day) === dayNum);
+        if (!businessDay || !businessDay.isOpen) {
+            return `לא ניתן להגדיר משמרת ביום ${SCHEDULE_DAY_NAMES[dayNum]} כי העסק סגור.`;
+        }
+        const openMin = clockToMinutes(String(hours.openTime || ''));
+        const closeMin = clockToMinutes(String(hours.closeTime || ''), true);
+        const bizOpen = clockToMinutes(String(businessDay.openTime || ''));
+        const bizClose = clockToMinutes(String(businessDay.closeTime || ''), true);
+        if (Number.isNaN(openMin) || Number.isNaN(closeMin) || Number.isNaN(bizOpen) || Number.isNaN(bizClose) || openMin < bizOpen || closeMin > bizClose) {
+            return `שעות העובד ביום ${SCHEDULE_DAY_NAMES[dayNum]} (${hours.openTime}-${hours.closeTime}) חורגות משעות העסק (${businessDay.openTime}-${businessDay.closeTime}).`;
+        }
+        if (openMin >= closeMin) {
+            return `שעת הסיום חייבת להיות מאוחרת משעת ההתחלה ביום ${SCHEDULE_DAY_NAMES[dayNum]}.`;
+        }
+    }
+
+    for (const brk of breaks) {
+        const dayNum = Number(brk.day);
+        const staffDay = workingHours.find((item) => Number(item.day) === dayNum);
+        if (!staffDay || !staffDay.isOpen) {
+            return `לא ניתן להגדיר הפסקה ביום ${SCHEDULE_DAY_NAMES[dayNum]} שבו העובד אינו עובד.`;
+        }
+        const breakStart = clockToMinutes(String(brk.startTime || ''));
+        const breakEnd = clockToMinutes(String(brk.endTime || ''), true);
+        const shiftOpen = clockToMinutes(String(staffDay.openTime || ''));
+        const shiftClose = clockToMinutes(String(staffDay.closeTime || ''), true);
+        if (Number.isNaN(breakStart) || Number.isNaN(breakEnd) || Number.isNaN(shiftOpen) || Number.isNaN(shiftClose) || breakStart < shiftOpen || breakEnd > shiftClose || breakStart >= breakEnd) {
+            return `הפסקה (${brk.startTime}-${brk.endTime}) ביום ${SCHEDULE_DAY_NAMES[dayNum]} חייבת להיות בתוך משמרת העובד (${staffDay.openTime}-${staffDay.closeTime}).`;
+        }
+    }
+    return null;
+};
+
 const HebrewClosureDateField: React.FC<{ value: string; onChange: (isoDate: string) => void }> = ({ value, onChange }) => {
     const parts = hebrewDateParts(value);
     const months = parts ? hebrewMonthsOfYear(parts.year) : [];
@@ -215,6 +292,11 @@ const Dashboard: React.FC = () => {
 
     const handleSaveStaffSchedule = async () => {
         if (!scheduleStaff) return;
+        const scheduleError = validateStaffSchedule(staffHours, staffBreaks, myBusiness?.workingHours || []);
+        if (scheduleError) {
+            alert(scheduleError);
+            return;
+        }
         try {
             setSavingSchedule(true);
             await axiosClient.put(`/business/staff/${scheduleStaff.id}/working-hours`, {
@@ -1551,8 +1633,8 @@ const Dashboard: React.FC = () => {
                                                         <input
                                                             type="time"
                                                             min={bizDay.openTime}
-                                                            max={bizDay.closeTime}
-                                                            value={currentDay.openTime}
+                                                            max={timeInputMax(bizDay.closeTime)}
+                                                            value={timeInputValue(currentDay.openTime)}
                                                             onChange={(e) => setStaffHours(prev => prev.map(h => h.day === dayIdx ? { ...h, openTime: e.target.value } : h))}
                                                             className="w-full border rounded-lg px-2 py-1 text-center bg-white font-bold"
                                                         />
@@ -1561,9 +1643,9 @@ const Dashboard: React.FC = () => {
                                                         <span className="text-[10px] font-bold text-gray-500">סיום:</span>
                                                         <input
                                                             type="time"
-                                                            min={bizDay.openTime}
-                                                            max={bizDay.closeTime}
-                                                            value={currentDay.closeTime}
+                                                            min={isMidnightEnd(bizDay.closeTime) ? undefined : bizDay.openTime}
+                                                            max={timeInputMax(bizDay.closeTime)}
+                                                            value={timeInputValue(currentDay.closeTime)}
                                                             onChange={(e) => setStaffHours(prev => prev.map(h => h.day === dayIdx ? { ...h, closeTime: e.target.value } : h))}
                                                             className="w-full border rounded-lg px-2 py-1 text-center bg-white font-bold"
                                                         />
@@ -1588,17 +1670,17 @@ const Dashboard: React.FC = () => {
                                                             <input
                                                                 type="time"
                                                                 min={currentDay.openTime}
-                                                                max={currentDay.closeTime}
-                                                                value={brk.startTime}
+                                                                max={timeInputMax(currentDay.closeTime)}
+                                                                value={timeInputValue(brk.startTime)}
                                                                 onChange={(e) => setStaffBreaks(prev => prev.map((item, i) => i === brk.originalIdx ? { ...item, startTime: e.target.value } : item))}
                                                                 className="border rounded px-1.5 py-0.5 text-center text-[11px] font-bold"
                                                             />
                                                             <span className="text-[10px] text-gray-400">עד-</span>
                                                             <input
                                                                 type="time"
-                                                                min={currentDay.openTime}
-                                                                max={currentDay.closeTime}
-                                                                value={brk.endTime}
+                                                                min={isMidnightEnd(currentDay.closeTime) ? undefined : currentDay.openTime}
+                                                                max={timeInputMax(currentDay.closeTime)}
+                                                                value={timeInputValue(brk.endTime)}
                                                                 onChange={(e) => setStaffBreaks(prev => prev.map((item, i) => i === brk.originalIdx ? { ...item, endTime: e.target.value } : item))}
                                                                 className="border rounded px-1.5 py-0.5 text-center text-[11px] font-bold"
                                                             />
@@ -2035,6 +2117,11 @@ const WorkingHoursPanel: React.FC<{ myBusiness: any, setMyBusiness: any }> = ({ 
     };
 
     const handleSaveHours = async () => {
+        const hoursError = validateBusinessHours(hoursList);
+        if (hoursError) {
+            alert(hoursError);
+            return;
+        }
         try {
             setLoading(true);
             await axiosClient.put(`/business/${myBusiness.id}/working-hours`, { workingHours: hoursList });
@@ -2064,7 +2151,7 @@ const WorkingHoursPanel: React.FC<{ myBusiness: any, setMyBusiness: any }> = ({ 
                             <div className="mt-2 pt-2 border-t" dir="rtl">
                                 <div className="grid grid-cols-2 gap-2">
                                     <div className="flex items-center gap-1"><span className="text-[10px] text-gray-400">פתיחה:</span><input type="time" value={hours.openTime} onChange={(e) => handleTimeChange(index, 'openTime', e.target.value)} className="w-full border rounded text-center bg-white" /></div>
-                                    <div className="flex items-center gap-1"><span className="text-[10px] text-gray-400">סגירה:</span><input type="time" value={hours.closeTime} onChange={(e) => handleTimeChange(index, 'closeTime', e.target.value)} className="w-full border rounded text-center bg-white" /></div>
+                                    <div className="flex items-center gap-1"><span className="text-[10px] text-gray-400">סגירה:</span><input type="time" value={timeInputValue(hours.closeTime)} onChange={(e) => handleTimeChange(index, 'closeTime', e.target.value)} className="w-full border rounded text-center bg-white" /></div>
                                 </div>
                             </div>
                         )}

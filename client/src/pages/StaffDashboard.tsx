@@ -4,6 +4,69 @@ import Navbar from '../components/layout/Navbar';
 import { hebrewDayInfo, hebrewMonthHeading, loadCalendarSystem, saveCalendarSystem, CalendarSystem } from '../utils/hebrewCalendar';
 
 const DAY_LABELS = ['יום ראשון', 'יום שני', 'יום שלישי', 'יום רביעי', 'יום חמישי', 'יום שישי', 'שבת'];
+const SCHEDULE_DAY_NAMES = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+
+const isMidnightEnd = (value?: string) => {
+  const time = String(value || '').trim();
+  return time === '00:00' || time === '24:00' || time === '0:00';
+};
+
+const clockToMinutes = (timeStr: string, asEnd = false): number => {
+  const match = String(timeStr || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return Number.NaN;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (!Number.isInteger(hours) || !Number.isInteger(minutes) || hours < 0 || minutes < 0 || minutes > 59) return Number.NaN;
+  if (hours === 24 && minutes === 0) return 1440;
+  if (asEnd && hours === 0 && minutes === 0) return 1440;
+  if (hours > 23) return Number.NaN;
+  return hours * 60 + minutes;
+};
+
+const timeInputValue = (value?: string) => (String(value || '').trim() === '24:00' ? '00:00' : String(value || ''));
+
+const timeInputMax = (closeTime?: string) => (closeTime && !isMidnightEnd(closeTime) ? closeTime : undefined);
+
+const validateStaffSchedule = (
+  workingHours: Array<{ day: number; isOpen?: boolean; openTime?: string; closeTime?: string }>,
+  breaks: Array<{ day: number; startTime?: string; endTime?: string }>,
+  businessHours: Array<{ day: number; isOpen?: boolean; openTime?: string; closeTime?: string }>
+): string | null => {
+  for (const hours of workingHours) {
+    if (!hours?.isOpen) continue;
+    const dayNum = Number(hours.day);
+    const businessDay = businessHours.find((item) => Number(item.day) === dayNum);
+    if (!businessDay || !businessDay.isOpen) {
+      return `לא ניתן להגדיר משמרת ביום ${SCHEDULE_DAY_NAMES[dayNum]} כי העסק סגור.`;
+    }
+    const openMin = clockToMinutes(String(hours.openTime || ''));
+    const closeMin = clockToMinutes(String(hours.closeTime || ''), true);
+    const bizOpen = clockToMinutes(String(businessDay.openTime || ''));
+    const bizClose = clockToMinutes(String(businessDay.closeTime || ''), true);
+    if (Number.isNaN(openMin) || Number.isNaN(closeMin) || Number.isNaN(bizOpen) || Number.isNaN(bizClose) || openMin < bizOpen || closeMin > bizClose) {
+      return `שעות העובד ביום ${SCHEDULE_DAY_NAMES[dayNum]} (${hours.openTime}-${hours.closeTime}) חורגות משעות העסק (${businessDay.openTime}-${businessDay.closeTime}).`;
+    }
+    if (openMin >= closeMin) {
+      return `שעת הסיום חייבת להיות מאוחרת משעת ההתחלה ביום ${SCHEDULE_DAY_NAMES[dayNum]}.`;
+    }
+  }
+
+  for (const brk of breaks) {
+    const dayNum = Number(brk.day);
+    const staffDay = workingHours.find((item) => Number(item.day) === dayNum);
+    if (!staffDay || !staffDay.isOpen) {
+      return `לא ניתן להגדיר הפסקה ביום ${SCHEDULE_DAY_NAMES[dayNum]} שבו העובד אינו עובד.`;
+    }
+    const breakStart = clockToMinutes(String(brk.startTime || ''));
+    const breakEnd = clockToMinutes(String(brk.endTime || ''), true);
+    const shiftOpen = clockToMinutes(String(staffDay.openTime || ''));
+    const shiftClose = clockToMinutes(String(staffDay.closeTime || ''), true);
+    if (Number.isNaN(breakStart) || Number.isNaN(breakEnd) || Number.isNaN(shiftOpen) || Number.isNaN(shiftClose) || breakStart < shiftOpen || breakEnd > shiftClose || breakStart >= breakEnd) {
+      return `הפסקה (${brk.startTime}-${brk.endTime}) ביום ${SCHEDULE_DAY_NAMES[dayNum]} חייבת להיות בתוך משמרת העובד (${staffDay.openTime}-${staffDay.closeTime}).`;
+    }
+  }
+  return null;
+};
 
 const toDateKey = (value: string | Date) => {
   const parsed = new Date(value);
@@ -69,12 +132,18 @@ const StaffDashboard: React.FC = () => {
   }, []);
 
   const handleSaveSchedule = async () => {
+    const openDays = new Set(staffHours.filter((hours) => hours.isOpen).map((hours) => hours.day));
+    const breaksToSave = staffBreaks.filter((brk) => openDays.has(Number(brk.day)));
+    const scheduleError = validateStaffSchedule(staffHours, breaksToSave, staff?.business?.workingHours || []);
+    if (scheduleError) {
+      alert(scheduleError);
+      return;
+    }
     try {
       setSavingSchedule(true);
-      const openDays = new Set(staffHours.filter((hours) => hours.isOpen).map((hours) => hours.day));
       await axiosClient.put('/staff/my-schedule', {
         workingHours: staffHours,
-        breaks: staffBreaks.filter((brk) => openDays.has(Number(brk.day))),
+        breaks: breaksToSave,
       });
       alert('המשמרות וההפסקות נשמרו וסונכרנו ליומן הלקוחות.');
       await loadDashboard();
@@ -268,8 +337,8 @@ const StaffDashboard: React.FC = () => {
                         <div className="mt-2 space-y-2">
                           <p className="text-[10px] text-slate-400">טווח מותר: {bizDay.openTime} - {bizDay.closeTime}</p>
                           <div className="grid grid-cols-2 gap-2">
-                            <input type="time" value={currentDay.openTime} min={bizDay.openTime} max={bizDay.closeTime} onChange={(e) => setStaffHours((prev) => prev.map((hours) => hours.day === dayIdx ? { ...hours, openTime: e.target.value } : hours))} className="border rounded-lg px-2 py-1 text-center bg-white font-bold" />
-                            <input type="time" value={currentDay.closeTime} min={bizDay.openTime} max={bizDay.closeTime} onChange={(e) => setStaffHours((prev) => prev.map((hours) => hours.day === dayIdx ? { ...hours, closeTime: e.target.value } : hours))} className="border rounded-lg px-2 py-1 text-center bg-white font-bold" />
+                            <input type="time" value={timeInputValue(currentDay.openTime)} min={bizDay.openTime} max={timeInputMax(bizDay.closeTime)} onChange={(e) => setStaffHours((prev) => prev.map((hours) => hours.day === dayIdx ? { ...hours, openTime: e.target.value } : hours))} className="border rounded-lg px-2 py-1 text-center bg-white font-bold" />
+                            <input type="time" value={timeInputValue(currentDay.closeTime)} min={isMidnightEnd(bizDay.closeTime) ? undefined : bizDay.openTime} max={timeInputMax(bizDay.closeTime)} onChange={(e) => setStaffHours((prev) => prev.map((hours) => hours.day === dayIdx ? { ...hours, closeTime: e.target.value } : hours))} className="border rounded-lg px-2 py-1 text-center bg-white font-bold" />
                           </div>
                           <div className="flex items-center justify-between">
                             <span className="text-[10px] font-bold text-slate-500">הפסקות ({dayBreaks.length})</span>
@@ -277,9 +346,9 @@ const StaffDashboard: React.FC = () => {
                           </div>
                           {dayBreaks.map((brk) => (
                             <div key={brk.originalIdx} className="flex items-center gap-2 bg-white p-1.5 rounded-xl border">
-                              <input type="time" value={brk.startTime} onChange={(e) => setStaffBreaks((prev) => prev.map((item, index) => index === brk.originalIdx ? { ...item, startTime: e.target.value } : item))} className="border rounded px-1.5 py-0.5 text-center text-[11px] font-bold" />
+                              <input type="time" value={timeInputValue(brk.startTime)} min={currentDay.openTime} max={timeInputMax(currentDay.closeTime)} onChange={(e) => setStaffBreaks((prev) => prev.map((item, index) => index === brk.originalIdx ? { ...item, startTime: e.target.value } : item))} className="border rounded px-1.5 py-0.5 text-center text-[11px] font-bold" />
                               <span className="text-[10px] text-slate-400">עד</span>
-                              <input type="time" value={brk.endTime} onChange={(e) => setStaffBreaks((prev) => prev.map((item, index) => index === brk.originalIdx ? { ...item, endTime: e.target.value } : item))} className="border rounded px-1.5 py-0.5 text-center text-[11px] font-bold" />
+                              <input type="time" value={timeInputValue(brk.endTime)} min={isMidnightEnd(currentDay.closeTime) ? undefined : currentDay.openTime} max={timeInputMax(currentDay.closeTime)} onChange={(e) => setStaffBreaks((prev) => prev.map((item, index) => index === brk.originalIdx ? { ...item, endTime: e.target.value } : item))} className="border rounded px-1.5 py-0.5 text-center text-[11px] font-bold" />
                               <button type="button" onClick={() => setStaffBreaks((prev) => prev.filter((_, index) => index !== brk.originalIdx))} className="mr-auto text-red-500 font-black cursor-pointer">✕</button>
                             </div>
                           ))}

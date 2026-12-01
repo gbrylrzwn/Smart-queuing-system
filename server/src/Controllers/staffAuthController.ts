@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import bcrypt from 'bcrypt';
 import prisma from '../Config/db';
 import { AvailabilityCache } from '../Services/availabilityCache';
+import { QueueService } from '../Services/queueService';
 import { AppointmentController } from './appointmentController';
 
 export class StaffAuthController {
@@ -281,13 +282,17 @@ export class StaffAuthController {
             res.status(400).json({ error: `לא ניתן להגדיר משמרת ביום ${daysNames[dayNum]} כי העסק סגור.` });
             return;
           }
-          if (hours.openTime < businessDay.openTime || hours.closeTime > businessDay.closeTime) {
+          const openMin = QueueService.clockToMinutes(String(hours.openTime || ''));
+          const closeMin = QueueService.clockToMinutes(String(hours.closeTime || ''), true);
+          const bizOpen = QueueService.clockToMinutes(String(businessDay.openTime || ''));
+          const bizClose = QueueService.clockToMinutes(String(businessDay.closeTime || ''), true);
+          if (Number.isNaN(openMin) || Number.isNaN(closeMin) || Number.isNaN(bizOpen) || Number.isNaN(bizClose) || openMin < bizOpen || closeMin > bizClose) {
             res.status(400).json({
               error: `שעות העובד ביום ${daysNames[dayNum]} (${hours.openTime}-${hours.closeTime}) חורגות משעות העסק (${businessDay.openTime}-${businessDay.closeTime}).`,
             });
             return;
           }
-          if (hours.openTime >= hours.closeTime) {
+          if (openMin >= closeMin) {
             res.status(400).json({ error: `שעת הסיום חייבת להיות מאוחרת משעת ההתחלה ביום ${daysNames[dayNum]}.` });
             return;
           }
@@ -301,7 +306,11 @@ export class StaffAuthController {
           res.status(400).json({ error: `לא ניתן להגדיר הפסקה ביום ${daysNames[dayNum]} שבו העובד אינו עובד.` });
           return;
         }
-        if (brk.startTime < staffDay.openTime || brk.endTime > staffDay.closeTime || brk.startTime >= brk.endTime) {
+        const breakStart = QueueService.clockToMinutes(String(brk.startTime || ''));
+        const breakEnd = QueueService.clockToMinutes(String(brk.endTime || ''), true);
+        const shiftOpen = QueueService.clockToMinutes(String(staffDay.openTime || ''));
+        const shiftClose = QueueService.clockToMinutes(String(staffDay.closeTime || ''), true);
+        if (Number.isNaN(breakStart) || Number.isNaN(breakEnd) || Number.isNaN(shiftOpen) || Number.isNaN(shiftClose) || breakStart < shiftOpen || breakEnd > shiftClose || breakStart >= breakEnd) {
           res.status(400).json({
             error: `הפסקה (${brk.startTime}-${brk.endTime}) ביום ${daysNames[dayNum]} חייבת להיות בתוך משמרת העובד (${staffDay.openTime}-${staffDay.closeTime}).`,
           });

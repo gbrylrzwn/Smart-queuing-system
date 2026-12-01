@@ -8,17 +8,12 @@ export class QueueService {
    * עוזר אלגוריתמי: הופך שעה בפורמט סטרינג (HH:MM) למספר דקות כולל מתחילת היום
    * משמש לביצוע השוואות מתמטיות קלות בין זמנים (למשל: "09:30" הופך ל-570 דקות)
    */
-  public static timeToMinutes(timeStr: string): number {
-    // ביטוי רגולרי שמוודא פורמט HH:MM תקין (שעות 00-23, דקות 00-59)
-    const timeRegex = /^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$/;
-
-    // אם הקלט לא תקין, נזרוק שגיאה ברורה
-    if (!timeStr || !timeRegex.test(timeStr)) {
+  public static timeToMinutes(timeStr: string, asEnd = false): number {
+    const minutes = QueueService.clockToMinutes(timeStr, asEnd);
+    if (Number.isNaN(minutes)) {
        throw new Error(`Invalid time format: "${timeStr}". Expected HH:MM between 00:00 and 23:59.`);
     }
-
-    const [hours, minutes] = timeStr.split(':').map(Number);
-    return hours * 60 + minutes;
+    return minutes;
   }
 
   public static isBeforeMinAdvance(dateStr: string, startTime: string, minAdvanceMinutes: number, now: Date = new Date()): boolean {
@@ -57,11 +52,11 @@ export class QueueService {
     if (!schedule || !schedule.isOpen) return [];
 
     const slots: string[] = [];
-    const [openHour, openMin] = schedule.openTime.split(':').map(Number);
-    const [closeHour, closeMin] = schedule.closeTime.split(':').map(Number);
-
-    const startTotalMinutes = openHour * 60 + openMin;
-    const endTotalMinutes = closeHour * 60 + closeMin;
+    const startTotalMinutes = QueueService.clockToMinutes(schedule.openTime);
+    const endTotalMinutes = QueueService.clockToMinutes(schedule.closeTime, true);
+    if (Number.isNaN(startTotalMinutes) || Number.isNaN(endTotalMinutes) || endTotalMinutes <= startTotalMinutes) {
+      return [];
+    }
 
     // איחוד כל הזמנים החסומים של העובד (תורים קיימים + כל ההפסקות שלו באותו יום)
     const blockedIntervals = [
@@ -77,10 +72,9 @@ export class QueueService {
       let jumpToMinutes: number | null = null;
 
       for (const block of blockedIntervals) {
-        const [bStartH, bStartM] = block.start.split(':').map(Number);
-        const [bEndH, bEndM] = block.end.split(':').map(Number);
-        const bStartTotal = bStartH * 60 + bStartM;
-        const bEndTotal = bEndH * 60 + bEndM;
+        const bStartTotal = QueueService.clockToMinutes(block.start);
+        const bEndTotal = QueueService.clockToMinutes(block.end, true);
+        if (Number.isNaN(bStartTotal) || Number.isNaN(bEndTotal)) continue;
 
         if (currentTotal < bEndTotal && currentEndTotal > bStartTotal) {
           isAvailable = false;
@@ -287,7 +281,7 @@ export class QueueService {
 
     const fitsWindow = (openTime: string, closeTime: string): boolean => {
       const open = QueueService.clockToMinutes(openTime);
-      const close = QueueService.clockToMinutes(closeTime);
+      const close = QueueService.clockToMinutes(closeTime, true);
       if (Number.isNaN(open) || Number.isNaN(close)) return false;
       return startMin >= open && endMin <= close;
     };
@@ -303,7 +297,7 @@ export class QueueService {
 
     const overlapsWindow = (startTime: string, endTime: string): boolean => {
       const blockStart = QueueService.clockToMinutes(startTime);
-      const blockEnd = QueueService.clockToMinutes(endTime);
+      const blockEnd = QueueService.clockToMinutes(endTime, true);
       if (Number.isNaN(blockStart) || Number.isNaN(blockEnd)) return false;
       return startMin < blockEnd && endMin > blockStart;
     };
@@ -360,12 +354,20 @@ export class QueueService {
     }
   }
 
-  private static clockToMinutes(timeStr: string): number {
+  /**
+   * דקות מתחילת היום. כש-asEnd פעיל, 00:00 ו-24:00 הם חצות של סוף היום (1440) ולא תחילת היום.
+   */
+  public static clockToMinutes(timeStr: string, asEnd = false): number {
     const match = String(timeStr || '').trim().match(/^(\d{1,2}):(\d{2})$/);
     if (!match) return Number.NaN;
     const hours = Number(match[1]);
     const minutes = Number(match[2]);
-    if (hours > 23 || minutes > 59) return Number.NaN;
+    if (!Number.isInteger(hours) || !Number.isInteger(minutes) || hours < 0 || minutes < 0 || minutes > 59) {
+      return Number.NaN;
+    }
+    if (hours === 24 && minutes === 0) return 1440;
+    if (asEnd && hours === 0 && minutes === 0) return 1440;
+    if (hours > 23) return Number.NaN;
     return hours * 60 + minutes;
   }
 
@@ -450,9 +452,10 @@ export class QueueService {
           });
 
           const hasConflict = memberApps.some(app => {
-            const [aSH, aSM] = app.startTime.split(':').map(Number);
-            const [aEH, aEM] = app.endTime.split(':').map(Number);
-            return newStartTotal < (aEH * 60 + aEM) && newEndTotal > (aSH * 60 + aSM);
+            const aStart = QueueService.clockToMinutes(app.startTime);
+            const aEnd = QueueService.clockToMinutes(app.endTime, true);
+            if (Number.isNaN(aStart) || Number.isNaN(aEnd)) return false;
+            return newStartTotal < aEnd && newEndTotal > aStart;
           });
 
           if (hasConflict) {
@@ -485,9 +488,10 @@ export class QueueService {
         });
 
         const hasConflict = businessApps.some(app => {
-          const [aSH, aSM] = app.startTime.split(':').map(Number);
-          const [aEH, aEM] = app.endTime.split(':').map(Number);
-          return newStartTotal < (aEH * 60 + aEM) && newEndTotal > (aSH * 60 + aSM);
+          const aStart = QueueService.clockToMinutes(app.startTime);
+          const aEnd = QueueService.clockToMinutes(app.endTime, true);
+          if (Number.isNaN(aStart) || Number.isNaN(aEnd)) return false;
+          return newStartTotal < aEnd && newEndTotal > aStart;
         });
 
         if (hasConflict) {
