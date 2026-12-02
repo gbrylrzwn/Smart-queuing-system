@@ -193,6 +193,7 @@ export class AppointmentController {
 
       const todayKey = QueueService.jerusalemTodayKey();
       const maxAdvanceDays = QueueService.normalizeMaxAdvanceDays(business?.maxAdvanceDays);
+      const bookingOpenUntil = QueueService.resolveBookingDeadline(business?.bookingOpenUntil, business?.maxAdvanceDays);
       if (QueueService.parseIsoDate(dateStr)?.year && dateStr.slice(0, 10) < todayKey) {
         res.status(200).json({
           slots: [],
@@ -202,12 +203,13 @@ export class AppointmentController {
           staffOffDay: false,
           minAdvanceMinutes: Number(business?.minAdvanceMinutes || 0),
           maxAdvanceDays,
+          bookingOpenUntil,
           scheduleRevision,
         });
         return;
       }
 
-      if (business && QueueService.isBeyondMaxAdvance(dateStr.slice(0, 10), maxAdvanceDays)) {
+      if (business && QueueService.isBeyondBookingWindow(dateStr.slice(0, 10), business.bookingOpenUntil, business.maxAdvanceDays)) {
         res.status(200).json({
           slots: [],
           beyondHorizon: true,
@@ -216,6 +218,7 @@ export class AppointmentController {
           staffOffDay: false,
           minAdvanceMinutes: Number(business.minAdvanceMinutes || 0),
           maxAdvanceDays,
+          bookingOpenUntil,
           scheduleRevision,
         });
         return;
@@ -256,6 +259,7 @@ export class AppointmentController {
         staffOffDay: false,
         minAdvanceMinutes,
         maxAdvanceDays: QueueService.normalizeMaxAdvanceDays(business?.maxAdvanceDays),
+        bookingOpenUntil,
         scheduleRevision,
       });
     } catch (error: any) {
@@ -301,7 +305,15 @@ export class AppointmentController {
   private static respondIfBookingPolicyError(res: Response, error: any): boolean {
     const message = String(error?.message || '');
     if (message.startsWith('TOO_FAR')) {
-      const days = QueueService.normalizeMaxAdvanceDays(message.split(':')[1]);
+      const token = message.slice('TOO_FAR:'.length);
+      const iso = token.match(/^\d{4}-\d{2}-\d{2}/)?.[0];
+      if (iso && QueueService.parseIsoDate(iso)) {
+        res.status(400).json({
+          error: `ניתן לקבוע תור עד ${QueueService.dottedFromIso(iso)} בלבד.`,
+        });
+        return true;
+      }
+      const days = QueueService.normalizeMaxAdvanceDays(token);
       const label =
         days === 14 ? 'שבועיים' :
         days === 60 ? 'חודשיים' :

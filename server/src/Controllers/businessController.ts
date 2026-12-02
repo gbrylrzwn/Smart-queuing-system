@@ -294,7 +294,7 @@ export class BusinessController {
   public static async updateBusiness(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
-      const { name, category, address, imageUrl, cancellationHours, reminderLeadHours, smartBiEnabled, maxNoShowsAllowed, flashDiscountPercent, minAdvanceMinutes, maxAdvanceDays, contactPhone } = req.body;
+      const { name, category, address, imageUrl, cancellationHours, reminderLeadHours, smartBiEnabled, maxNoShowsAllowed, flashDiscountPercent, minAdvanceMinutes, maxAdvanceDays, bookingOpenUntil, waitlistCutoffMinutes, contactPhone } = req.body;
 
       if (!ownerId || isNaN(ownerId)) {
         res.status(401).json({ error: 'Unauthorized. Missing authentication token.' });
@@ -356,6 +356,20 @@ export class BusinessController {
         if ([14, 30, 60, 90].includes(advanceDays)) {
           dataToUpdate.maxAdvanceDays = advanceDays;
         }
+      }
+
+      if (bookingOpenUntil !== undefined && bookingOpenUntil !== null && String(bookingOpenUntil).trim() !== '') {
+        const openUntil = QueueService.normalizeIsoDate(bookingOpenUntil);
+        if (!openUntil) {
+          res.status(400).json({ error: 'תאריך פתיחת היומן אינו תקין.' });
+          return;
+        }
+        dataToUpdate.bookingOpenUntil = openUntil;
+      }
+
+      const cutoffMinutes = Number(waitlistCutoffMinutes);
+      if ([30, 60, 120, 180].includes(cutoffMinutes)) {
+        dataToUpdate.waitlistCutoffMinutes = cutoffMinutes;
       }
 
       if (typeof contactPhone === 'string') {

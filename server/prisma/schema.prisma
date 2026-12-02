@@ -86,8 +86,10 @@ model Business {
   smsUsedThisMonth     Int               @default(0) // כמות הודעות שנוצלו החודש
   cancellationHours    Int               @default(0) // מינימום שעות מראש לביטול תור עצמי ע"י לקוח (0 = ללא הגבלה)
   reminderLeadHours    Int               @default(2) // כמה שעות לפני התור נשלחת תזכורת אוטומטית: 1, 2 או 3
-  minAdvanceMinutes    Int               @default(0) // מינימום דקות מראש לקביעת תור (0 = ללא הגבלה)
-  maxAdvanceDays       Int               @default(30) // כמה ימים קדימה לקוח יכול לקבוע תור ביומן
+  minAdvanceMinutes     Int               @default(0) // מינימום דקות מראש לקביעת תור (0 = ללא הגבלה)
+  maxAdvanceDays        Int               @default(30) // תאימות לאחור: כמה ימים קדימה אם לא נבחר תאריך סיום
+  bookingOpenUntil      String? // תאריך אחרון פתוח להזמנות, YYYY-MM-DD. ריק = נפילה ל-maxAdvanceDays
+  waitlistCutoffMinutes Int               @default(60) // דקות לפני התור שבהן רשימת המתנה שלא שובצה פוקעת
   googleRefreshToken   String?
   monthlyFee           Float             @default(99) // תעריף מנוי חודשי בש"ח (ברירת מחדל 99 ₪)
   platformPayments     PlatformPayment[]

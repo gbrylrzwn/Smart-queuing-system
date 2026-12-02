@@ -1,0 +1,3 @@
+-- AlterTable
+ALTER TABLE "Business" ADD COLUMN IF NOT EXISTS "bookingOpenUntil" TEXT;
+ALTER TABLE "Business" ADD COLUMN IF NOT EXISTS "waitlistCutoffMinutes" INTEGER NOT NULL DEFAULT 60;

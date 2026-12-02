@@ -28,7 +28,22 @@ const clockToMinutes = (timeStr: string, asEnd = false): number => {
     return hours * 60 + minutes;
 };
 
-const timeInputValue = (value?: string) => (String(value || '').trim() === '24:00' ? '00:00' : String(value || ''));
+const displayClock = (value?: string) => (String(value || '').trim() === '24:00' ? '00:00' : String(value || ''));
+
+const timeInputValue = (value?: string) => displayClock(value);
+
+const jerusalemTodayKey = () => new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jerusalem',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+}).format(new Date());
+
+const shiftIsoDays = (iso: string, days: number) => {
+    const [year, month, day] = iso.split('-').map(Number);
+    const date = new Date(year, (month || 1) - 1, (day || 1) + days, 12, 0, 0, 0);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+};
 
 const timeInputMax = (closeTime?: string) => (closeTime && !isMidnightEnd(closeTime) ? closeTime : undefined);
 
@@ -62,7 +77,7 @@ const validateStaffSchedule = (
         const bizOpen = clockToMinutes(String(businessDay.openTime || ''));
         const bizClose = clockToMinutes(String(businessDay.closeTime || ''), true);
         if (Number.isNaN(openMin) || Number.isNaN(closeMin) || Number.isNaN(bizOpen) || Number.isNaN(bizClose) || openMin < bizOpen || closeMin > bizClose) {
-            return `שעות העובד ביום ${SCHEDULE_DAY_NAMES[dayNum]} (${hours.openTime}-${hours.closeTime}) חורגות משעות העסק (${businessDay.openTime}-${businessDay.closeTime}).`;
+            return `שעות העובד ביום ${SCHEDULE_DAY_NAMES[dayNum]} (${displayClock(hours.openTime)}-${displayClock(hours.closeTime)}) חורגות משעות העסק (${displayClock(businessDay.openTime)}-${displayClock(businessDay.closeTime)}).`;
         }
         if (openMin >= closeMin) {
             return `שעת הסיום חייבת להיות מאוחרת משעת ההתחלה ביום ${SCHEDULE_DAY_NAMES[dayNum]}.`;
@@ -80,7 +95,7 @@ const validateStaffSchedule = (
         const shiftOpen = clockToMinutes(String(staffDay.openTime || ''));
         const shiftClose = clockToMinutes(String(staffDay.closeTime || ''), true);
         if (Number.isNaN(breakStart) || Number.isNaN(breakEnd) || Number.isNaN(shiftOpen) || Number.isNaN(shiftClose) || breakStart < shiftOpen || breakEnd > shiftClose || breakStart >= breakEnd) {
-            return `הפסקה (${brk.startTime}-${brk.endTime}) ביום ${SCHEDULE_DAY_NAMES[dayNum]} חייבת להיות בתוך משמרת העובד (${staffDay.openTime}-${staffDay.closeTime}).`;
+            return `הפסקה (${displayClock(brk.startTime)}-${displayClock(brk.endTime)}) ביום ${SCHEDULE_DAY_NAMES[dayNum]} חייבת להיות בתוך משמרת העובד (${displayClock(staffDay.openTime)}-${displayClock(staffDay.closeTime)}).`;
         }
     }
     return null;
@@ -498,8 +513,8 @@ const Dashboard: React.FC = () => {
                     reason: row.reason || '',
                     legacy: true,
                     detail: row.staff?.name
-                        ? `${row.staff.name} • ${row.startTime}-${row.endTime}`
-                        : `${row.startTime}-${row.endTime}`,
+                        ? `${row.staff.name} • ${displayClock(row.startTime)}-${displayClock(row.endTime)}`
+                        : `${displayClock(row.startTime)}-${displayClock(row.endTime)}`,
                 });
             });
         return groups;
@@ -1012,30 +1027,73 @@ const Dashboard: React.FC = () => {
                         </div>
                         <div className="mt-3 pt-3 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
                             <div>
-                                <span className="block text-xs font-black text-gray-800">טווח הזמנה קדימה ביומן</span>
-                                <span className="block text-[11px] text-gray-400">לקוחות לא יוכלו לבחור תאריך מעבר לטווח הזה</span>
+                                <span className="block text-xs font-black text-gray-800">פתיחת יומן להזמנות עד תאריך</span>
+                                <span className="block text-[11px] text-gray-400">לקוחות יוכלו לקבוע תור עד התאריך הזה. התצוגה עוקבת אחרי מתג לוח לועזי / לוח עברי</span>
+                            </div>
+                            <div className="w-full sm:w-72">
+                                {(() => {
+                                    const storedUntil = String(myBusiness.bookingOpenUntil || '').slice(0, 10);
+                                    const fallbackDays = [14, 30, 60, 90].includes(Number(myBusiness.maxAdvanceDays)) ? Number(myBusiness.maxAdvanceDays) : 30;
+                                    const bookingOpenUntilValue = /^\d{4}-\d{2}-\d{2}$/.test(storedUntil)
+                                        ? storedUntil
+                                        : shiftIsoDays(jerusalemTodayKey(), fallbackDays);
+                                    const saveBookingOpenUntil = async (iso: string) => {
+                                        if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return;
+                                        if (iso < jerusalemTodayKey()) {
+                                            showToast('תאריך הפתיחה חייב להיות היום או תאריך עתידי.');
+                                            return;
+                                        }
+                                        try {
+                                            await axiosClient.put('/business/update-my-business', {
+                                                ...myBusiness,
+                                                bookingOpenUntil: iso,
+                                            });
+                                            setMyBusiness({ ...myBusiness, bookingOpenUntil: iso });
+                                            showToast('תאריך פתיחת היומן עודכן.');
+                                        } catch {
+                                            showToast('נכשלנו בעדכון תאריך פתיחת היומן.');
+                                        }
+                                    };
+                                    return calendarSystem === 'hebrew' ? (
+                                        <HebrewClosureDateField value={bookingOpenUntilValue} onChange={saveBookingOpenUntil} />
+                                    ) : (
+                                        <input
+                                            type="date"
+                                            value={bookingOpenUntilValue}
+                                            min={jerusalemTodayKey()}
+                                            onChange={(e) => { if (e.target.value) saveBookingOpenUntil(e.target.value); }}
+                                            className="w-full px-3 py-2 border border-gray-200 bg-gray-50 rounded-xl text-xs font-black text-gray-800"
+                                        />
+                                    );
+                                })()}
+                            </div>
+                        </div>
+                        <div className="mt-3 pt-3 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
+                            <div>
+                                <span className="block text-xs font-black text-gray-800">מדיניות פקיעת רשימת המתנה לפני התור</span>
+                                <span className="block text-[11px] text-gray-400">המתנה שלא שובצה עד הזמן הזה לפני התור נמחקת, והלקוח מקבל הודעה</span>
                             </div>
                             <select
-                                value={[14, 30, 60, 90].includes(Number(myBusiness.maxAdvanceDays)) ? myBusiness.maxAdvanceDays : 30}
+                                value={[30, 60, 120, 180].includes(Number(myBusiness.waitlistCutoffMinutes)) ? myBusiness.waitlistCutoffMinutes : 60}
                                 onChange={async (e) => {
-                                    const maxAdvanceDays = Number(e.target.value);
+                                    const waitlistCutoffMinutes = Number(e.target.value);
                                     try {
                                         await axiosClient.put('/business/update-my-business', {
                                             ...myBusiness,
-                                            maxAdvanceDays,
+                                            waitlistCutoffMinutes,
                                         });
-                                        setMyBusiness({ ...myBusiness, maxAdvanceDays });
-                                        showToast('טווח ההזמנה קדימה עודכן.');
+                                        setMyBusiness({ ...myBusiness, waitlistCutoffMinutes });
+                                        showToast('מדיניות פקיעת רשימת ההמתנה עודכנה.');
                                     } catch {
-                                        showToast('נכשלנו בעדכון טווח ההזמנה קדימה.');
+                                        showToast('נכשלנו בעדכון מדיניות רשימת ההמתנה.');
                                     }
                                 }}
                                 className="px-3.5 py-2 border border-gray-200 bg-gray-50 rounded-xl text-xs font-black text-gray-800 cursor-pointer"
                             >
-                                <option value={14}>שבועיים קדימה (14 יום)</option>
-                                <option value={30}>חודש קדימה (30 יום)</option>
-                                <option value={60}>חודשיים קדימה (60 יום)</option>
-                                <option value={90}>3 חודשים קדימה (90 יום)</option>
+                                <option value={30}>30 דקות לפני התור</option>
+                                <option value={60}>שעה לפני התור (ברירת מחדל)</option>
+                                <option value={120}>שעתיים לפני התור</option>
+                                <option value={180}>3 שעות לפני התור</option>
                             </select>
                         </div>
 
@@ -1256,7 +1314,7 @@ const Dashboard: React.FC = () => {
                                                                         👤 איש צוות: {app.staffName}
                                                                     </span>
                                                                 )}
-                                                                <p className="text-xs text-gray-400 font-medium text-right mt-1">⏱ שעות: <span className="font-bold text-gray-700">{app.startTime} - {app.endTime}</span> | 📞 נייד: {app.client?.phone || 'לא הוזן'}</p>
+                                                                <p className="text-xs text-gray-400 font-medium text-right mt-1">⏱ שעות: <span className="font-bold text-gray-700">{displayClock(app.startTime)} - {displayClock(app.endTime)}</span> | 📞 נייד: {app.client?.phone || 'לא הוזן'}</p>
                                                             </div>
 
                                                             <div className="flex items-center gap-2 justify-end">
@@ -1601,7 +1659,7 @@ const Dashboard: React.FC = () => {
                             <div>
                                 <h3 className="text-base font-black text-gray-900">דיווח אי-הגעה לתור</h3>
                                 <p className="text-xs text-gray-500 font-bold">
-                                    לקוח: {noShowConfirmApp.client?.name || 'לקוח'} • שעה {noShowConfirmApp.startTime}
+                                    לקוח: {noShowConfirmApp.client?.name || 'לקוח'} • שעה {displayClock(noShowConfirmApp.startTime)}
                                 </p>
                             </div>
                         </div>
@@ -1688,7 +1746,7 @@ const Dashboard: React.FC = () => {
                                         {isBusinessOpen && currentDay.isOpen && (
                                             <div className="mt-2.5 pt-2.5 border-t border-gray-200/70 space-y-2">
                                                 <div className="flex items-center justify-between text-[10px] text-gray-400">
-                                                    <span>טווח מותר בעסק: {bizDay.openTime} - {bizDay.closeTime}</span>
+                                                    <span>טווח מותר בעסק: {displayClock(bizDay.openTime)} - {displayClock(bizDay.closeTime)}</span>
                                                 </div>
                                                 <div className="grid grid-cols-2 gap-2">
                                                     <div className="flex items-center gap-1.5">
@@ -1879,7 +1937,7 @@ const Dashboard: React.FC = () => {
                                                 onClick={() => setManualSlot(slot)}
                                                 className={`py-1.5 rounded-lg font-black text-[11px] border cursor-pointer ${manualSlot === slot ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-800 border-gray-200 hover:border-blue-400'}`}
                                             >
-                                                {slot}
+                                                {displayClock(slot)}
                                             </button>
                                         ))}
                                     </div>

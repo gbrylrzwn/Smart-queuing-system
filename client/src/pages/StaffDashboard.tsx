@@ -24,7 +24,9 @@ const clockToMinutes = (timeStr: string, asEnd = false): number => {
   return hours * 60 + minutes;
 };
 
-const timeInputValue = (value?: string) => (String(value || '').trim() === '24:00' ? '00:00' : String(value || ''));
+const displayClock = (value?: string) => (String(value || '').trim() === '24:00' ? '00:00' : String(value || ''));
+
+const timeInputValue = (value?: string) => displayClock(value);
 
 const timeInputMax = (closeTime?: string) => (closeTime && !isMidnightEnd(closeTime) ? closeTime : undefined);
 
@@ -45,7 +47,7 @@ const validateStaffSchedule = (
     const bizOpen = clockToMinutes(String(businessDay.openTime || ''));
     const bizClose = clockToMinutes(String(businessDay.closeTime || ''), true);
     if (Number.isNaN(openMin) || Number.isNaN(closeMin) || Number.isNaN(bizOpen) || Number.isNaN(bizClose) || openMin < bizOpen || closeMin > bizClose) {
-      return `שעות העובד ביום ${SCHEDULE_DAY_NAMES[dayNum]} (${hours.openTime}-${hours.closeTime}) חורגות משעות העסק (${businessDay.openTime}-${businessDay.closeTime}).`;
+      return `שעות העובד ביום ${SCHEDULE_DAY_NAMES[dayNum]} (${displayClock(hours.openTime)}-${displayClock(hours.closeTime)}) חורגות משעות העסק (${displayClock(businessDay.openTime)}-${displayClock(businessDay.closeTime)}).`;
     }
     if (openMin >= closeMin) {
       return `שעת הסיום חייבת להיות מאוחרת משעת ההתחלה ביום ${SCHEDULE_DAY_NAMES[dayNum]}.`;
@@ -63,7 +65,7 @@ const validateStaffSchedule = (
     const shiftOpen = clockToMinutes(String(staffDay.openTime || ''));
     const shiftClose = clockToMinutes(String(staffDay.closeTime || ''), true);
     if (Number.isNaN(breakStart) || Number.isNaN(breakEnd) || Number.isNaN(shiftOpen) || Number.isNaN(shiftClose) || breakStart < shiftOpen || breakEnd > shiftClose || breakStart >= breakEnd) {
-      return `הפסקה (${brk.startTime}-${brk.endTime}) ביום ${SCHEDULE_DAY_NAMES[dayNum]} חייבת להיות בתוך משמרת העובד (${staffDay.openTime}-${staffDay.closeTime}).`;
+      return `הפסקה (${displayClock(brk.startTime)}-${displayClock(brk.endTime)}) ביום ${SCHEDULE_DAY_NAMES[dayNum]} חייבת להיות בתוך משמרת העובד (${displayClock(staffDay.openTime)}-${displayClock(staffDay.closeTime)}).`;
     }
   }
   return null;
@@ -316,7 +318,7 @@ const StaffDashboard: React.FC = () => {
                       className={`w-full text-right p-4 rounded-2xl border cursor-pointer ${selectedAppointment?.id === app.id ? 'border-indigo-400 bg-indigo-50/60' : isCanceled ? 'border-red-100 bg-red-50/40' : 'border-slate-200 bg-slate-50/70'}`}
                     >
                       <div className="flex items-center gap-2">
-                        <span className="px-2.5 py-1 bg-indigo-600 text-white text-xs font-black rounded-lg">{app.startTime} - {app.endTime}</span>
+                        <span className="px-2.5 py-1 bg-indigo-600 text-white text-xs font-black rounded-lg">{displayClock(app.startTime)} - {displayClock(app.endTime)}</span>
                         <span className="text-sm font-black text-slate-900">{app.client?.name || 'לקוח/ה'}</span>
                       </div>
                       <p className="text-xs text-slate-600 font-bold mt-1">{app.service?.name} • {app.client?.phone || 'ללא טלפון'}</p>
@@ -336,7 +338,7 @@ const StaffDashboard: React.FC = () => {
                     <p className="text-sm font-black text-slate-900">{selectedAppointment.client?.name || 'לקוח/ה'}</p>
                     <p className="text-xs font-bold text-slate-600">טלפון: {selectedAppointment.client?.phone || 'לא הוזן'}</p>
                     <p className="text-xs font-bold text-slate-600">טיפול: {selectedAppointment.service?.name} ({selectedAppointment.service?.durationMinutes} דק׳)</p>
-                    <p className="text-xs font-bold text-slate-600">שעה: {selectedAppointment.startTime} - {selectedAppointment.endTime}</p>
+                    <p className="text-xs font-bold text-slate-600">שעה: {displayClock(selectedAppointment.startTime)} - {displayClock(selectedAppointment.endTime)}</p>
                     {selectedAppointment.clientPackage && (
                       <p className="text-xs font-black text-indigo-700">כרטיסייה: {selectedAppointment.clientPackage.title}</p>
                     )}
@@ -384,7 +386,7 @@ const StaffDashboard: React.FC = () => {
                       </div>
                       {businessOpen && currentDay.isOpen && (
                         <div className="mt-2 space-y-2">
-                          <p className="text-[10px] text-slate-400">טווח מותר: {bizDay.openTime} - {bizDay.closeTime}</p>
+                          <p className="text-[10px] text-slate-400">טווח מותר: {displayClock(bizDay.openTime)} - {displayClock(bizDay.closeTime)}</p>
                           <div className="grid grid-cols-2 gap-2">
                             <input type="time" value={timeInputValue(currentDay.openTime)} min={bizDay.openTime} max={timeInputMax(bizDay.closeTime)} onChange={(e) => setStaffHours((prev) => prev.map((hours) => hours.day === dayIdx ? { ...hours, openTime: e.target.value } : hours))} className="border rounded-lg px-2 py-1 text-center bg-white font-bold" />
                             <input type="time" value={timeInputValue(currentDay.closeTime)} min={isMidnightEnd(bizDay.closeTime) ? undefined : bizDay.openTime} max={timeInputMax(bizDay.closeTime)} onChange={(e) => setStaffHours((prev) => prev.map((hours) => hours.day === dayIdx ? { ...hours, closeTime: e.target.value } : hours))} className="border rounded-lg px-2 py-1 text-center bg-white font-bold" />

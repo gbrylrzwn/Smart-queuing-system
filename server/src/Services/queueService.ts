@@ -112,14 +112,45 @@ export class QueueService {
 
   /** True when the calendar date is after today + maxAdvanceDays in Asia/Jerusalem. */
   public static isBeyondMaxAdvance(dateStr: string, maxAdvanceDays: number, now: Date = new Date()): boolean {
-    const parts = QueueService.parseIsoDate(dateStr);
-    if (!parts) return true;
-    const lastAllowed = QueueService.addCalendarDays(
+    return QueueService.isBeyondBookingWindow(dateStr, null, maxAdvanceDays, now);
+  }
+
+  public static normalizeIsoDate(value: unknown): string | null {
+    const iso = String(value || '').trim().slice(0, 10);
+    return QueueService.parseIsoDate(iso) ? iso : null;
+  }
+
+  /**
+   * Last bookable calendar day. An explicit bookingOpenUntil wins.
+   * When it is empty, the legacy maxAdvanceDays window stays in force (default 30).
+   */
+  public static resolveBookingDeadline(bookingOpenUntil: unknown, maxAdvanceDays: unknown, now: Date = new Date()): string {
+    const explicit = QueueService.normalizeIsoDate(bookingOpenUntil);
+    if (explicit) return explicit;
+    return QueueService.addCalendarDays(
       QueueService.jerusalemTodayKey(now),
       QueueService.normalizeMaxAdvanceDays(maxAdvanceDays)
-    );
-    if (!lastAllowed) return true;
+    ) || QueueService.jerusalemTodayKey(now);
+  }
+
+  /** True when the calendar date is after the business booking window. */
+  public static isBeyondBookingWindow(
+    dateStr: string,
+    bookingOpenUntil: unknown,
+    maxAdvanceDays: unknown,
+    now: Date = new Date()
+  ): boolean {
+    const parts = QueueService.parseIsoDate(dateStr);
+    if (!parts) return true;
+    const lastAllowed = QueueService.resolveBookingDeadline(bookingOpenUntil, maxAdvanceDays, now);
     return QueueService.calendarKey(parts.year, parts.month, parts.day) > lastAllowed;
+  }
+
+  /** Shown to people. 24:00 is midnight at the end of the day and is drawn as 00:00. */
+  public static displayClock(timeStr: string): string {
+    const cleaned = String(timeStr || '').trim().replace(/[\u200e\u200f]/g, '');
+    if (cleaned === '24:00' || cleaned === '24:00:00') return '00:00';
+    return cleaned;
   }
 
   private static calendarKey(year: number, month: number, day: number): string {
@@ -203,7 +234,7 @@ export class QueueService {
       if (isAvailable) {
         const hourStr = String(Math.floor(currentTotal / 60)).padStart(2, '0');
         const minStr = String(currentTotal % 60).padStart(2, '0');
-        slots.push(`${hourStr}:${minStr}`);
+        slots.push(QueueService.displayClock(`${hourStr}:${minStr}`));
       }
 
       currentTotal += duration;
@@ -552,11 +583,15 @@ export class QueueService {
 
     const businessPolicy = await prisma.business.findUnique({
       where: { id: businessId },
-      select: { minAdvanceMinutes: true, maxAdvanceDays: true },
+      select: { minAdvanceMinutes: true, maxAdvanceDays: true, bookingOpenUntil: true },
     });
-    const maxAdvanceDays = QueueService.normalizeMaxAdvanceDays(businessPolicy?.maxAdvanceDays);
-    if (QueueService.isBeyondMaxAdvance(dateStr, maxAdvanceDays, now)) {
-      throw new Error(`TOO_FAR:${maxAdvanceDays}`);
+    const bookingDeadline = QueueService.resolveBookingDeadline(
+      businessPolicy?.bookingOpenUntil,
+      businessPolicy?.maxAdvanceDays,
+      now
+    );
+    if (QueueService.isBeyondBookingWindow(dateStr, businessPolicy?.bookingOpenUntil, businessPolicy?.maxAdvanceDays, now)) {
+      throw new Error(`TOO_FAR:${bookingDeadline}`);
     }
     const minAdvanceMinutes = Number(businessPolicy?.minAdvanceMinutes || 0);
     if (QueueService.isBeforeMinAdvance(dateStr, startTime, minAdvanceMinutes, now)) {

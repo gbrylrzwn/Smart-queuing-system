@@ -6,7 +6,14 @@ import { GoogleCalendarController } from '../Controllers/googleCalendarControlle
 type WaitlistRow = Awaited<ReturnType<typeof prisma.waitlist.findMany>>[number] & {
   client: { id: number; name: string; phone: string; email: string | null };
   service: { id: number; name: string };
-  business: { id: number; name: string; ownerId: number; muteNotifications?: boolean; minAdvanceMinutes?: number | null };
+  business: {
+    id: number;
+    name: string;
+    ownerId: number;
+    muteNotifications?: boolean;
+    minAdvanceMinutes?: number | null;
+    waitlistCutoffMinutes?: number | null;
+  };
 };
 
 const dateStamp = (value: Date) => {
@@ -65,10 +72,10 @@ export class WaitlistService {
       throw Object.assign(new Error('העסק לא נמצא.'), { status: 404 });
     }
 
-    const maxAdvanceDays = QueueService.normalizeMaxAdvanceDays(business.maxAdvanceDays);
-    if (QueueService.isBeyondMaxAdvance(dateStr, maxAdvanceDays)) {
+    const bookingDeadline = QueueService.resolveBookingDeadline(business.bookingOpenUntil, business.maxAdvanceDays);
+    if (QueueService.isBeyondBookingWindow(dateStr, business.bookingOpenUntil, business.maxAdvanceDays)) {
       throw Object.assign(
-        new Error(`ניתן להצטרף לרשימת ההמתנה עד ${maxAdvanceDays} ימים קדימה בלבד.`),
+        new Error(`ניתן להצטרף לרשימת ההמתנה עד ${QueueService.dottedFromIso(bookingDeadline)} בלבד.`),
         { status: 400 }
       );
     }
@@ -167,7 +174,7 @@ export class WaitlistService {
         }
 
         const dateStr = dateKeyFromDate(new Date(row.date));
-        const buffer = WaitlistService.leadBufferMinutes(typed.business?.minAdvanceMinutes);
+        const buffer = WaitlistService.leadBufferMinutes(typed.business);
         const deadlineSlot = await WaitlistService.lastPossibleSlot(typed, dateStr);
         const todayKey = QueueService.jerusalemTodayKey(now);
         const deadlineReached = deadlineSlot
@@ -210,8 +217,8 @@ export class WaitlistService {
     return booked;
   }
 
-  private static leadBufferMinutes(minAdvanceMinutes: number | null | undefined): number {
-    return Math.max(60, Number(minAdvanceMinutes || 0));
+  private static leadBufferMinutes(business?: { waitlistCutoffMinutes?: number | null; minAdvanceMinutes?: number | null } | null): number {
+    return Math.max(business?.waitlistCutoffMinutes ?? 60, business?.minAdvanceMinutes ?? 0);
   }
 
   private static async expireEntry(entry: WaitlistRow, message: string): Promise<void> {
@@ -264,7 +271,7 @@ export class WaitlistService {
     }
 
     const now = new Date();
-    const buffer = WaitlistService.leadBufferMinutes(entry.business?.minAdvanceMinutes);
+    const buffer = WaitlistService.leadBufferMinutes(entry.business);
     const futureSlots = slots.filter((slot) => {
       if (QueueService.isPastSlot(dateStr, slot, now)) return false;
       if (enforceLeadTime && QueueService.isBeforeMinAdvance(dateStr, slot, buffer, now)) return false;

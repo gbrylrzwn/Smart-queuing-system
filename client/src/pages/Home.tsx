@@ -14,6 +14,22 @@ const idsFromFavoriteRecords = (favorites: unknown): number[] => {
     .filter((id: number) => Number.isFinite(id));
 };
 
+const displayClock = (value?: string) => (String(value || '').trim() === '24:00' ? '00:00' : String(value || ''));
+
+/** 24:00 is drawn as 00:00, but the appointment still ends at 1440 minutes (midnight). */
+const appointmentStillRunning = (app: { date: string | Date; endTime?: string | null }, now: Date) => {
+  const appEnd = new Date(app.date);
+  const raw = String(app.endTime || '23:59').trim();
+  const shown = displayClock(raw);
+  if (raw === '24:00' || raw === '00:00' || raw === '0:00') {
+    appEnd.setHours(24, 0, 0, 0);
+    return appEnd > now;
+  }
+  const [endH, endM] = shown.split(':').map(Number);
+  appEnd.setHours(Number.isFinite(endH) ? endH : 23, Number.isFinite(endM) ? endM : 59, 0, 0);
+  return appEnd > now;
+};
+
 const savedRole = (): string | null => {
   try {
     return JSON.parse(localStorage.getItem('user') || 'null')?.role ?? null;
@@ -280,10 +296,7 @@ const Home: React.FC = () => {
           const now = new Date();
           const activeCount = allOrders.filter((app) => {
             if (app.status !== 'CONFIRMED' && app.status !== 'PENDING') return false;
-            const appEnd = new Date(app.date);
-            const [endH, endM] = (app.endTime || '23:59').split(':').map(Number);
-            appEnd.setHours(endH, endM, 0, 0);
-            return appEnd > now;
+            return appointmentStillRunning(app, now);
           }).length;
           setActiveAppointmentsCount(activeCount);
         }
@@ -312,10 +325,7 @@ const Home: React.FC = () => {
         const now = new Date();
         const activeCount = allOrders.filter((app) => {
           if (app.status !== 'CONFIRMED' && app.status !== 'PENDING') return false;
-          const appEnd = new Date(app.date);
-          const [endH, endM] = (app.endTime || '23:59').split(':').map(Number);
-          appEnd.setHours(endH, endM, 0, 0);
-          return appEnd > now;
+          return appointmentStillRunning(app, now);
         }).length;
         setActiveAppointmentsCount(activeCount);
       } catch {

@@ -72,6 +72,8 @@ export interface Business {
   reminderLeadHours?: number;
   minAdvanceMinutes?: number;
   maxAdvanceDays?: number;
+  bookingOpenUntil?: string | null;
+  waitlistCutoffMinutes?: number;
   smartBiEnabled?: boolean;
 }
 
