@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
+import { showToast } from '../components/common/GlobalAlertModal';
 
 const UserProfile: React.FC = () => {
   const { user, updateUser, logout } = useAuth();
@@ -32,7 +33,7 @@ const UserProfile: React.FC = () => {
       await axiosClient.delete('/business/delete-my-business');
       window.location.href = '/dashboard';
     } catch (err: any) {
-      alert(err.response?.data?.error || 'נכשלנו בביטול רישום העסק. אנא נסה שנית.');
+      showToast(err.response?.data?.error || 'נכשלנו בביטול רישום העסק. אנא נסה שנית.');
     } finally {
       setCancelingBusiness(false);
     }

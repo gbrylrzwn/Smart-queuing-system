@@ -4,6 +4,7 @@ import axiosClient from '../api/axiosClient';
 import { Business, BusinessCategory } from '../types';
 import Navbar from '../components/layout/Navbar';
 import { forgetCachedBusiness, readFavoriteIds, writeCachedFavoriteIds } from '../utils/favoriteCache';
+import { showToast } from '../components/common/GlobalAlertModal';
 
 const normalizeFavoriteBusinesses = (payload: { favorites?: unknown } | null | undefined): Business[] => {
   const raw = payload?.favorites;
@@ -70,7 +71,7 @@ const Favorites: React.FC = () => {
       const response = await axiosClient.delete(`/business/${removedId}/favorite`);
       const returnedIds = readFavoriteIds(response.data);
       if (returnedIds?.includes(removedId)) {
-        alert('נכשלנו בהסרת העסק מהמועדפים.');
+        showToast('נכשלנו בהסרת העסק מהמועדפים.');
         return;
       }
       const returnedBusinesses = Array.isArray(response.data?.favorites)
@@ -86,7 +87,7 @@ const Favorites: React.FC = () => {
       writeCachedFavoriteIds(nextIds);
       setBusinessToRemove(null);
     } catch (err) {
-      alert('נכשלנו בהסרת העסק מהמועדפים.');
+      showToast('נכשלנו בהסרת העסק מהמועדפים.');
     }
   };
 

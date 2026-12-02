@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import Navbar from '../components/layout/Navbar';
 import axiosClient from '../api/axiosClient';
 import { SmartQueueLogo } from '../components/common/SmartQueueLogo';
+import { showToast } from '../components/common/GlobalAlertModal';
 
 interface InvoiceItem {
   id: number;
@@ -48,7 +49,7 @@ const BusinessInvoices: React.FC = () => {
       setInvoices(res.data.invoices || []);
       setPaidAppointments(res.data.paidAppointments || []);
     } catch (err: any) {
-      alert(err.response?.data?.error || 'נכשלנו בטעינת נתוני החשבוניות.');
+      showToast(err.response?.data?.error || 'נכשלנו בטעינת נתוני החשבוניות.');
     } finally {
       setLoading(false);
     }
@@ -96,7 +97,7 @@ const BusinessInvoices: React.FC = () => {
         setPreviewInvoice(res.data.invoice);
       }
     } catch (err: any) {
-      alert(err.response?.data?.error || 'נכשלנו בהפקת החשבונית.');
+      showToast(err.response?.data?.error || 'נכשלנו בהפקת החשבונית.');
     } finally {
       setSubmitting(false);
     }

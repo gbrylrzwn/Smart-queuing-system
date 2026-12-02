@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import axiosClient from '../../api/axiosClient';
+import { showToast } from '../common/GlobalAlertModal';
 
 interface ClientProfileModalProps {
   businessId: number;
@@ -33,7 +34,7 @@ const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
       const res = await axiosClient.get(`/crm/business/${businessId}/client/${clientId}`);
       setData(res.data);
     } catch (err: any) {
-      alert(err.response?.data?.error || 'נכשלנו בטעינת תיק הלקוח.');
+      showToast(err.response?.data?.error || 'נכשלנו בטעינת תיק הלקוח.');
       onClose();
     } finally {
       setLoading(false);
@@ -55,7 +56,7 @@ const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
         });
       } else {
         if (!customTitle.trim() || Number(customSessions) < 1) {
-          alert('יש להזין שם כרטיסייה וכמות טיפולים תקינה.');
+          showToast('יש להזין שם כרטיסייה וכמות טיפולים תקינה.');
           return;
         }
         await axiosClient.post('/crm/packages/assign', {
@@ -74,7 +75,7 @@ const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
       setCustomValidityDays('');
       await fetchClientFile();
     } catch (err: any) {
-      alert(err.response?.data?.error || 'נכשלנו בהנפקת הכרטיסייה.');
+      showToast(err.response?.data?.error || 'נכשלנו בהנפקת הכרטיסייה.');
     } finally {
       setAssigningPkg(false);
     }
@@ -93,7 +94,7 @@ const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
       setNewNote('');
       await fetchClientFile();
     } catch (err: any) {
-      alert(err.response?.data?.error || 'נכשלנו בשמירת ההערה.');
+      showToast(err.response?.data?.error || 'נכשלנו בשמירת ההערה.');
     } finally {
       setSavingNote(false);
     }
@@ -104,7 +105,7 @@ const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
       await axiosClient.delete(`/crm/notes/${noteId}`);
       await fetchClientFile();
     } catch {
-      alert('נכשלנו במחיקת ההערה.');
+      showToast('נכשלנו במחיקת ההערה.');
     }
   };
 

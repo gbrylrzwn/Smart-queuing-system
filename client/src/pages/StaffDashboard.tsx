@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import axiosClient from '../api/axiosClient';
 import Navbar from '../components/layout/Navbar';
 import { hebrewDayInfo, hebrewMonthHeading, loadCalendarSystem, saveCalendarSystem, CalendarSystem } from '../utils/hebrewCalendar';
+import { showToast } from '../components/common/GlobalAlertModal';
 
 const DAY_LABELS = ['יום ראשון', 'יום שני', 'יום שלישי', 'יום רביעי', 'יום חמישי', 'יום שישי', 'שבת'];
 const SCHEDULE_DAY_NAMES = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
@@ -68,6 +69,52 @@ const validateStaffSchedule = (
   return null;
 };
 
+const minutesToClock = (totalMinutes: number): string => {
+  if (totalMinutes >= 1440) return '00:00';
+  const safe = Math.max(0, Math.min(1439, Math.round(totalMinutes)));
+  return `${String(Math.floor(safe / 60)).padStart(2, '0')}:${String(safe % 60).padStart(2, '0')}`;
+};
+
+const clampStaffSchedule = (
+  workingHours: Array<{ day: number; isOpen?: boolean; openTime?: string; closeTime?: string }>,
+  breaks: Array<{ day: number; startTime?: string; endTime?: string }>,
+  businessHours: Array<{ day: number; isOpen?: boolean; openTime?: string; closeTime?: string }>
+) => {
+  const nextHours = workingHours.map((hours) => {
+    if (!hours?.isOpen) return { ...hours };
+    const dayNum = Number(hours.day);
+    const businessDay = businessHours.find((item) => Number(item.day) === dayNum);
+    if (!businessDay || !businessDay.isOpen) return { ...hours, isOpen: false };
+    const bizOpen = clockToMinutes(String(businessDay.openTime || ''));
+    const bizClose = clockToMinutes(String(businessDay.closeTime || ''), true);
+    if (Number.isNaN(bizOpen) || Number.isNaN(bizClose) || bizOpen >= bizClose) return { ...hours, isOpen: false };
+    let openMin = clockToMinutes(String(hours.openTime || ''));
+    let closeMin = clockToMinutes(String(hours.closeTime || ''), true);
+    if (Number.isNaN(openMin)) openMin = bizOpen;
+    if (Number.isNaN(closeMin)) closeMin = bizClose;
+    if (openMin < bizOpen) openMin = bizOpen;
+    if (closeMin > bizClose) closeMin = bizClose;
+    if (openMin >= closeMin) return { ...hours, isOpen: false };
+    return { ...hours, isOpen: true, openTime: minutesToClock(openMin), closeTime: minutesToClock(closeMin) };
+  });
+
+  const nextBreaks = breaks.flatMap((brk) => {
+    const staffDay = nextHours.find((item) => Number(item.day) === Number(brk.day));
+    if (!staffDay?.isOpen) return [];
+    const shiftOpen = clockToMinutes(String(staffDay.openTime || ''));
+    const shiftClose = clockToMinutes(String(staffDay.closeTime || ''), true);
+    let start = clockToMinutes(String(brk.startTime || ''));
+    let end = clockToMinutes(String(brk.endTime || ''), true);
+    if (Number.isNaN(shiftOpen) || Number.isNaN(shiftClose) || Number.isNaN(start) || Number.isNaN(end)) return [];
+    if (start < shiftOpen) start = shiftOpen;
+    if (end > shiftClose) end = shiftClose;
+    if (start >= end) return [];
+    return [{ ...brk, startTime: minutesToClock(start), endTime: minutesToClock(end) }];
+  });
+
+  return { workingHours: nextHours, breaks: nextBreaks };
+};
+
 const toDateKey = (value: string | Date) => {
   const parsed = new Date(value);
   return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
@@ -106,7 +153,7 @@ const StaffDashboard: React.FC = () => {
 
       const bizHours = profile?.business?.workingHours || [];
       const existingStaffHours = profile?.workingHours || [];
-      setStaffHours(Array.from({ length: 7 }, (_, day) => {
+      const seededHours = Array.from({ length: 7 }, (_, day) => {
         const bizDay = bizHours.find((hours: any) => hours.day === day);
         const staffDay = existingStaffHours.find((hours: any) => hours.day === day);
         if (!bizDay || !bizDay.isOpen) {
@@ -118,10 +165,12 @@ const StaffDashboard: React.FC = () => {
           openTime: staffDay ? staffDay.openTime : bizDay.openTime,
           closeTime: staffDay ? staffDay.closeTime : bizDay.closeTime,
         };
-      }));
-      setStaffBreaks(profile?.breaks ? [...profile.breaks] : []);
+      });
+      const clamped = clampStaffSchedule(seededHours, profile?.breaks ? [...profile.breaks] : [], bizHours);
+      setStaffHours(clamped.workingHours);
+      setStaffBreaks(clamped.breaks);
     } catch (err: any) {
-      alert(err.response?.data?.error || 'שגיאה בטעינת יומן העובד.');
+      showToast(err.response?.data?.error || 'שגיאה בטעינת יומן העובד.');
     } finally {
       setLoading(false);
     }
@@ -136,7 +185,7 @@ const StaffDashboard: React.FC = () => {
     const breaksToSave = staffBreaks.filter((brk) => openDays.has(Number(brk.day)));
     const scheduleError = validateStaffSchedule(staffHours, breaksToSave, staff?.business?.workingHours || []);
     if (scheduleError) {
-      alert(scheduleError);
+      showToast(scheduleError);
       return;
     }
     try {
@@ -145,10 +194,10 @@ const StaffDashboard: React.FC = () => {
         workingHours: staffHours,
         breaks: breaksToSave,
       });
-      alert('המשמרות וההפסקות נשמרו וסונכרנו ליומן הלקוחות.');
+      showToast('המשמרות וההפסקות נשמרו וסונכרנו ליומן הלקוחות.');
       await loadDashboard();
     } catch (err: any) {
-      alert(err.response?.data?.error || 'נכשלנו בשמירת המשמרות.');
+      showToast(err.response?.data?.error || 'נכשלנו בשמירת המשמרות.');
     } finally {
       setSavingSchedule(false);
     }

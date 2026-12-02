@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import axiosClient from '../../api/axiosClient';
 import { useAuth } from '../../context/AuthContext';
+import { showToast } from './GlobalAlertModal';
 
 interface ChatMessage {
   sender: 'USER' | 'ASSISTANT';
@@ -202,7 +203,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
                           type="button"
                           onClick={() => {
                             navigator.clipboard?.writeText(msg.text);
-                            alert('התשובה הועתקה ללוח!');
+                            showToast('התשובה הועתקה ללוח!');
                           }}
                           className="text-[10px] font-bold text-slate-400 hover:text-blue-600 cursor-pointer"
                         >

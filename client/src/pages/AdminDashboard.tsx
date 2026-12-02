@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
+import { showToast } from '../components/common/GlobalAlertModal';
 
 const AdminDashboard: React.FC = () => {
     const { user } = useAuth();
@@ -76,7 +77,7 @@ const AdminDashboard: React.FC = () => {
 
 
         } catch (err: any) {
-            alert(err.response?.data?.error || 'אין לך הרשאה לצפות במסך זה.');
+            showToast(err.response?.data?.error || 'אין לך הרשאה לצפות במסך זה.');
             navigate('/');
         } finally {
             setLoading(false);
@@ -105,9 +106,9 @@ const AdminDashboard: React.FC = () => {
             if (selectedSubBiz && selectedSubBiz.id === businessId && res.data?.business) {
                 setSelectedSubBiz(res.data.business);
             }
-            alert('הגדרות המנוי והתעריף עודכנו בהצלחה.');
+            showToast('הגדרות המנוי והתעריף עודכנו בהצלחה.');
         } catch (err: any) {
-            alert(err.response?.data?.error || 'נכשלנו בעדכון הגדרות המנוי.');
+            showToast(err.response?.data?.error || 'נכשלנו בעדכון הגדרות המנוי.');
         } finally {
             setUpdatingId(null);
         }
@@ -118,9 +119,9 @@ const AdminDashboard: React.FC = () => {
         try {
             setSavingSettings(true);
             await axiosClient.put('/admin/settings', { supportPhone });
-            alert('מספר הוואטסאפ לתמיכה ושדרוג מנויים נשמר בהצלחה!');
+            showToast('מספר הוואטסאפ לתמיכה ושדרוג מנויים נשמר בהצלחה!');
         } catch (err: any) {
-            alert(err.response?.data?.error || 'נכשלנו בשמירת מספר הטלפון.');
+            showToast(err.response?.data?.error || 'נכשלנו בשמירת מספר הטלפון.');
         } finally {
             setSavingSettings(false);
         }
@@ -131,13 +132,13 @@ const AdminDashboard: React.FC = () => {
             const nextState = !launchFreezeMode;
             await axiosClient.put('/admin/settings', { launchFreezeMode: nextState });
             setLaunchFreezeMode(nextState);
-            alert(
+            showToast(
                 nextState
                     ? 'מצב הקפאת השקה הופעל: לקוחות רואים מסך "עולה בקרוב", בעוד שבעלי עסקים יכולים להירשם.'
                     : 'המערכת נפתחה כעת לקהל הלקוחות הרחב!'
             );
         } catch (err: any) {
-            alert(err.response?.data?.error || 'נכשלנו בעדכון מצב ההשקה.');
+            showToast(err.response?.data?.error || 'נכשלנו בעדכון מצב ההשקה.');
         } finally {
             setSavingSettings(false);
         }
@@ -146,7 +147,7 @@ const AdminDashboard: React.FC = () => {
     const handleSaveCustomFee = async (businessId: number) => {
         const parsedFee = Number(feeEdits[businessId]);
         if (isNaN(parsedFee) || parsedFee < 0) {
-            alert('יש להזין תעריף חודשי תקין (0 ומעלה).');
+            showToast('יש להזין תעריף חודשי תקין (0 ומעלה).');
             return;
         }
         await handleUpdateSubscription(businessId, { monthlyFee: parsedFee });
@@ -162,7 +163,7 @@ const AdminDashboard: React.FC = () => {
                     defaultBusinessStatus,
                     defaultTrialDays: days,
                 });
-                alert('מדיניות ברירת המחדל לעסקים חדשים שנרשמים נשמרה בהצלחה!');
+                showToast('מדיניות ברירת המחדל לעסקים חדשים שנרשמים נשמרה בהצלחה!');
             } else {
                 const targetId = Number(policyTargetBizId);
                 const trialEndsAt =
@@ -176,7 +177,7 @@ const AdminDashboard: React.FC = () => {
                 });
             }
         } catch (err: any) {
-            alert(err.response?.data?.error || 'נכשלנו בעדכון המדיניות.');
+            showToast(err.response?.data?.error || 'נכשלנו בעדכון המדיניות.');
         } finally {
             setSavingSettings(false);
         }
@@ -188,9 +189,9 @@ const AdminDashboard: React.FC = () => {
             const nextState = !maintenanceMode;
             await axiosClient.put('/admin/settings', { maintenanceMode: nextState });
             setMaintenanceMode(nextState);
-            alert(nextState ? 'המערכת הועברה למצב תחזוקה והוקפאה למשתמשים.' : 'מצב התחזוקה כובה והמערכת חזרה לפעילות מלאה!');
+            showToast(nextState ? 'המערכת הועברה למצב תחזוקה והוקפאה למשתמשים.' : 'מצב התחזוקה כובה והמערכת חזרה לפעילות מלאה!');
         } catch (err: any) {
-            alert(err.response?.data?.error || 'נכשלנו בעדכון מצב התחזוקה.');
+            showToast(err.response?.data?.error || 'נכשלנו בעדכון מצב התחזוקה.');
         } finally {
             setSavingSettings(false);
         }

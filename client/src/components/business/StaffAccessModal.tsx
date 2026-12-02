@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import axiosClient from '../../api/axiosClient';
+import { showToast } from '../common/GlobalAlertModal';
 
 interface StaffAccessModalProps {
   staff: { id: number; name: string; userId?: number | null };
@@ -28,11 +29,11 @@ const StaffAccessModal: React.FC<StaffAccessModalProps> = ({
         email: email.trim() || null,
         password,
       });
-      alert(`פרטי הגישה של ${staff.name} נשמרו בהצלחה!`);
+      showToast(`פרטי הגישה של ${staff.name} נשמרו בהצלחה!`);
       onUpdated();
       onClose();
     } catch (err: any) {
-      alert(err.response?.data?.error || 'שגיאה בהנפקת גישה לעובד.');
+      showToast(err.response?.data?.error || 'שגיאה בהנפקת גישה לעובד.');
     } finally {
       setSaving(false);
     }
@@ -42,11 +43,11 @@ const StaffAccessModal: React.FC<StaffAccessModalProps> = ({
     try {
       setSaving(true);
       await axiosClient.delete(`/staff/revoke/${staff.id}`);
-      alert(`גישת הכניסה של ${staff.name} בוטלה.`);
+      showToast(`גישת הכניסה של ${staff.name} בוטלה.`);
       onUpdated();
       onClose();
     } catch (err: any) {
-      alert(err.response?.data?.error || 'שגיאה בביטול הגישה.');
+      showToast(err.response?.data?.error || 'שגיאה בביטול הגישה.');
     } finally {
       setSaving(false);
     }

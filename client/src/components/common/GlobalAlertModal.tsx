@@ -16,6 +16,12 @@ interface ConfirmState {
   resolve?: (value: boolean) => void;
 }
 
+export const showToast = (message?: unknown): void => {
+  const text = message == null ? '' : String(message);
+  if (!text.trim()) return;
+  window.dispatchEvent(new CustomEvent('smartqueue-alert', { detail: text }));
+};
+
 export const showConfirm = (options: {
   title?: string;
   message: string;

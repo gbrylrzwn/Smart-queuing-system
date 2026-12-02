@@ -3,6 +3,13 @@ import nodemailer from 'nodemailer';
 import prisma from '../Config/db';
 import { QueueService } from './queueService';
 
+type NoticeSchedule = {
+  id: number;
+  name: string;
+  owned?: boolean;
+  workingHours: Array<{ day: number; isOpen: boolean; openTime: string; closeTime: string }>;
+};
+
 export class NotificationService {
   /**
    * שליחת הודעת SMS אמיתית לסמארטפון של הלקוח ומחזירה true רק אם הספק אישר שליחה
@@ -181,7 +188,8 @@ export class NotificationService {
   }
   /**
    * מוחק התראות ותזכורות שמועד התור שלהן כבר עבר.
-   * הודעה בלי תאריך/שעת תור נשארת — לא מוחקים התראות כלליות.
+   * הודעה עם תאריך בלי שעת תור (למשל רשימת המתנה) פגה בשעת סגירת העסק באותו יום לפי Asia/Jerusalem,
+   * או בסוף היום אם העסק סגור. הודעה בלי תאריך נשארת.
    */
   public static async purgeExpiredNotifications(userId?: number): Promise<number> {
     const rows = await prisma.notification.findMany({
@@ -191,9 +199,17 @@ export class NotificationService {
 
     const now = new Date();
     const expired = new Set<number>();
+    const scheduleMap = await NotificationService.businessesForNoticeExpiry(
+      Array.from(new Set(rows.map((row) => row.userId)))
+    );
 
     for (const row of rows) {
-      const when = NotificationService.appointmentMomentFromText(row.title, row.message, now);
+      const when = NotificationService.appointmentMomentFromText(
+        row.title,
+        row.message,
+        now,
+        scheduleMap.get(row.userId) || []
+      );
       if (when && when.getTime() <= now.getTime()) {
         expired.add(row.id);
         continue;
@@ -286,7 +302,87 @@ export class NotificationService {
     return when.getTime() <= now.getTime();
   }
 
-  private static appointmentMomentFromText(title: string, message: string, now: Date): Date | null {
+  public static async noticeSchedulesForUser(userId: number): Promise<NoticeSchedule[]> {
+    const map = await NotificationService.businessesForNoticeExpiry([userId]);
+    return map.get(userId) || [];
+  }
+
+  private static async businessesForNoticeExpiry(userIds: number[]): Promise<Map<number, NoticeSchedule[]>> {
+    const map = new Map<number, NoticeSchedule[]>();
+    const ids = Array.from(new Set(userIds.filter((id) => Number.isFinite(id))));
+    if (ids.length === 0) return map;
+
+    const hoursSelect = { day: true, isOpen: true, openTime: true, closeTime: true } as const;
+    const add = (userId: number, business: { id: number; name: string; workingHours: NoticeSchedule['workingHours'] } | null | undefined, owned: boolean) => {
+      if (!userId || !business) return;
+      const list = map.get(userId) || [];
+      const existing = list.find((item) => item.id === business.id);
+      if (existing) {
+        if (owned) existing.owned = true;
+        map.set(userId, list);
+        return;
+      }
+      list.push({
+        id: business.id,
+        name: business.name,
+        owned,
+        workingHours: business.workingHours || [],
+      });
+      map.set(userId, list);
+    };
+
+    const owned = await prisma.business.findMany({
+      where: { ownerId: { in: ids } },
+      select: { id: true, name: true, ownerId: true, workingHours: { select: hoursSelect } },
+    });
+    for (const business of owned) add(business.ownerId, business, true);
+
+    const waits = await prisma.waitlist.findMany({
+      where: { clientId: { in: ids } },
+      select: {
+        clientId: true,
+        business: { select: { id: true, name: true, workingHours: { select: hoursSelect } } },
+      },
+    });
+    for (const row of waits) add(row.clientId, row.business, false);
+
+    const since = new Date(Date.now() - 45 * 24 * 60 * 60 * 1000);
+    const appointments = await prisma.appointment.findMany({
+      where: { clientId: { in: ids }, date: { gte: since } },
+      select: {
+        clientId: true,
+        business: { select: { id: true, name: true, workingHours: { select: hoursSelect } } },
+      },
+    });
+    for (const row of appointments) add(row.clientId, row.business, false);
+
+    return map;
+  }
+
+  private static closingMinutesForDate(
+    text: string,
+    year: number,
+    monthIndex: number,
+    day: number,
+    schedules: NoticeSchedule[]
+  ): number | null {
+    if (!schedules.length) return null;
+    const weekday = QueueService.weekdayIndex(year, monthIndex + 1, day);
+    const named = schedules.filter((item) => item.name && text.includes(item.name));
+    const owned = schedules.filter((item) => item.owned);
+    const pool = named.length > 0 ? named : (owned.length > 0 ? owned : schedules);
+    const closes: number[] = [];
+    for (const business of pool) {
+      const hours = (business.workingHours || []).find((item) => Number(item.day) === weekday);
+      if (!hours?.isOpen) continue;
+      const close = QueueService.clockToMinutes(String(hours.closeTime || ''), true);
+      if (!Number.isNaN(close)) closes.push(close);
+    }
+    if (closes.length > 0) return Math.max(...closes);
+    return 1440;
+  }
+
+  private static appointmentMomentFromText(title: string, message: string, now: Date, schedules: NoticeSchedule[] = []): Date | null {
     const text = `${title || ''} ${message || ''}`
       .replace(/[\u200e\u200f\u202a-\u202e]/g, '')
       .replace(/[\u2024\uFF0E]/g, '.');
@@ -339,16 +435,24 @@ export class NotificationService {
     if (year === null || month === null || day === null) return null;
     if (month < 0 || month > 11 || day < 1 || day > 31) return null;
 
-    const hour = timeMatch ? Number(timeMatch[1]) : 23;
-    const minute = timeMatch ? Number(timeMatch[2]) : 59;
+    let hour = timeMatch ? Number(timeMatch[1]) : 23;
+    let minute = timeMatch ? Number(timeMatch[2]) : 59;
+    let expiresAtEndOfDay = !timeMatch;
+    if (!timeMatch) {
+      const closeMinutes = NotificationService.closingMinutesForDate(text, year, month, day, schedules);
+      if (closeMinutes != null && closeMinutes < 1440) {
+        hour = Math.floor(closeMinutes / 60);
+        minute = closeMinutes % 60;
+        expiresAtEndOfDay = false;
+      }
+    }
     if (hour > 23 || minute > 59) return null;
 
     if (month === 1 && day > 29) return null;
     if ([3, 5, 8, 10].includes(month) && day > 30) return null;
 
-    const second = timeMatch ? 0 : 59;
     const moment = QueueService.zonedWallTime(year, month + 1, day, hour, minute);
-    if (second > 0) moment.setTime(moment.getTime() + (second * 1000) + 999);
+    if (expiresAtEndOfDay) moment.setTime(moment.getTime() + (59 * 1000) + 999);
     if (Number.isNaN(moment.getTime())) return null;
     if (QueueService.jerusalemDateKey(moment) !== `${String(year).padStart(4, '0')}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`) {
       return null;

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
-import { showConfirm } from '../components/common/GlobalAlertModal';
+import { showConfirm, showToast } from '../components/common/GlobalAlertModal';
 
 const BusinessHome: React.FC = () => {
     const navigate = useNavigate();
@@ -70,10 +70,10 @@ const BusinessHome: React.FC = () => {
 
         try {
             await axiosClient.put(`/appointments/${appId}/mark-as-paid`);
-            alert('התשלום נקלט בהצלחה והתווסף למרכז הפיננסי!');
+            showToast('התשלום נקלט בהצלחה והתווסף למרכז הפיננסי!');
             fetchBusinessHomeData(); // ריענון דינמי מיידי של המסך
         } catch (err) {
-            alert('נכשלנו בעדכון התשלום בשרת.');
+            showToast('נכשלנו בעדכון התשלום בשרת.');
         }
     };
 

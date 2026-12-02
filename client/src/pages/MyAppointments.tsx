@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import Navbar from '../components/layout/Navbar';
-import { showConfirm } from '../components/common/GlobalAlertModal';
+import { showConfirm, showToast } from '../components/common/GlobalAlertModal';
 
 const MyAppointments: React.FC = () => {
   const navigate = useNavigate();
@@ -44,9 +44,9 @@ const MyAppointments: React.FC = () => {
       await axiosClient.put(`/appointments/${appToCancel.id}/cancel`);
       setAppointments((prev) => prev.filter((item) => item.id !== appToCancel.id));
       setAppToCancel(null);
-      alert('התור בוטל בהצלחה והמשבצת שוחררה במערכת.');
+      showToast('התור בוטל בהצלחה והמשבצת שוחררה במערכת.');
     } catch (err: any) {
-      alert(err.response?.data?.error || 'נכשלנו בביטול התור.');
+      showToast(err.response?.data?.error || 'נכשלנו בביטול התור.');
     } finally {
       setActionLoading(false);
     }
@@ -70,9 +70,9 @@ const MyAppointments: React.FC = () => {
       setActionLoading(true);
       await axiosClient.delete('/appointments/my-history');
       setAppointments((prev) => prev.filter((item) => !isHistoryAppointment(item)));
-      alert('היסטוריית התורים נמחקה בהצלחה.');
+      showToast('היסטוריית התורים נמחקה בהצלחה.');
     } catch (err: any) {
-      alert(err.response?.data?.error || 'לא הצלחנו לנקות את היסטוריית התורים.');
+      showToast(err.response?.data?.error || 'לא הצלחנו לנקות את היסטוריית התורים.');
     } finally {
       setActionLoading(false);
     }

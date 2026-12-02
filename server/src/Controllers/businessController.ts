@@ -514,6 +514,111 @@ export class BusinessController {
     }
   }
 
+  private static minutesToClock(totalMinutes: number): string {
+    if (totalMinutes >= 1440) return '00:00';
+    const safe = Math.max(0, Math.min(1439, Math.round(totalMinutes)));
+    return `${String(Math.floor(safe / 60)).padStart(2, '0')}:${String(safe % 60).padStart(2, '0')}`;
+  }
+
+  /**
+   * מצמצם משמרות והפסקות של כל אנשי הצוות אל תוך שעות העסק החדשות.
+   * 00:00 כשעת סיום נחשב ל-1440 (סוף היום). משמרת ביום סגור, או משמרת שאורכה 0 אחרי הכיווץ, נכבית.
+   */
+  private static async clampStaffSchedulesToBusinessHours(
+    tx: {
+      staff: { findMany: (args: any) => Promise<any[]> };
+      staffWorkingHours: { update: (args: any) => Promise<any> };
+      staffBreak: { update: (args: any) => Promise<any>; delete: (args: any) => Promise<any> };
+    },
+    businessId: number,
+    workingHours: Array<{ day: number; isOpen?: boolean; openTime?: string; closeTime?: string }>
+  ): Promise<void> {
+    const staffMembers = await tx.staff.findMany({
+      where: { businessId },
+      include: { workingHours: true, breaks: true },
+    });
+
+    for (const member of staffMembers) {
+      const openWindows = new Map<number, { open: number; close: number }>();
+
+      for (const shift of member.workingHours || []) {
+        const dayNum = Number(shift.day);
+        if (!shift.isOpen) continue;
+
+        const businessDay = workingHours.find((hours) => Number(hours.day) === dayNum);
+        const deactivate = async () => {
+          await tx.staffWorkingHours.update({
+            where: { id: shift.id },
+            data: { isOpen: false },
+          });
+        };
+
+        if (!businessDay || !businessDay.isOpen) {
+          await deactivate();
+          continue;
+        }
+
+        const bizOpen = QueueService.clockToMinutes(String(businessDay.openTime || ''));
+        const bizClose = QueueService.clockToMinutes(String(businessDay.closeTime || ''), true);
+        if (Number.isNaN(bizOpen) || Number.isNaN(bizClose) || bizOpen >= bizClose) {
+          await deactivate();
+          continue;
+        }
+
+        let openMin = QueueService.clockToMinutes(String(shift.openTime || ''));
+        let closeMin = QueueService.clockToMinutes(String(shift.closeTime || ''), true);
+        if (Number.isNaN(openMin)) openMin = bizOpen;
+        if (Number.isNaN(closeMin)) closeMin = bizClose;
+        if (openMin < bizOpen) openMin = bizOpen;
+        if (closeMin > bizClose) closeMin = bizClose;
+
+        if (openMin >= closeMin) {
+          await deactivate();
+          continue;
+        }
+
+        openWindows.set(dayNum, { open: openMin, close: closeMin });
+        await tx.staffWorkingHours.update({
+          where: { id: shift.id },
+          data: {
+            isOpen: true,
+            openTime: BusinessController.minutesToClock(openMin),
+            closeTime: BusinessController.minutesToClock(closeMin),
+          },
+        });
+      }
+
+      for (const brk of member.breaks || []) {
+        const window = openWindows.get(Number(brk.day));
+        if (!window) {
+          await tx.staffBreak.delete({ where: { id: brk.id } });
+          continue;
+        }
+
+        let start = QueueService.clockToMinutes(String(brk.startTime || ''));
+        let end = QueueService.clockToMinutes(String(brk.endTime || ''), true);
+        if (Number.isNaN(start) || Number.isNaN(end)) {
+          await tx.staffBreak.delete({ where: { id: brk.id } });
+          continue;
+        }
+        if (start < window.open) start = window.open;
+        if (end > window.close) end = window.close;
+        if (start >= end) {
+          await tx.staffBreak.delete({ where: { id: brk.id } });
+          continue;
+        }
+
+        await tx.staffBreak.update({
+          where: { id: brk.id },
+          data: {
+            startTime: BusinessController.minutesToClock(start),
+            endTime: BusinessController.minutesToClock(end),
+          },
+        });
+      }
+    }
+  }
+
   /**
 * 9. עדכון מערך שעות הפעילות והאילוצים של העסק
 * PUT /api/business/:id/working-hours
@@ -550,7 +655,7 @@ export class BusinessController {
         }
       }
 
-      // עדכון בתוך טרנזקציה: מחיקת השעות הישנות והזרקת החדשות
+      // עדכון בתוך טרנזקציה: מחיקת השעות הישנות, הזרקת החדשות, וכיווץ משמרות העובדים לטווח החדש
       await prisma.$transaction(async (tx) => {
         await tx.workingHours.deleteMany({ where: { businessId } });
 
@@ -567,6 +672,8 @@ export class BusinessController {
             }
           });
         }
+
+        await BusinessController.clampStaffSchedulesToBusinessHours(tx, businessId, workingHours);
       });
 
       AvailabilityCache.invalidate(businessId);
@@ -1167,13 +1274,16 @@ export class BusinessController {
 
       await NotificationService.purgeExpiredNotifications(userId);
 
-      const notifications = await prisma.notification.findMany({
-        where: { userId },
-        orderBy: { createdAt: 'desc' },
-        take: 30,
-      });
+      const [notifications, schedules] = await Promise.all([
+        prisma.notification.findMany({
+          where: { userId },
+          orderBy: { createdAt: 'desc' },
+          take: 30,
+        }),
+        NotificationService.noticeSchedulesForUser(userId),
+      ]);
 
-      res.status(200).json({ notifications });
+      res.status(200).json({ notifications, schedules });
     } catch (error) {
       next(error);
     }

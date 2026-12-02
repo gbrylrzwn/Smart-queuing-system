@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import axiosClient from '../../api/axiosClient';
+import { showToast } from '../common/GlobalAlertModal';
 
 interface SmartBiPanelProps {
   myBusiness: any;
@@ -64,7 +65,7 @@ const SmartBiPanel: React.FC<SmartBiPanelProps> = ({
       setEnabled(enabled);
       setMaxNoShows(maxNoShows);
       setDiscountPercent(discountPercent);
-      alert('נכשלנו בשמירת הגדרות הבינה העסקית.');
+      showToast('נכשלנו בשמירת הגדרות הבינה העסקית.');
     } finally {
       setSavingSettings(false);
     }
@@ -88,9 +89,9 @@ const SmartBiPanel: React.FC<SmartBiPanelProps> = ({
         email: client.email,
         message,
       });
-      alert(res.data?.message || 'ההצעה נשלחה בהצלחה!');
+      showToast(res.data?.message || 'ההצעה נשלחה בהצלחה!');
     } catch (err: any) {
-      alert(err.response?.data?.error || 'נכשלנו בשליחת ההודעה.');
+      showToast(err.response?.data?.error || 'נכשלנו בשליחת ההודעה.');
     } finally {
       setSendingToId(null);
     }

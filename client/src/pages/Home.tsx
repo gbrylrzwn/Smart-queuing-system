@@ -5,6 +5,7 @@ import { Business, BusinessCategory } from '../types';
 import Navbar from '../components/layout/Navbar';
 import { useAuth } from '../context/AuthContext';
 import { forgetCachedBusiness, readFavoriteIds, writeCachedFavoriteIds } from '../utils/favoriteCache';
+import { showToast } from '../components/common/GlobalAlertModal';
 
 const idsFromFavoriteRecords = (favorites: unknown): number[] => {
   if (!Array.isArray(favorites)) return [];
@@ -84,7 +85,7 @@ const Home: React.FC = () => {
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
-      alert('הדפדפן הנוכחי אינו תומך בחיפוש קולי. מומלץ לפתוח את האתר בדפדפן Chrome או Safari.');
+      showToast('הדפדפן הנוכחי אינו תומך בחיפוש קולי. מומלץ לפתוח את האתר בדפדפן Chrome או Safari.');
       return;
     }
 
@@ -135,7 +136,7 @@ const Home: React.FC = () => {
       recognition.onerror = (event: any) => {
         stopVoiceRecognition();
         if (event?.error === 'not-allowed') {
-          alert('הגישה למיקרופון חסומה. אנא אשר גישה למיקרופון בהגדרות הדפדפן.');
+          showToast('הגישה למיקרופון חסומה. אנא אשר גישה למיקרופון בהגדרות הדפדפן.');
         }
       };
 
@@ -147,7 +148,7 @@ const Home: React.FC = () => {
       recognition.start();
     } catch {
       stopVoiceRecognition();
-      alert('לא ניתן היה להפעיל את המיקרופון במכשיר זה.');
+      showToast('לא ניתן היה להפעיל את המיקרופון במכשיר זה.');
     }
   };
 
@@ -184,7 +185,7 @@ const Home: React.FC = () => {
     }
 
     if (!navigator.geolocation) {
-      alert('הדפדפן שלך אינו תומך באיתור מיקום GPS.');
+      showToast('הדפדפן שלך אינו תומך באיתור מיקום GPS.');
       return;
     }
 
@@ -200,7 +201,7 @@ const Home: React.FC = () => {
       },
       () => {
         setLocationLoading(false);
-        alert('לא הצלחנו לאתר את מיקומך. אנא אשר גישה למיקום בהגדרות הדפדפן.');
+        showToast('לא הצלחנו לאתר את מיקומך. אנא אשר גישה למיקום בהגדרות הדפדפן.');
       }
     );
   };
@@ -473,7 +474,7 @@ const Home: React.FC = () => {
           return next;
         });
       } catch (err) {
-        alert('נכשלנו בשמירת העסק במועדפים.');
+        showToast('נכשלנו בשמירת העסק במועדפים.');
       }
     }
   };
@@ -487,7 +488,7 @@ const Home: React.FC = () => {
       const response = await axiosClient.delete(`/business/${businessId}/favorite`);
       const returnedIds = readFavoriteIds(response.data);
       if (returnedIds?.includes(businessId)) {
-        alert('נכשלנו בהסרת העסק מהמועדפים.');
+        showToast('נכשלנו בהסרת העסק מהמועדפים.');
         return;
       }
       const nextIds = (returnedIds ?? favorites.filter((id) => id !== businessId)).filter((id) => id !== businessId);
@@ -496,7 +497,7 @@ const Home: React.FC = () => {
       writeCachedFavoriteIds(nextIds);
       setBusinessToRemove(null);
     } catch (err) {
-      alert('נכשלנו בהסרת העסק מהמועדפים.');
+      showToast('נכשלנו בהסרת העסק מהמועדפים.');
     }
   };
 
@@ -512,7 +513,7 @@ const Home: React.FC = () => {
 
   const handleOpenBusiness = (businessId: number) => {
     if (activeAppointmentsCount >= 3) {
-      alert('ניתן להחזיק עד 3 תורים עתידיים פעילים במקביל. לאחר שאחד התורים יסתיים או יבוטל, תוכל לקבוע תור חדש.');
+      showToast('ניתן להחזיק עד 3 תורים עתידיים פעילים במקביל. לאחר שאחד התורים יסתיים או יבוטל, תוכל לקבוע תור חדש.');
       return;
     }
     navigate(`/business/${businessId}`);

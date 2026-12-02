@@ -5,7 +5,8 @@ import axiosClient from '../../api/axiosClient';
 import { registerBiometricPasskey, getBiometricCapability, BiometricCapability } from '../../utils/passkeyHelper';
 import { SmartQueueLogo } from '../common/SmartQueueLogo';
 import { SmartQueueAssistant } from '../common/SmartQueueAssistant';
-import { isAppointmentNoticeExpired } from '../../utils/notificationExpiry';
+import { isAppointmentNoticeExpired, NoticeSchedule } from '../../utils/notificationExpiry';
+import { showToast } from '../common/GlobalAlertModal';
 
 const chimedNotificationIds = new Set<number>();
 let reminderChimePrimedForUserId: number | null = null;
@@ -63,6 +64,7 @@ const Navbar: React.FC = () => {
     const [deleteNotice, setDeleteNotice] = useState<string | null>(null);
     const [loadingAction, setLoadingAction] = useState<boolean>(false);
     const [notifications, setNotifications] = useState<any[]>([]);
+    const [noticeSchedules, setNoticeSchedules] = useState<NoticeSchedule[]>([]);
     const [notificationsReady, setNotificationsReady] = useState<boolean>(false);
     const [isNotifOpen, setIsNotifOpen] = useState<boolean>(false);
 
@@ -72,7 +74,7 @@ const Navbar: React.FC = () => {
         return () => window.clearInterval(clockId);
     }, []);
 
-    const visibleNotifications = notifications.filter((notification) => !isAppointmentNoticeExpired(notification, noticeClock));
+    const visibleNotifications = notifications.filter((notification) => !isAppointmentNoticeExpired(notification, noticeClock, noticeSchedules));
     const unreadCount = visibleNotifications.filter(n => !n.isRead).length;
 
     useEffect(() => {
@@ -99,6 +101,7 @@ const Navbar: React.FC = () => {
     useEffect(() => {
         if (!user || user.role === 'SUPER_ADMIN') {
             setNotifications([]);
+            setNoticeSchedules([]);
             setNotificationsReady(false);
             return;
         }
@@ -107,7 +110,9 @@ const Navbar: React.FC = () => {
             try {
                 const res = await axiosClient.get('/business/notifications/my');
                 const list = Array.isArray(res.data.notifications) ? res.data.notifications : [];
-                setNotifications(list.filter((notification: { title?: string; message?: string; type?: string; createdAt?: string }) => !isAppointmentNoticeExpired(notification)));
+                const schedules: NoticeSchedule[] = Array.isArray(res.data.schedules) ? res.data.schedules : [];
+                setNoticeSchedules(schedules);
+                setNotifications(list.filter((notification: { title?: string; message?: string; type?: string; createdAt?: string }) => !isAppointmentNoticeExpired(notification, Date.now(), schedules)));
                 setNotificationsReady(true);
             } catch { }
         };
@@ -141,7 +146,7 @@ const Navbar: React.FC = () => {
             setDeleteStep('NONE');
             window.location.href = '/dashboard';
         } catch (err: any) {
-            alert(err.response?.data?.error || 'נכשלנו בביטול רישום העסק. אנא נסה שנית.');
+            showToast(err.response?.data?.error || 'נכשלנו בביטול רישום העסק. אנא נסה שנית.');
         } finally {
             setLoadingAction(false);
         }
@@ -617,7 +622,7 @@ const Navbar: React.FC = () => {
                                                         window.location.href = res.data.url;
                                                     }
                                                 } catch {
-                                                    alert('שגיאה בפתיחת חלון ההתחברות ליומן Google. אנא ודא שהשרת פועל.');
+                                                    showToast('שגיאה בפתיחת חלון ההתחברות ליומן Google. אנא ודא שהשרת פועל.');
                                                 }
                                             }}
                                             className="w-full text-right px-4 py-3 text-sm font-bold text-blue-700 bg-blue-50/70 hover:bg-blue-100/70 rounded-xl transition-all flex items-center gap-3 group cursor-pointer"
@@ -668,10 +673,10 @@ const Navbar: React.FC = () => {
                                         onClick={async () => {
                                             try {
                                                 const msg = await registerBiometricPasskey();
-                                                alert(msg);
+                                                showToast(msg);
                                                 setIsDrawerOpen(false);
                                             } catch (err: any) {
-                                                alert(err?.message || 'לא ניתן היה להגדיר זיהוי ביומטרי במכשיר זה.');
+                                                showToast(err?.message || 'לא ניתן היה להגדיר זיהוי ביומטרי במכשיר זה.');
                                             }
                                         }}
                                         className="w-full text-right px-4 py-3 text-sm font-bold text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100/70 rounded-xl transition-all flex items-center gap-3 group cursor-pointer"

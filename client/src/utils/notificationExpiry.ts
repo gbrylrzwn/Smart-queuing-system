@@ -1,3 +1,10 @@
+export type NoticeSchedule = {
+    id?: number;
+    name?: string;
+    owned?: boolean;
+    workingHours?: Array<{ day: number; isOpen?: boolean; openTime?: string | null; closeTime?: string | null }>;
+};
+
 const HEBREW_MONTHS: Record<string, number> = {
     ינואר: 0,
     פברואר: 1,
@@ -42,9 +49,39 @@ function zonedWallTime(year: number, month: number, day: number, hour: number, m
     return new Date(utcGuess.getTime() - (asUtc - utcGuess.getTime()));
 }
 
+function clockToMinutes(timeStr: string, asEnd = false): number {
+    const match = String(timeStr || '').trim().match(/^(\d{1,2}):(\d{2})/);
+    if (!match) return Number.NaN;
+    const hours = Number(match[1]);
+    const minutes = Number(match[2]);
+    if (!Number.isInteger(hours) || !Number.isInteger(minutes) || hours < 0 || minutes < 0 || minutes > 59) return Number.NaN;
+    if (hours === 24 && minutes === 0) return 1440;
+    if (asEnd && hours === 0 && minutes === 0) return 1440;
+    if (hours > 23) return Number.NaN;
+    return hours * 60 + minutes;
+}
+
+function closingMinutesForDate(text: string, year: number, monthIndex: number, day: number, schedules: NoticeSchedule[]): number | null {
+    if (!schedules.length) return null;
+    const weekday = new Date(Date.UTC(year, monthIndex, day, 12, 0, 0)).getUTCDay();
+    const named = schedules.filter((item) => item.name && text.includes(item.name));
+    const owned = schedules.filter((item) => item.owned);
+    const pool = named.length > 0 ? named : (owned.length > 0 ? owned : schedules);
+    const closes: number[] = [];
+    for (const business of pool) {
+        const hours = (business.workingHours || []).find((item) => Number(item.day) === weekday);
+        if (!hours?.isOpen) continue;
+        const close = clockToMinutes(String(hours.closeTime || ''), true);
+        if (!Number.isNaN(close)) closes.push(close);
+    }
+    if (closes.length > 0) return Math.max(...closes);
+    return 1440;
+}
+
 export function isAppointmentNoticeExpired(
     notification: { title?: string; message?: string; type?: string; createdAt?: string },
-    nowMs: number = Date.now()
+    nowMs: number = Date.now(),
+    schedules: NoticeSchedule[] = []
 ): boolean {
     const now = new Date(nowMs);
     const text = `${notification.title || ''} ${notification.message || ''}`
@@ -101,12 +138,21 @@ export function isAppointmentNoticeExpired(
     if (month === 1 && day > 29) return false;
     if ([3, 5, 8, 10].includes(month) && day > 30) return false;
 
-    const hour = timeMatch ? Number(timeMatch[1]) : 23;
-    const minute = timeMatch ? Number(timeMatch[2]) : 59;
+    let hour = timeMatch ? Number(timeMatch[1]) : 23;
+    let minute = timeMatch ? Number(timeMatch[2]) : 59;
+    let expiresAtEndOfDay = !timeMatch;
+    if (!timeMatch) {
+        const closeMinutes = closingMinutesForDate(text, year, month, day, schedules);
+        if (closeMinutes != null && closeMinutes < 1440) {
+            hour = Math.floor(closeMinutes / 60);
+            minute = closeMinutes % 60;
+            expiresAtEndOfDay = false;
+        }
+    }
     if (hour > 23 || minute > 59) return false;
 
     const moment = zonedWallTime(year, month + 1, day, hour, minute);
-    if (!timeMatch) moment.setTime(moment.getTime() + (59 * 1000) + 999);
+    if (expiresAtEndOfDay) moment.setTime(moment.getTime() + (59 * 1000) + 999);
     const expected = `${String(year).padStart(4, '0')}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     return !Number.isNaN(moment.getTime())
         && jerusalemDateKey(moment) === expected

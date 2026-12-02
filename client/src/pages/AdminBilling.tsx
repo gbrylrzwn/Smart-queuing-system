@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
+import { showToast } from '../components/common/GlobalAlertModal';
 
 const AdminBilling: React.FC = () => {
   const { user } = useAuth();
@@ -39,7 +40,7 @@ const AdminBilling: React.FC = () => {
         setPayAmount(String(bizList[0].monthlyFee ?? 99));
       }
     } catch (err: any) {
-      alert(err.response?.data?.error || 'אין לך הרשאה לצפות בעמוד הגבייה.');
+      showToast(err.response?.data?.error || 'אין לך הרשאה לצפות בעמוד הגבייה.');
       navigate('/');
     } finally {
       setLoading(false);
@@ -69,12 +70,12 @@ const AdminBilling: React.FC = () => {
         dueDate: payDueDate || null,
         notes: payNotes,
       });
-      alert(res.data?.message || 'התקבול נשמר בהצלחה!');
+      showToast(res.data?.message || 'התקבול נשמר בהצלחה!');
       setPayRef('');
       setPayNotes('');
       await fetchBillingAndBusinesses();
     } catch (err: any) {
-      alert(err.response?.data?.error || 'נכשלנו ברישום הגבייה.');
+      showToast(err.response?.data?.error || 'נכשלנו ברישום הגבייה.');
     } finally {
       setSubmitting(false);
     }
@@ -83,10 +84,10 @@ const AdminBilling: React.FC = () => {
   const handleMarkStatus = async (paymentId: number, status: 'PAID' | 'FAILED') => {
     try {
       const res = await axiosClient.put(`/admin/billing/${paymentId}/status`, { status });
-      alert(res.data?.message || 'סטטוס התשלום עודכן.');
+      showToast(res.data?.message || 'סטטוס התשלום עודכן.');
       await fetchBillingAndBusinesses();
     } catch (err: any) {
-      alert(err.response?.data?.error || 'נכשלנו בעדכון הסטטוס.');
+      showToast(err.response?.data?.error || 'נכשלנו בעדכון הסטטוס.');
     }
   };
 

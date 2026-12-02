@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import Navbar from '../components/layout/Navbar';
+import { showToast } from '../components/common/GlobalAlertModal';
 
 const HealthDeclarationPage: React.FC = () => {
   const { businessId } = useParams<{ businessId: string }>();
@@ -68,11 +69,11 @@ const HealthDeclarationPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!agreed) {
-      alert('יש לאשר את נכונות הפרטים והסכמה לטיפול.');
+      showToast('יש לאשר את נכונות הפרטים והסכמה לטיפול.');
       return;
     }
     if (!hasSigned || !canvasRef.current) {
-      alert('יש לחתום בתיבת החתימה הדיגיטלית לפני השליחה.');
+      showToast('יש לחתום בתיבת החתימה הדיגיטלית לפני השליחה.');
       return;
     }
 
@@ -88,10 +89,10 @@ const HealthDeclarationPage: React.FC = () => {
         },
         signatureDataUrl,
       });
-      alert(res.data?.message || 'הצהרת הבריאות נשמרה בהצלחה!');
+      showToast(res.data?.message || 'הצהרת הבריאות נשמרה בהצלחה!');
       navigate('/my-appointments');
     } catch (err: any) {
-      alert(err.response?.data?.error || 'נכשלנו בשליחת הצהרת הבריאות.');
+      showToast(err.response?.data?.error || 'נכשלנו בשליחת הצהרת הבריאות.');
     } finally {
       setSubmitting(false);
     }

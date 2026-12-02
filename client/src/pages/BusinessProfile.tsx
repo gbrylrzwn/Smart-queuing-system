@@ -4,6 +4,7 @@ import axiosClient from '../api/axiosClient';
 import { Business, Service } from '../types';
 import Navbar from '../components/layout/Navbar';
 import { useAuth } from '../context/AuthContext';
+import { showToast } from '../components/common/GlobalAlertModal';
 
 const jerusalemTodayKey = () => new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Jerusalem',
@@ -172,7 +173,7 @@ const BusinessProfile: React.FC = () => {
                 return prev.filter((sid) => sid !== serviceId);
             }
             if (prev.length >= 2) {
-                alert('ניתן לבחור עד 2 שירותים בלבד בתור אחד.');
+                showToast('ניתן לבחור עד 2 שירותים בלבד בתור אחד.');
                 return prev;
             }
             return [...prev, serviceId];
@@ -349,15 +350,15 @@ const BusinessProfile: React.FC = () => {
                 setSelectedSlot(null);
                 setCurrentStep(3);
                 if (freshStaffOffDay) {
-                    alert('העובד אינו עובד ביום זה');
+                    showToast('העובד אינו עובד ביום זה');
                 } else if (freshShabbat) {
-                    alert(freshResponse.data?.message || 'לא ניתן לקבוע תורים בשבת.');
+                    showToast(freshResponse.data?.message || 'לא ניתן לקבוע תורים בשבת.');
                 } else if (freshClosed) {
-                    alert(freshNote ? `העסק סגור ביום זה: ${freshNote}` : 'העסק סגור בתאריך זה (חופשה או סגירה ביומן). אנא בחר תאריך אחר.');
+                    showToast(freshNote ? `העסק סגור ביום זה: ${freshNote}` : 'העסק סגור בתאריך זה (חופשה או סגירה ביומן). אנא בחר תאריך אחר.');
                 } else if (freshSlots.length === 0) {
-                    alert('שעות הפעילות של העסק עודכנו והשעה שנבחרה אינה בתוך שעות העבודה. אנא בחר משבצת אחרת.');
+                    showToast('שעות הפעילות של העסק עודכנו והשעה שנבחרה אינה בתוך שעות העבודה. אנא בחר משבצת אחרת.');
                 } else {
-                    alert('המשבצת נתפסה. נא לבחור שעה אחרת.');
+                    showToast('המשבצת נתפסה. נא לבחור שעה אחרת.');
                 }
                 return;
             }
@@ -394,7 +395,7 @@ const BusinessProfile: React.FC = () => {
 
             setCurrentStep(5);
         } catch (err: any) {
-            alert(err.response?.data?.error || 'המשבצת נתפסה. נא לבחור שעה אחרת.');
+            showToast(err.response?.data?.error || 'המשבצת נתפסה. נא לבחור שעה אחרת.');
             if (err.response?.status === 409) {
                 setSelectedSlot(null);
                 setCurrentStep(3);
@@ -408,7 +409,7 @@ const BusinessProfile: React.FC = () => {
 
     const handleJoinWaitlist = async () => {
         if (!id || selectedServices.length === 0 || !selectedDate) {
-            alert('בחרו שירות ותאריך לפני ההצטרפות לרשימת ההמתנה.');
+            showToast('בחרו שירות ותאריך לפני ההצטרפות לרשימת ההמתנה.');
             return;
         }
         try {
@@ -419,10 +420,10 @@ const BusinessProfile: React.FC = () => {
                 date: selectedDate,
                 staffId: selectedStaffId,
             });
-            alert('נרשמת לרשימת ההמתנה. אם יתפנה מקום, התור יישמר אוטומטית ותישלח אליך הודעה.');
+            showToast('נרשמת לרשימת ההמתנה. אם יתפנה מקום, התור יישמר אוטומטית ותישלח אליך הודעה.');
             setShowWaitlistModal(false);
         } catch (err: any) {
-            alert(err.response?.data?.error || 'לא הצלחנו לרשום אותך לרשימת ההמתנה.');
+            showToast(err.response?.data?.error || 'לא הצלחנו לרשום אותך לרשימת ההמתנה.');
         }
     };
     if (loading) return <div className="text-center py-20 text-gray-500 font-sans">טוען את פרטי העסק...</div>;

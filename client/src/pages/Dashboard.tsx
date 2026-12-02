@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
-import { showConfirm } from '../components/common/GlobalAlertModal';
+import { showConfirm, showToast } from '../components/common/GlobalAlertModal';
 import ClientProfileModal from '../components/business/ClientProfileModal';
 import SmartBiPanel from '../components/business/SmartBiPanel';
 import StaffAccessModal from '../components/business/StaffAccessModal';
@@ -84,6 +84,70 @@ const validateStaffSchedule = (
         }
     }
     return null;
+};
+
+const minutesToClock = (totalMinutes: number): string => {
+    if (totalMinutes >= 1440) return '00:00';
+    const safe = Math.max(0, Math.min(1439, Math.round(totalMinutes)));
+    return `${String(Math.floor(safe / 60)).padStart(2, '0')}:${String(safe % 60).padStart(2, '0')}`;
+};
+
+const clampStaffSchedule = (
+    workingHours: Array<{ day: number; isOpen?: boolean; openTime?: string; closeTime?: string }>,
+    breaks: Array<{ day: number; startTime?: string; endTime?: string }>,
+    businessHours: Array<{ day: number; isOpen?: boolean; openTime?: string; closeTime?: string }>
+) => {
+    const nextHours = workingHours.map((hours) => {
+        if (!hours?.isOpen) return { ...hours };
+        const dayNum = Number(hours.day);
+        const businessDay = businessHours.find((item) => Number(item.day) === dayNum);
+        if (!businessDay || !businessDay.isOpen) return { ...hours, isOpen: false };
+        const bizOpen = clockToMinutes(String(businessDay.openTime || ''));
+        const bizClose = clockToMinutes(String(businessDay.closeTime || ''), true);
+        if (Number.isNaN(bizOpen) || Number.isNaN(bizClose) || bizOpen >= bizClose) return { ...hours, isOpen: false };
+        let openMin = clockToMinutes(String(hours.openTime || ''));
+        let closeMin = clockToMinutes(String(hours.closeTime || ''), true);
+        if (Number.isNaN(openMin)) openMin = bizOpen;
+        if (Number.isNaN(closeMin)) closeMin = bizClose;
+        if (openMin < bizOpen) openMin = bizOpen;
+        if (closeMin > bizClose) closeMin = bizClose;
+        if (openMin >= closeMin) return { ...hours, isOpen: false };
+        return { ...hours, isOpen: true, openTime: minutesToClock(openMin), closeTime: minutesToClock(closeMin) };
+    });
+
+    const nextBreaks = breaks.flatMap((brk) => {
+        const staffDay = nextHours.find((item) => Number(item.day) === Number(brk.day));
+        if (!staffDay?.isOpen) return [];
+        const shiftOpen = clockToMinutes(String(staffDay.openTime || ''));
+        const shiftClose = clockToMinutes(String(staffDay.closeTime || ''), true);
+        let start = clockToMinutes(String(brk.startTime || ''));
+        let end = clockToMinutes(String(brk.endTime || ''), true);
+        if (Number.isNaN(shiftOpen) || Number.isNaN(shiftClose) || Number.isNaN(start) || Number.isNaN(end)) return [];
+        if (start < shiftOpen) start = shiftOpen;
+        if (end > shiftClose) end = shiftClose;
+        if (start >= end) return [];
+        return [{ ...brk, startTime: minutesToClock(start), endTime: minutesToClock(end) }];
+    });
+
+    return { workingHours: nextHours, breaks: nextBreaks };
+};
+
+const seedStaffSchedule = (member: any, bizHours: any[]) => {
+    const existingStaffHours = member?.workingHours || [];
+    const initialHours = Array.from({ length: 7 }, (_, day) => {
+        const bizDay = bizHours.find((item: any) => Number(item.day) === day);
+        const staffDay = existingStaffHours.find((item: any) => Number(item.day) === day);
+        if (!bizDay || !bizDay.isOpen) {
+            return { day, isOpen: false, openTime: '09:00', closeTime: '17:00' };
+        }
+        return {
+            day,
+            isOpen: staffDay ? Boolean(staffDay.isOpen) : true,
+            openTime: staffDay ? staffDay.openTime : bizDay.openTime,
+            closeTime: staffDay ? staffDay.closeTime : bizDay.closeTime,
+        };
+    });
+    return clampStaffSchedule(initialHours, member?.breaks ? [...member.breaks] : [], bizHours);
 };
 
 const HebrewClosureDateField: React.FC<{ value: string; onChange: (isoDate: string) => void }> = ({ value, onChange }) => {
@@ -259,34 +323,19 @@ const Dashboard: React.FC = () => {
     const [accessStaffMember, setAccessStaffMember] = useState<any | null>(null);
 
 
-    const openStaffScheduleModal = (member: any) => {
+    const openStaffScheduleModal = (member: any, businessOverride?: any) => {
+        const source = businessOverride || myBusiness;
+        const seeded = seedStaffSchedule(member, source?.workingHours || []);
         setScheduleStaff(member);
-        const bizHours = myBusiness?.workingHours || [];
-        const existingStaffHours = member.workingHours || [];
-
-        const initialHours = Array.from({ length: 7 }, (_, day) => {
-            const bizDay = bizHours.find((h: any) => h.day === day);
-            const stfDay = existingStaffHours.find((h: any) => h.day === day);
-            if (!bizDay || !bizDay.isOpen) {
-                return { day, isOpen: false, openTime: '09:00', closeTime: '17:00' };
-            }
-            return {
-                day,
-                isOpen: stfDay ? stfDay.isOpen : true,
-                openTime: stfDay ? stfDay.openTime : bizDay.openTime,
-                closeTime: stfDay ? stfDay.closeTime : bizDay.closeTime
-            };
-        });
-
-        setStaffHours(initialHours);
-        setStaffBreaks(member.breaks ? [...member.breaks] : []);
+        setStaffHours(seeded.workingHours);
+        setStaffBreaks(seeded.breaks);
     };
 
     const handleSaveStaffSchedule = async () => {
         if (!scheduleStaff) return;
         const scheduleError = validateStaffSchedule(staffHours, staffBreaks, myBusiness?.workingHours || []);
         if (scheduleError) {
-            alert(scheduleError);
+            showToast(scheduleError);
             return;
         }
         try {
@@ -295,7 +344,7 @@ const Dashboard: React.FC = () => {
                 workingHours: staffHours,
                 breaks: staffBreaks
             });
-            alert(`משמרות והפסקות עבור ${scheduleStaff.name} נשמרו בהצלחה!`);
+            showToast(`משמרות והפסקות עבור ${scheduleStaff.name} נשמרו בהצלחה!`);
             setScheduleStaff(null);
             const businessRes = await axiosClient.get('/business/my-business');
             setMyBusiness(businessRes.data.business);
@@ -306,7 +355,7 @@ const Dashboard: React.FC = () => {
             }).catch(() => { });
 
         } catch (err: any) {
-            alert(err.response?.data?.error || 'נכשלנו בשמירת משמרות העובד.');
+            showToast(err.response?.data?.error || 'נכשלנו בשמירת משמרות העובד.');
         } finally {
             setSavingSchedule(false);
         }
@@ -365,7 +414,7 @@ const Dashboard: React.FC = () => {
     const handleSaveManualAppointment = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!manualName.trim() || !manualPhone.trim() || manualServiceIds.length === 0 || !manualSlot) {
-            alert('אנא מלא שם לקוח, טלפון, שירות ושעה פנויה.');
+            showToast('אנא מלא שם לקוח, טלפון, שירות ושעה פנויה.');
             return;
         }
         try {
@@ -378,7 +427,7 @@ const Dashboard: React.FC = () => {
                 date: manualDate,
                 startTime: manualSlot
             });
-            alert('התור הידני שוריין בהצלחה ביומן!');
+            showToast('התור הידני שוריין בהצלחה ביומן!');
             setShowManualModal(false);
             setManualName('');
             setManualPhone('');
@@ -386,7 +435,7 @@ const Dashboard: React.FC = () => {
             setManualSlot('');
             await refreshAppointmentsQuietly();
         } catch (err: any) {
-            alert(err.response?.data?.error || 'נכשלנו בשריון התור הידני.');
+            showToast(err.response?.data?.error || 'נכשלנו בשריון התור הידני.');
         } finally {
             setSavingManual(false);
         }
@@ -479,12 +528,12 @@ const Dashboard: React.FC = () => {
                 isFullDay: true,
                 reason: closureNote
             });
-            alert('ימי הסגירה נשמרו והתאריכים נחסמו לקביעת תורים.');
+            showToast('ימי הסגירה נשמרו והתאריכים נחסמו לקביעת תורים.');
             setClosureNote('');
             setClosureAnchor(null);
             await fetchBlockedTimes(myBusiness.id);
         } catch (err: any) {
-            alert(err.response?.data?.error || 'נכשלנו בשמירת ימי הסגירה.');
+            showToast(err.response?.data?.error || 'נכשלנו בשמירת ימי הסגירה.');
         } finally {
             setSavingBlock(false);
         }
@@ -507,7 +556,7 @@ const Dashboard: React.FC = () => {
             }
             if (myBusiness?.id) await fetchBlockedTimes(myBusiness.id);
         } catch {
-            alert('נכשלנו בביטול הסגירה.');
+            showToast('נכשלנו בביטול הסגירה.');
             if (myBusiness?.id) await fetchBlockedTimes(myBusiness.id);
         }
     };
@@ -565,14 +614,14 @@ const Dashboard: React.FC = () => {
                     imageUrl: staffImage,
                     serviceIds: staffServiceIds
                 });
-                alert('פרטי איש הצוות והשירותים שלו עודכנו בהצלחה!');
+                showToast('פרטי איש הצוות והשירותים שלו עודכנו בהצלחה!');
             } else {
                 await axiosClient.post(`/business/${myBusiness.id}/staff`, {
                     name: staffName,
                     imageUrl: staffImage,
                     serviceIds: staffServiceIds
                 });
-                alert('איש הצוות התווסף בהצלחה ליומן העסק!');
+                showToast('איש הצוות התווסף בהצלחה ליומן העסק!');
             }
 
             setStaffName('');
@@ -583,7 +632,7 @@ const Dashboard: React.FC = () => {
             const businessRes = await axiosClient.get('/business/my-business');
             setMyBusiness(businessRes.data.business);
         } catch (err) {
-            alert('נכשלנו בשמירת איש הצוות במערכת.');
+            showToast('נכשלנו בשמירת איש הצוות במערכת.');
         } finally {
             setIsAddingStaff(false);
         }
@@ -603,11 +652,11 @@ const Dashboard: React.FC = () => {
 
         try {
             await axiosClient.delete(`/business/staff/${staffId}`);
-            alert('איש הצוות נמחק בהצלחה מהמערכת!');
+            showToast('איש הצוות נמחק בהצלחה מהמערכת!');
             const businessRes = await axiosClient.get('/business/my-business');
             setMyBusiness(businessRes.data.business);
         } catch (err) {
-            alert('נכשלנו במחיקת איש הצוות.');
+            showToast('נכשלנו במחיקת איש הצוות.');
         }
     };
 
@@ -783,7 +832,7 @@ const Dashboard: React.FC = () => {
                                                 const res = await axiosClient.put(`/business/${myBusiness.id}/toggle-mute`);
                                                 setMyBusiness({ ...myBusiness, muteNotifications: res.data.muteNotifications });
                                             } catch {
-                                                alert('נכשלנו בעדכון מצב ההתראות.');
+                                                showToast('נכשלנו בעדכון מצב ההתראות.');
                                             }
                                         }}
                                         className={`px-3 py-2 rounded-xl text-xs font-black border transition-all cursor-pointer ${myBusiness.muteNotifications
@@ -829,9 +878,9 @@ const Dashboard: React.FC = () => {
                                                             imageUrl: base64String
                                                         });
                                                         setMyBusiness((prev: any) => prev ? { ...prev, imageUrl: res.data?.business?.imageUrl || base64String } : prev);
-                                                        alert('תמונת העסק עודכנה בהצלחה!');
+                                                        showToast('תמונת העסק עודכנה בהצלחה!');
                                                     } catch (err) {
-                                                        alert('נכשלנו בשמירת התמונה בשרת.');
+                                                        showToast('נכשלנו בשמירת התמונה בשרת.');
                                                     }
                                                 };
                                                 reader.readAsDataURL(file);
@@ -858,9 +907,9 @@ const Dashboard: React.FC = () => {
                                                         imageUrl: ""
                                                     });
                                                     setMyBusiness((prev: any) => prev ? { ...prev, imageUrl: '' } : prev);
-                                                    alert('תמונת העסק נמחקה בהצלחה!');
+                                                    showToast('תמונת העסק נמחקה בהצלחה!');
                                                 } catch (err) {
-                                                    alert('נכשלנו במחיקת התמונה מהשרת.');
+                                                    showToast('נכשלנו במחיקת התמונה מהשרת.');
                                                 }
                                             }}
                                             className="px-3 py-1.5 rounded-full bg-white text-red-600 border border-red-200 text-[11px] font-black cursor-pointer"
@@ -886,9 +935,9 @@ const Dashboard: React.FC = () => {
                                             cancellationHours: newHours
                                         });
                                         setMyBusiness({ ...myBusiness, cancellationHours: newHours });
-                                        alert('מדיניות הביטולים עודכנה בהצלחה!');
+                                        showToast('מדיניות הביטולים עודכנה בהצלחה!');
                                     } catch {
-                                        alert('נכשלנו בעדכון מדיניות הביטולים.');
+                                        showToast('נכשלנו בעדכון מדיניות הביטולים.');
                                     }
                                 }}
                                 className="px-3.5 py-2 border border-gray-200 bg-gray-50 rounded-xl text-xs font-black text-gray-800 cursor-pointer"
@@ -916,9 +965,9 @@ const Dashboard: React.FC = () => {
                                             reminderLeadHours,
                                         });
                                         setMyBusiness({ ...myBusiness, reminderLeadHours });
-                                        alert('מועד התזכורת האוטומטית עודכן.');
+                                        showToast('מועד התזכורת האוטומטית עודכן.');
                                     } catch {
-                                        alert('נכשלנו בעדכון מועד התזכורת.');
+                                        showToast('נכשלנו בעדכון מועד התזכורת.');
                                     }
                                 }}
                                 className="px-3.5 py-2 border border-gray-200 bg-gray-50 rounded-xl text-xs font-black text-gray-800 cursor-pointer"
@@ -943,9 +992,9 @@ const Dashboard: React.FC = () => {
                                             minAdvanceMinutes,
                                         });
                                         setMyBusiness({ ...myBusiness, minAdvanceMinutes });
-                                        alert('מדיניות זמן המינימום מראש עודכנה.');
+                                        showToast('מדיניות זמן המינימום מראש עודכנה.');
                                     } catch {
-                                        alert('נכשלנו בעדכון מדיניות זמן המינימום.');
+                                        showToast('נכשלנו בעדכון מדיניות זמן המינימום.');
                                     }
                                 }}
                                 className="px-3.5 py-2 border border-gray-200 bg-gray-50 rounded-xl text-xs font-black text-gray-800 cursor-pointer"
@@ -1157,9 +1206,9 @@ const Dashboard: React.FC = () => {
                                                                                 try {
                                                                                     await axiosClient.post(`/smart-bi/reset-reliability/${app.client.id}`);
                                                                                     setAppointments((prev: any[]) => prev.map((item) => item.client?.id === app.client.id ? { ...item, client: { ...item.client, noShowCount: 0, reliabilityScore: 100 } } : item));
-                                                                                    alert('ציון האמינות שוקם ל-100!');
+                                                                                    showToast('ציון האמינות שוקם ל-100!');
                                                                                 } catch {
-                                                                                    alert('נכשלנו באיפוס ציון האמינות.');
+                                                                                    showToast('נכשלנו באיפוס ציון האמינות.');
                                                                                 }
                                                                             }}
                                                                             className="text-[10px] font-bold text-indigo-600 hover:underline cursor-pointer"
@@ -1181,7 +1230,7 @@ const Dashboard: React.FC = () => {
                                                             <div className="flex items-center gap-2 justify-end">
                                                                 {isPending ? (
                                                                     <div className="flex items-center gap-1.5" dir="rtl">
-                                                                        <button type="button" onClick={async () => { try { const res = await axiosClient.put(`/appointments/${app.id}/approve`); setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? { ...item, ...(res.data?.appointment || {}), status: 'CONFIRMED' } : item)); alert('התור אושר ביומן.'); } catch (err: any) { alert(err.response?.data?.error || 'לא הצלחנו לאשר את התור.'); } }} className="px-2.5 py-1 bg-green-50 text-green-700 border border-green-200 text-[10px] font-bold rounded-lg cursor-pointer">✓ אשר תור</button>
+                                                                        <button type="button" onClick={async () => { try { const res = await axiosClient.put(`/appointments/${app.id}/approve`); setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? { ...item, ...(res.data?.appointment || {}), status: 'CONFIRMED' } : item)); showToast('התור אושר ביומן.'); } catch (err: any) { showToast(err.response?.data?.error || 'לא הצלחנו לאשר את התור.'); } }} className="px-2.5 py-1 bg-green-50 text-green-700 border border-green-200 text-[10px] font-bold rounded-lg cursor-pointer">✓ אשר תור</button>
                                                                         <button
                                                                             type="button"
                                                                             onClick={async () => {
@@ -1196,9 +1245,9 @@ const Dashboard: React.FC = () => {
                                                                                 try {
                                                                                     await axiosClient.put(`/appointments/${app.id}/reject`);
                                                                                     setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? { ...item, status: 'CANCELED' } : item));
-                                                                                    alert('התור נדחה.');
+                                                                                    showToast('התור נדחה.');
                                                                                 } catch (err: any) {
-                                                                                    alert(err.response?.data?.error || 'לא הצלחנו לדחות את התור.');
+                                                                                    showToast(err.response?.data?.error || 'לא הצלחנו לדחות את התור.');
                                                                                 }
                                                                             }}
                                                                             className="px-2.5 py-1 bg-red-50 text-red-700 border border-red-200 text-[10px] font-bold rounded-lg cursor-pointer"
@@ -1263,9 +1312,9 @@ const Dashboard: React.FC = () => {
                                                                                 try {
                                                                                     await axiosClient.put(`/appointments/${app.id}/reject`);
                                                                                     setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? { ...item, status: 'CANCELED' } : item));
-                                                                                    alert('התור בוטל והסכום עודכן.');
+                                                                                    showToast('התור בוטל והסכום עודכן.');
                                                                                 } catch (err: any) {
-                                                                                    alert(err.response?.data?.error || 'לא הצלחנו לבטל את התור.');
+                                                                                    showToast(err.response?.data?.error || 'לא הצלחנו לבטל את התור.');
                                                                                 }
                                                                             }}
                                                                             className="text-[10px] text-red-500 hover:text-red-700 font-bold underline cursor-pointer"
@@ -1296,12 +1345,12 @@ const Dashboard: React.FC = () => {
                                     ) : (
                                         <div className="space-y-3" dir="rtl">
                                             {waitlist.map((waitItem: any) => (
-                                                <div key={waitItem.id} className="p-3 bg-red-50/20 border border-red-100/50 rounded-xl flex items-center justify-between text-right" dir="rtl">
+                                                <div key={waitItem.id} className="p-3 bg-red-50/20 border border-red-100/50 rounded-xl flex items-center justify-between gap-3 text-right" dir="rtl">
                                                     <div className="text-right">
                                                         <p className="text-xs font-black text-gray-800 text-right">{waitItem.client?.name}</p>
                                                         <p className="text-[10px] font-bold text-red-600 text-right mt-0.5">מבקש: {waitItem.service?.name} | 📞 {waitItem.client?.phone}</p>
                                                     </div>
-                                                    <button type="button" onClick={async () => { if (!window.confirm(`האם לשבץ את ${waitItem.client?.name}?`)) return; try { const res = await axiosClient.post(`/appointments/convert-waitlist/${waitItem.id}`); setWaitlist((prev: any[]) => prev.filter((item) => item.id !== waitItem.id)); if (res.data?.appointment) { setAppointments((prev: any[]) => prev.some((item) => item.id === res.data.appointment.id) ? prev : [...prev, { ...res.data.appointment, client: res.data.appointment.client || waitItem.client, service: res.data.appointment.service || waitItem.service }]); } alert('שובץ בהצלחה!'); } catch (err: any) { alert(err.response?.data?.error || 'נכשל בשיבוץ.'); } }} className="px-3 py-1 bg-cyan-500 hover:bg-cyan-600 text-white text-[10px] font-bold rounded-lg shadow-sm transition-all cursor-pointer">⚡ שיבוץ מהיר</button>
+                                                    <p className="shrink-0 max-w-[9.5rem] text-[10px] font-medium leading-snug text-gray-400 text-right">השיבוץ מתבצע אוטומטית כשמתפנה תור</p>
                                                 </div>
                                             ))}
                                         </div>
@@ -1364,14 +1413,14 @@ const Dashboard: React.FC = () => {
                                                                     name: staffName,
                                                                     imageUrl: ""
                                                                 });
-                                                                alert('תמונת העובד נמחקה בהצלחה מהמערכת!');
+                                                                showToast('תמונת העובד נמחקה בהצלחה מהמערכת!');
                                                                 const businessRes = await axiosClient.get('/business/my-business');
                                                                 setMyBusiness(businessRes.data.business);
                                                             } else {
-                                                                alert('תמונת העובד אופסה.');
+                                                                showToast('תמונת העובד אופסה.');
                                                             }
                                                         } catch (err) {
-                                                            alert('נכשלנו במחיקת תמונת העובד מהשרת.');
+                                                            showToast('נכשלנו במחיקת תמונת העובד מהשרת.');
                                                         }
                                                     }}
                                                     className="px-2 py-1 bg-red-50 text-red-600 hover:bg-red-100 border border-red-200 text-[10px] font-bold rounded-lg transition-all active:scale-95 cursor-pointer"
@@ -1456,7 +1505,16 @@ const Dashboard: React.FC = () => {
                             </div>
 
                             <ServicesPanel myBusiness={myBusiness} setMyBusiness={setMyBusiness} />
-                            <WorkingHoursPanel myBusiness={myBusiness} setMyBusiness={setMyBusiness} />
+                            <WorkingHoursPanel
+                                myBusiness={myBusiness}
+                                setMyBusiness={setMyBusiness}
+                                onStaffRefresh={(fresh) => {
+                                    if (!scheduleStaff?.id) return;
+                                    const updated = fresh?.staff?.find((member: any) => member.id === scheduleStaff.id);
+                                    if (!updated) return;
+                                    openStaffScheduleModal(updated, fresh);
+                                }}
+                            />
                         </div>
                     </div>
                 )}
@@ -1479,7 +1537,7 @@ const Dashboard: React.FC = () => {
                             const businessRes = await axiosClient.get('/business/my-business');
                             setMyBusiness(businessRes.data.business);
                         } catch {
-                            alert('הפרטים נשמרו, אך רענון הצוות נכשל.');
+                            showToast('הפרטים נשמרו, אך רענון הצוות נכשל.');
                         }
                     }}
                 />
@@ -1548,7 +1606,7 @@ const Dashboard: React.FC = () => {
                                             )
                                         );
                                     } catch (err: any) {
-                                        alert(err.response?.data?.error || 'נכשלנו בעדכון התור.');
+                                        showToast(err.response?.data?.error || 'נכשלנו בעדכון התור.');
                                     }
                                 }}
                                 className="px-5 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-black rounded-xl shadow-sm cursor-pointer"
@@ -1964,7 +2022,7 @@ const ServicesPanel: React.FC<{ myBusiness: any, setMyBusiness: any }> = ({ myBu
         const durationMinutes = Math.round(Number(serviceDuration));
         if (!serviceName.trim() || !servicePrice || !Number.isFinite(durationMinutes)) return;
         if (durationMinutes < 5 || durationMinutes > 480) {
-            alert('משך השירות חייב להיות בין 5 ל-480 דקות.');
+            showToast('משך השירות חייב להיות בין 5 ל-480 דקות.');
             return;
         }
         try {
@@ -1980,7 +2038,7 @@ const ServicesPanel: React.FC<{ myBusiness: any, setMyBusiness: any }> = ({ myBu
                     ...prev,
                     services: (prev.services || []).map((service: any) => service.id === editingServiceId ? (updated || { ...service, name: serviceName, price: Number(servicePrice), durationMinutes }) : service),
                 } : prev);
-                alert('השירות עודכן בהצלחה!');
+                showToast('השירות עודכן בהצלחה!');
             } else {
                 const res = await axiosClient.post(`/business/${myBusiness.id}/services`, {
                     name: serviceName,
@@ -1991,11 +2049,11 @@ const ServicesPanel: React.FC<{ myBusiness: any, setMyBusiness: any }> = ({ myBu
                 if (created) {
                     setMyBusiness((prev: any) => prev ? { ...prev, services: [...(prev.services || []), created] } : prev);
                 }
-                alert('השירות והמחירון התווספו בהצלחה!');
+                showToast('השירות והמחירון התווספו בהצלחה!');
             }
             setServiceName(''); setServicePrice(''); setServiceDuration('30'); setEditingServiceId(null);
         } catch (err) {
-            alert('נכשלנו בשמירת השירות.');
+            showToast('נכשלנו בשמירת השירות.');
         } finally {
             setLoading(false);
         }
@@ -2014,9 +2072,9 @@ const ServicesPanel: React.FC<{ myBusiness: any, setMyBusiness: any }> = ({ myBu
         try {
             await axiosClient.delete(`/business/services/${serviceId}`);
             setMyBusiness((prev: any) => prev ? { ...prev, services: (prev.services || []).filter((service: any) => service.id !== serviceId) } : prev);
-            alert('השירות נמחק בהצלחה!');
+            showToast('השירות נמחק בהצלחה!');
         } catch (err) {
-            alert('נכשלנו במחיקת השירות.');
+            showToast('נכשלנו במחיקת השירות.');
         }
     };
 
@@ -2070,7 +2128,7 @@ const ServicesPanel: React.FC<{ myBusiness: any, setMyBusiness: any }> = ({ myBu
     );
 };
 
-const WorkingHoursPanel: React.FC<{ myBusiness: any, setMyBusiness: any }> = ({ myBusiness, setMyBusiness }) => {
+const WorkingHoursPanel: React.FC<{ myBusiness: any; setMyBusiness: any; onStaffRefresh?: (business: any) => void }> = ({ myBusiness, setMyBusiness, onStaffRefresh }) => {
     const [hoursList, setHoursList] = useState<any[]>([]);
     const [loading, setLoading] = useState<boolean>(false);
     const daysNames = ['יום ראשון', 'יום שני', 'יום שלישי', 'יום רביעי', 'יום חמישי', 'יום שישי', 'שבת'];
@@ -2092,16 +2150,29 @@ const WorkingHoursPanel: React.FC<{ myBusiness: any, setMyBusiness: any }> = ({ 
     const handleSaveHours = async () => {
         const hoursError = validateBusinessHours(hoursList);
         if (hoursError) {
-            alert(hoursError);
+            showToast(hoursError);
             return;
         }
         try {
             setLoading(true);
             await axiosClient.put(`/business/${myBusiness.id}/working-hours`, { workingHours: hoursList });
-            setMyBusiness((prev: any) => prev ? { ...prev, workingHours: hoursList } : prev);
-            alert('שעות הפעילות של העסק עודכנו בהצלחה!');
+            try {
+                const businessRes = await axiosClient.get('/business/my-business');
+                const fresh = businessRes.data?.business;
+                if (fresh) {
+                    setMyBusiness(fresh);
+                    onStaffRefresh?.(fresh);
+                } else {
+                    setMyBusiness((prev: any) => prev ? { ...prev, workingHours: hoursList } : prev);
+                }
+            } catch {
+                setMyBusiness((prev: any) => prev ? { ...prev, workingHours: hoursList } : prev);
+                showToast('שעות הפעילות נשמרו, אך רענון המשמרות נכשל.');
+                return;
+            }
+            showToast('שעות הפעילות של העסק עודכנו בהצלחה!');
         } catch (err) {
-            alert('עדכון נכשל.');
+            showToast('עדכון נכשל.');
         } finally {
             setLoading(false);
         }
