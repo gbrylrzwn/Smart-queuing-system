@@ -5,246 +5,272 @@ type AssistantRequest = {
   systemInstruction: string;
   contents: ChatTurn[];
   question: string;
-  role: string;
-  facts: Record<string, unknown>;
 };
+
+type GeminiFailure = {
+  ok: false;
+  kind: 'auth' | 'unavailable';
+  status: number;
+  reason: string;
+};
+
+type GeminiSuccess = { ok: true; text: string };
 
 const FLASH_TTL_MS = 6 * 60 * 60 * 1000;
-const FALLBACK_FLASH = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+const PREFERRED_FLASH = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+const AUTH_MESSAGE = 'שגיאת חיבור לשירות הבינה המלאכותית (יש לבדוק את מפתח ה-API בשרת)';
+const UNAVAILABLE_MESSAGE = 'לא התקבלה תשובה חיה משירות הבינה המלאכותית. נסה שוב בעוד רגע.';
 
-let cachedFlash: { name: string; at: number } | null = null;
+let cachedFlash: { names: string[]; at: number } | null = null;
 
-const geminiHost = () => {
-  const domain = ['generativelanguage', 'googleapis', 'com'].join('.');
-  return `https://${domain}/v1beta`;
-};
+const geminiHost = () => 'https://generativelanguage.googleapis.com/v1beta';
 
-const cleanupAnswer = (value: string) => value.replace(/\*\*/g, '').trim();
-
-const flashVersion = (name: string): number[] => {
-  const match = name.match(/gemini-(\d+)(?:\.(\d+))?(?:\.(\d+))?-flash$/i);
-  if (!match) return [0, 0, 0];
-  return [Number(match[1] || 0), Number(match[2] || 0), Number(match[3] || 0)];
-};
+const cleanupAnswer = (value: string) =>
+  value
+    .replace(/\*\*/g, '')
+    .replace(/^#{1,6}\s+/gm, '')
+    .trim();
 
 const wantsCopy = (question: string) =>
   /(נסח|ניסוח|טיוט|העתק|וואטסאפ|מסרון|הודע)/.test(question);
 
-const discoverGeminiFlashModels = async (apiKey: string): Promise<string[]> => {
-  if (cachedFlash && Date.now() - cachedFlash.at < FLASH_TTL_MS) {
-    return [cachedFlash.name, ...FALLBACK_FLASH.filter((name) => name !== cachedFlash?.name)];
+const flashRank = (name: string): number => {
+  const match = name.match(/^gemini-(\d+)(?:\.(\d+))?(?:\.(\d+))?-flash$/i);
+  if (!match) return -1;
+  return Number(match[1]) * 1_000_000 + Number(match[2] || 0) * 1_000 + Number(match[3] || 0);
+};
+
+const readErrorReason = (data: any): string => {
+  const status = typeof data?.error?.status === 'string' ? data.error.status : '';
+  const message = typeof data?.error?.message === 'string' ? data.error.message : '';
+  const block = typeof data?.promptFeedback?.blockReason === 'string' ? data.promptFeedback.blockReason : '';
+  return [status, message, block].filter(Boolean).join(' — ') || 'unknown';
+};
+
+const isAuthOrQuota = (status: number, reason: string): boolean => {
+  if (status === 401 || status === 403 || status === 429) return true;
+  return /api[ _-]?key|unauthenticated|permission denied|quota|resource_exhausted|billing|exceeded your|expired/i.test(reason);
+};
+
+const isRetiredModel = (status: number, reason: string): boolean =>
+  status === 404 || /not found|deprecated|no longer available|is not supported|unknown model/i.test(reason);
+
+const extractAnswerText = (data: any): string => {
+  const parts = data?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return '';
+  return parts
+    .filter((part: any) => part && part.thought !== true && typeof part.text === 'string')
+    .map((part: any) => String(part.text).trim())
+    .filter(Boolean)
+    .join('\n')
+    .trim();
+};
+
+const orderFlashModels = (names: string[]): string[] => {
+  const unique = Array.from(new Set(names.filter((name) => flashRank(name) >= 0)));
+  unique.sort((left, right) => flashRank(right) - flashRank(left));
+  for (const preferred of PREFERRED_FLASH) {
+    if (!unique.includes(preferred)) unique.push(preferred);
+  }
+  return unique.slice(0, 4);
+};
+
+const discoverGeminiFlashModels = async (
+  apiKey: string
+): Promise<{ ok: true; models: string[] } | GeminiFailure> => {
+    if (cachedFlash && Date.now() - cachedFlash.at < FLASH_TTL_MS) {
+    return { ok: true, models: orderFlashModels(cachedFlash.names) };
   }
 
   try {
-    const response = await fetch(`${geminiHost()}/models?key=${encodeURIComponent(apiKey)}`, {
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!response.ok) return FALLBACK_FLASH;
+    const discovered: string[] = [];
+    let pageToken = '';
 
-    const data = await response.json().catch(() => ({}));
-    const names = (Array.isArray(data?.models) ? data.models : [])
-      .filter((model: any) => Array.isArray(model?.supportedGenerationMethods) && model.supportedGenerationMethods.includes('generateContent'))
-      .map((model: any) => String(model?.name || '').replace(/^models\//, ''))
-      .filter((name: string) => /^gemini-\d+(?:\.\d+)*-flash$/.test(name));
+    for (let page = 0; page < 3; page += 1) {
+      const url = new URL(`${geminiHost()}/models`);
+      url.searchParams.set('key', apiKey);
+      if (pageToken) url.searchParams.set('pageToken', pageToken);
 
-    names.sort((left: string, right: string) => {
-      const a = flashVersion(left);
-      const b = flashVersion(right);
-      for (let index = 0; index < 3; index += 1) {
-        if (a[index] !== b[index]) return b[index] - a[index];
+      const response = await fetch(url, {
+        headers: { 'x-goog-api-key': apiKey },
+        signal: AbortSignal.timeout(8000),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const reason = readErrorReason(data);
+        console.error(`[Gemini] ListModels failed status=${response.status} reason=${reason}`);
+        if (isAuthOrQuota(response.status, reason)) {
+          return { ok: false, kind: 'auth', status: response.status, reason };
+        }
+        return { ok: true, models: orderFlashModels(PREFERRED_FLASH) };
       }
-      return 0;
-    });
 
-    if (names[0]) {
-      cachedFlash = { name: names[0], at: Date.now() };
-      return names.slice(0, 3);
+      const pageNames = (Array.isArray(data?.models) ? data.models : [])
+        .filter(
+          (model: any) =>
+            Array.isArray(model?.supportedGenerationMethods) &&
+            model.supportedGenerationMethods.includes('generateContent')
+        )
+        .map((model: any) => String(model?.name || '').replace(/^models\//, ''))
+        .filter((name: string) => flashRank(name) >= 0);
+      discovered.push(...pageNames);
+
+      pageToken = typeof data?.nextPageToken === 'string' ? data.nextPageToken : '';
+      if (!pageToken) break;
     }
-  } catch (error) {
-    console.error('Gemini ListModels failed:', error instanceof Error ? error.message : 'unknown');
-  }
 
-  return FALLBACK_FLASH;
+    const models = orderFlashModels(discovered);
+    if (discovered.length > 0) {
+      cachedFlash = { names: models, at: Date.now() };
+    }
+    return { ok: true, models };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : 'unknown';
+    console.error(`[Gemini] ListModels failed status=0 reason=${reason}`);
+    return { ok: true, models: orderFlashModels(PREFERRED_FLASH) };
+  }
 };
 
-const generateWithGemini = async (apiKey: string, systemInstruction: string, contents: ChatTurn[]): Promise<string | null> => {
-  let models = await discoverGeminiFlashModels(apiKey);
+const postGenerateContent = async (
+  apiKey: string,
+  modelName: string,
+  systemInstruction: string,
+  contents: ChatTurn[],
+  disableThinking: boolean
+): Promise<{ response: Response; data: any }> => {
+  const response = await fetch(
+    `${geminiHost()}/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      signal: AbortSignal.timeout(20000),
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemInstruction }] },
+        contents,
+        generationConfig: {
+          temperature: 0.7,
+          maxOutputTokens: 4096,
+          ...(disableThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+        },
+      }),
+    }
+  );
+  const data = await response.json().catch(() => ({}));
+  return { response, data };
+};
+
+const generateWithGemini = async (
+  apiKey: string,
+  systemInstruction: string,
+  contents: ChatTurn[]
+): Promise<GeminiSuccess | GeminiFailure> => {
+  const discovered = await discoverGeminiFlashModels(apiKey);
+  if (!discovered.ok) return discovered;
+
+  let models = discovered.models;
   let refreshed = false;
+  let lastFailure: GeminiFailure = {
+    ok: false,
+    kind: 'unavailable',
+    status: 0,
+    reason: 'no live Gemini response',
+  };
 
   for (let index = 0; index < models.length; index += 1) {
     const modelName = models[index];
     try {
-      const response = await fetch(
-        `${geminiHost()}/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: AbortSignal.timeout(12000),
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemInstruction }] },
-            contents,
-            generationConfig: { temperature: 0.55, maxOutputTokens: 550 },
-          }),
+      let { response, data } = await postGenerateContent(apiKey, modelName, systemInstruction, contents, false);
+      let reason = readErrorReason(data);
+
+      if (response.ok && !extractAnswerText(data)) {
+        const retry = await postGenerateContent(apiKey, modelName, systemInstruction, contents, true);
+        if (retry.response.ok && extractAnswerText(retry.data)) {
+          response = retry.response;
+          data = retry.data;
+        } else if (!retry.response.ok) {
+          response = retry.response;
+          data = retry.data;
+          reason = readErrorReason(retry.data);
         }
-      );
-      const data = await response.json().catch(() => ({}));
+      }
+
       if (response.ok) {
-        const text = data?.candidates?.at(0)?.content?.parts?.at(0)?.text;
-        if (typeof text === 'string' && text.trim()) return text;
+        const text = extractAnswerText(data);
+        if (text) return { ok: true, text };
+        lastFailure = { ok: false, kind: 'unavailable', status: response.status, reason: 'empty generateContent text' };
+        console.error(`[Gemini] generateContent empty status=${response.status} model=${modelName} reason=${lastFailure.reason}`);
         continue;
       }
 
-      const message = String(data?.error?.message || '');
-      const retired = response.status === 404 || /not found|deprecated|no longer available|is not supported/i.test(message);
-      if (retired && !refreshed) {
+      reason = readErrorReason(data);
+      console.error(`[Gemini] generateContent failed status=${response.status} model=${modelName} reason=${reason}`);
+
+      if (isAuthOrQuota(response.status, reason)) {
+        return { ok: false, kind: 'auth', status: response.status, reason };
+      }
+
+      lastFailure = { ok: false, kind: 'unavailable', status: response.status, reason };
+
+      if (isRetiredModel(response.status, reason) && !refreshed) {
         cachedFlash = null;
         refreshed = true;
-        models = await discoverGeminiFlashModels(apiKey);
+        const again = await discoverGeminiFlashModels(apiKey);
+        if (!again.ok) return again;
+        models = again.models;
         index = -1;
       }
     } catch (error) {
-      console.error('Gemini generate failed:', error instanceof Error ? error.message : 'unknown');
+      const reason = error instanceof Error ? error.message : 'unknown';
+      console.error(`[Gemini] generateContent failed status=0 model=${modelName} reason=${reason}`);
+      lastFailure = { ok: false, kind: 'unavailable', status: 0, reason };
     }
   }
 
-  return null;
+  return lastFailure;
 };
 
-const generateWithChatProvider = async (
-  url: string,
-  apiKey: string,
-  model: string,
-  systemInstruction: string,
-  contents: ChatTurn[]
-): Promise<string | null> => {
-  try {
-    const messages = [
-      { role: 'system', content: systemInstruction },
-      ...contents.map((turn) => ({
-        role: turn.role === 'model' ? 'assistant' : 'user',
-        content: turn.parts.map((part) => part.text).join('\n'),
-      })),
-    ];
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      signal: AbortSignal.timeout(12000),
-      body: JSON.stringify({
-        model,
-        messages,
-        temperature: 0.55,
-        max_tokens: 550,
-      }),
-    });
-    if (!response.ok) return null;
-    const data = await response.json().catch(() => ({}));
-    const text = data?.choices?.at(0)?.message?.content;
-    return typeof text === 'string' && text.trim() ? text : null;
-  } catch (error) {
-    console.error('Backup assistant provider failed:', error instanceof Error ? error.message : 'unknown');
-    return null;
+const buildContents = (contents: ChatTurn[], question: string): ChatTurn[] => {
+  const turns = contents
+    .map((turn) => ({
+      role: turn.role === 'model' ? 'model' : 'user',
+      parts: [{ text: turn.parts.map((part) => part.text).join('\n').trim() }],
+    }))
+    .filter((turn) => turn.parts[0].text.length > 0)
+    .slice(-12);
+
+  const last = turns.at(-1);
+  if (!last || last.role !== 'user' || last.parts[0].text !== question) {
+    turns.push({ role: 'user', parts: [{ text: question }] });
   }
-};
-
-const localHebrewReply = (role: string, question: string, facts: Record<string, unknown>): string => {
-  const businessName = String(facts.businessName || 'העסק');
-
-  if (role === 'BUSINESS_OWNER') {
-    if (/(נסח|ניסוח|טיוט|הודע|וואטסאפ|מסרון)/.test(question)) {
-      if (/חג|שעות|סגור/.test(question)) {
-        return `שלום,\n${businessName} מעדכן על שינוי בשעות הפעילות. נשמח לראות אתכם במועד הקרוב, ואפשר לקבוע תור ישירות מהקישור הקבוע של העסק.\nתודה, ${businessName}`;
-      }
-      return `היי!\nיש לנו מקום אצל ${businessName} ונשמח לשמור לכם תור. אפשר לקבוע בקליק מהקישור של העסק, ואם אין שעה פנויה אפשר להיכנס לרשימת ההמתנה.\nמחכים לכם, ${businessName}`;
-    }
-    if (/הכנס|תור|יומן|תפוס|שעה/.test(question)) {
-      return [
-        `מצב ${businessName} לפי הנתונים של העסק הזה בלבד:`,
-        `תורים קרובים פעילים: ${Number(facts.upcomingAppointmentsCount || 0)}.`,
-        `תורים ששולמו החודש: ${Number(facts.paidAppointmentsThisMonth || 0)}.`,
-        `הכנסות ששולמו החודש: ₪${Number(facts.monthlyRevenueILS || 0)}.`,
-        'כדי למלא שעות פנויות כדאי לפנות ללקוחות קבועים, להפעיל רשימת המתנה ולשלוח תזכורת קצרה.',
-      ].join('\n');
-    }
-    return `אני היועץ של ${businessName}. אפשר לבקש ניסוח הודעה ללקוחות, או לשאול על התורים וההכנסות של העסק הזה בלבד.`;
-  }
-
-  if (role === 'SUPER_ADMIN') {
-    return [
-      'סיכום פלטפורמה לפי נתונים מצרפיים בלבד, בלי פרטים אישיים של עסקים או לקוחות:',
-      `עסקים רשומים: ${Number(facts.totalBusinesses || 0)}.`,
-      `מנויים פעילים: ${Number(facts.activeSubs || 0)}.`,
-      `בתקופת ניסיון: ${Number(facts.trialSubs || 0)}.`,
-      `מושעים: ${Number(facts.suspendedSubs || 0)}.`,
-      `סה"כ תורים במערכת: ${Number(facts.totalAppointments || 0)}.`,
-      'אני מסייע רק בתפעול SmartQueue ולא חושף טלפונים, הכנסות פרטיות או רשימות לקוחות.',
-    ].join('\n');
-  }
-
-  const appointments = Array.isArray(facts.myAppointments) ? facts.myAppointments : [];
-  if (/תור|ביטול|המתנה/.test(question)) {
-    if (appointments.length === 0) {
-      return 'אין לך כרגע תורים פעילים. בדף הבית בוחרים עסק, אחר כך שירות ותאריך. אם היום מלא, אפשר להיכנס לרשימת ההמתנה מתוך מסך הקביעה.';
-    }
-    const lines = appointments.slice(0, 5).map((item: any) =>
-      `• ${item.business || 'עסק'} — ${item.service || 'טיפול'} בתאריך ${item.date || ''} בשעה ${item.time || ''}`
-    );
-    return `התורים הפעילים שלך:\n${lines.join('\n')}\nביטול תור זמין ממסך "התורים שלי", לפי מדיניות הביטול של העסק.`;
-  }
-
-  const businesses = Array.isArray(facts.businesses) ? facts.businesses : [];
-  if (businesses.length > 0 && /עסק|מחיר|פתוח|טיפול|שירות/.test(question)) {
-    const lines = businesses.slice(0, 8).map((item: any) => {
-      const services = Array.isArray(item.services)
-        ? item.services.slice(0, 3).map((service: any) => `${service.name} (₪${service.price})`).join(', ')
-        : '';
-      return `• ${item.name || 'עסק'}${item.address ? ` — ${item.address}` : ''}${services ? `: ${services}` : ''}`;
-    });
-    return `עסקים פעילים שאפשר לקבוע אצלם:\n${lines.join('\n')}`;
-  }
-
-  return 'אפשר לשאול אותי על עסקים, מחירים, התורים שלך, ביטול תור או רשימת המתנה. אני מציג רק את הנתונים של החשבון שלך ומידע ציבורי על עסקים פעילים.';
+  return turns;
 };
 
 export class AiService {
-  public static async generateAssistantAnswer(input: AssistantRequest): Promise<{ answer: string; offerCopy: boolean }> {
+  public static async generateAssistantAnswer(
+    input: AssistantRequest
+  ): Promise<{ answer: string; offerCopy: boolean }> {
     const offerCopy = wantsCopy(input.question);
     const geminiKey = String(process.env.GEMINI_API_KEY || '').trim();
-    const openaiKey = String(process.env.OPENAI_API_KEY || '').trim();
-    const groqKey = String(process.env.GROQ_API_KEY || '').trim();
 
-    if (geminiKey) {
-      const geminiText = await generateWithGemini(geminiKey, input.systemInstruction, input.contents);
-      if (geminiText) return { answer: cleanupAnswer(geminiText), offerCopy };
+    if (!geminiKey) {
+      console.error('[Gemini] GEMINI_API_KEY is missing on the server. status=0 reason=API key not configured');
+      return { answer: AUTH_MESSAGE, offerCopy: false };
     }
 
-    if (openaiKey) {
-      const openaiText = await generateWithChatProvider(
-        'https://api.openai.com/v1/chat/completions',
-        openaiKey,
-        'gpt-4o-mini',
-        input.systemInstruction,
-        input.contents
-      );
-      if (openaiText) return { answer: cleanupAnswer(openaiText), offerCopy };
+    const result = await generateWithGemini(geminiKey, input.systemInstruction, buildContents(input.contents, input.question));
+    if (result.ok) {
+      return { answer: cleanupAnswer(result.text), offerCopy };
     }
 
-    if (groqKey) {
-      const groqText = await generateWithChatProvider(
-        'https://api.groq.com/openai/v1/chat/completions',
-        groqKey,
-        'llama-3.3-70b-versatile',
-        input.systemInstruction,
-        input.contents
-      );
-      if (groqText) return { answer: cleanupAnswer(groqText), offerCopy };
+    if (result.kind === 'auth') {
+      console.error(`[Gemini] auth/quota rejected status=${result.status} reason=${result.reason}`);
+      return { answer: AUTH_MESSAGE, offerCopy: false };
     }
 
-    return {
-      answer: localHebrewReply(input.role, input.question, input.facts),
-      offerCopy,
-    };
+    console.error(`[Gemini] live answer unavailable status=${result.status} reason=${result.reason}`);
+    return { answer: UNAVAILABLE_MESSAGE, offerCopy: false };
   }
 }
