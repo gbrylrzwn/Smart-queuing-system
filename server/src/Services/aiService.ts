@@ -17,13 +17,26 @@ type GeminiFailure = {
 type GeminiSuccess = { ok: true; text: string };
 
 const FLASH_TTL_MS = 6 * 60 * 60 * 1000;
-const PREFERRED_FLASH = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+const EXHAUSTED_TTL_MS = 60 * 60 * 1000;
+const PRIORITY_FLASH = [
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-lite',
+];
 const AUTH_MESSAGE = 'שגיאת חיבור לשירות הבינה המלאכותית (יש לבדוק את מפתח ה-API בשרת)';
 const UNAVAILABLE_MESSAGE = 'לא התקבלה תשובה חיה משירות הבינה המלאכותית. נסה שוב בעוד רגע.';
 
 let cachedFlash: { names: string[]; at: number } | null = null;
+const exhaustedUntil = new Map<string, number>();
 
 const geminiHost = () => 'https://generativelanguage.googleapis.com/v1beta';
+
+const readGeminiApiKeys = (): string[] => {
+  const primary = String(process.env.GEMINI_API_KEY || '').trim();
+  const backup = String(process.env.GEMINI_API_KEY_BACKUP || '').trim();
+  return Array.from(new Set([primary, backup].filter((key) => key.length > 0)));
+};
 
 const cleanupAnswer = (value: string) =>
   value
@@ -34,10 +47,51 @@ const cleanupAnswer = (value: string) =>
 const wantsCopy = (question: string) =>
   /(נסח|ניסוח|טיוט|העתק|וואטסאפ|מסרון|הודע)/.test(question);
 
-const flashRank = (name: string): number => {
-  const match = name.match(/^gemini-(\d+)(?:\.(\d+))?(?:\.(\d+))?-flash$/i);
-  if (!match) return -1;
-  return Number(match[1]) * 1_000_000 + Number(match[2] || 0) * 1_000 + Number(match[3] || 0);
+const isGeminiFlashModel = (name: string): boolean =>
+  /^gemini-/i.test(name) && /flash/i.test(name);
+
+const isExperimentalFlash = (name: string): boolean =>
+  /preview|experimental|-exp(?:-|$)|gemini-3(?:[.-]|$)/i.test(name);
+
+const flashTier = (name: string): number => {
+  const priority = PRIORITY_FLASH.indexOf(name);
+  if (priority >= 0) return priority;
+  if (isExperimentalFlash(name)) return 100;
+  return 10;
+};
+
+const orderFlashModels = (names: string[]): string[] => {
+  const unique = Array.from(new Set(names.filter((name) => isGeminiFlashModel(name))));
+  for (const preferred of PRIORITY_FLASH) {
+    if (!unique.includes(preferred)) unique.push(preferred);
+  }
+  unique.sort((left, right) => {
+    const byTier = flashTier(left) - flashTier(right);
+    if (byTier !== 0) return byTier;
+    return left.localeCompare(right);
+  });
+  return unique;
+};
+
+const exhaustionKey = (apiKey: string, modelName: string) => `${apiKey}\0${modelName}`;
+
+const isModelExhausted = (apiKey: string, modelName: string): boolean => {
+  const key = exhaustionKey(apiKey, modelName);
+  const until = exhaustedUntil.get(key);
+  if (!until) return false;
+  if (Date.now() >= until) {
+    exhaustedUntil.delete(key);
+    return false;
+  }
+  return true;
+};
+
+const markModelExhausted = (apiKey: string, modelName: string) => {
+  const now = Date.now();
+  for (const [key, until] of exhaustedUntil) {
+    if (until <= now) exhaustedUntil.delete(key);
+  }
+  exhaustedUntil.set(exhaustionKey(apiKey, modelName), now + EXHAUSTED_TTL_MS);
 };
 
 const readErrorReason = (data: any): string => {
@@ -47,13 +101,19 @@ const readErrorReason = (data: any): string => {
   return [status, message, block].filter(Boolean).join(' — ') || 'unknown';
 };
 
-const isAuthOrQuota = (status: number, reason: string): boolean => {
-  if (status === 401 || status === 403 || status === 429) return true;
-  return /api[ _-]?key|unauthenticated|permission denied|quota|resource_exhausted|billing|exceeded your|expired/i.test(reason);
+const isQuotaExhausted = (status: number, reason: string): boolean => {
+  if (status === 429) return true;
+  return /resource_exhausted|\bquota\b|rate[- ]limit|exceeded your/i.test(reason);
 };
 
 const isRetiredModel = (status: number, reason: string): boolean =>
   status === 404 || /not found|deprecated|no longer available|is not supported|unknown model/i.test(reason);
+
+const isAuthFailure = (status: number, reason: string): boolean => {
+  if (isQuotaExhausted(status, reason) || isRetiredModel(status, reason)) return false;
+  if (status === 401 || status === 403) return true;
+  return /api[ _-]?key|unauthenticated|permission denied|billing|expired/i.test(reason);
+};
 
 const extractAnswerText = (data: any): string => {
   const parts = data?.candidates?.[0]?.content?.parts;
@@ -66,19 +126,10 @@ const extractAnswerText = (data: any): string => {
     .trim();
 };
 
-const orderFlashModels = (names: string[]): string[] => {
-  const unique = Array.from(new Set(names.filter((name) => flashRank(name) >= 0)));
-  unique.sort((left, right) => flashRank(right) - flashRank(left));
-  for (const preferred of PREFERRED_FLASH) {
-    if (!unique.includes(preferred)) unique.push(preferred);
-  }
-  return unique.slice(0, 4);
-};
-
 const discoverGeminiFlashModels = async (
   apiKey: string
 ): Promise<{ ok: true; models: string[] } | GeminiFailure> => {
-    if (cachedFlash && Date.now() - cachedFlash.at < FLASH_TTL_MS) {
+  if (cachedFlash && Date.now() - cachedFlash.at < FLASH_TTL_MS) {
     return { ok: true, models: orderFlashModels(cachedFlash.names) };
   }
 
@@ -99,10 +150,10 @@ const discoverGeminiFlashModels = async (
       if (!response.ok) {
         const reason = readErrorReason(data);
         console.error(`[Gemini] ListModels failed status=${response.status} reason=${reason}`);
-        if (isAuthOrQuota(response.status, reason)) {
+        if (isAuthFailure(response.status, reason)) {
           return { ok: false, kind: 'auth', status: response.status, reason };
         }
-        return { ok: true, models: orderFlashModels(PREFERRED_FLASH) };
+        break;
       }
 
       const pageNames = (Array.isArray(data?.models) ? data.models : [])
@@ -112,7 +163,7 @@ const discoverGeminiFlashModels = async (
             model.supportedGenerationMethods.includes('generateContent')
         )
         .map((model: any) => String(model?.name || '').replace(/^models\//, ''))
-        .filter((name: string) => flashRank(name) >= 0);
+        .filter((name: string) => isGeminiFlashModel(name));
       discovered.push(...pageNames);
 
       pageToken = typeof data?.nextPageToken === 'string' ? data.nextPageToken : '';
@@ -127,7 +178,7 @@ const discoverGeminiFlashModels = async (
   } catch (error) {
     const reason = error instanceof Error ? error.message : 'unknown';
     console.error(`[Gemini] ListModels failed status=0 reason=${reason}`);
-    return { ok: true, models: orderFlashModels(PREFERRED_FLASH) };
+    return { ok: true, models: orderFlashModels(PRIORITY_FLASH) };
   }
 };
 
@@ -163,73 +214,138 @@ const postGenerateContent = async (
 };
 
 const generateWithGemini = async (
-  apiKey: string,
+  apiKeys: string[],
   systemInstruction: string,
   contents: ChatTurn[]
 ): Promise<GeminiSuccess | GeminiFailure> => {
-  const discovered = await discoverGeminiFlashModels(apiKey);
-  if (!discovered.ok) return discovered;
+  const deadKeys = new Set<string>();
+  let models: string[] | null = null;
+  let lastAuth: GeminiFailure | null = null;
 
-  let models = discovered.models;
+  for (const apiKey of apiKeys) {
+    const discovered = await discoverGeminiFlashModels(apiKey);
+    if (discovered.ok) {
+      models = discovered.models;
+      break;
+    }
+    deadKeys.add(apiKey);
+    lastAuth = discovered;
+  }
+
+  if (!models) {
+    return (
+      lastAuth ?? {
+        ok: false,
+        kind: 'auth',
+        status: 0,
+        reason: 'API key not configured',
+      }
+    );
+  }
+
   let refreshed = false;
-  let lastFailure: GeminiFailure = {
-    ok: false,
-    kind: 'unavailable',
-    status: 0,
-    reason: 'no live Gemini response',
-  };
+  let lastSoft: GeminiFailure | null = null;
 
-  for (let index = 0; index < models.length; index += 1) {
-    const modelName = models[index];
-    try {
-      let { response, data } = await postGenerateContent(apiKey, modelName, systemInstruction, contents, false);
-      let reason = readErrorReason(data);
+  for (let keyIndex = 0; keyIndex < apiKeys.length; keyIndex += 1) {
+    const apiKey = apiKeys[keyIndex];
+    if (deadKeys.has(apiKey)) continue;
+    if (keyIndex > 0) {
+      console.error('[Gemini] trying backup API key after the previous key did not return a live answer');
+    }
 
-      if (response.ok && !extractAnswerText(data)) {
-        const retry = await postGenerateContent(apiKey, modelName, systemInstruction, contents, true);
-        if (retry.response.ok && extractAnswerText(retry.data)) {
-          response = retry.response;
-          data = retry.data;
-        } else if (!retry.response.ok) {
-          response = retry.response;
-          data = retry.data;
-          reason = readErrorReason(retry.data);
+    let attempted = false;
+    for (let index = 0; index < models.length; index += 1) {
+      const modelName = models[index];
+      if (isModelExhausted(apiKey, modelName)) continue;
+      attempted = true;
+
+      try {
+        let { response, data } = await postGenerateContent(apiKey, modelName, systemInstruction, contents, false);
+        let reason = readErrorReason(data);
+
+        if (response.ok && !extractAnswerText(data)) {
+          const retry = await postGenerateContent(apiKey, modelName, systemInstruction, contents, true);
+          if (retry.response.ok && extractAnswerText(retry.data)) {
+            response = retry.response;
+            data = retry.data;
+          } else if (!retry.response.ok) {
+            response = retry.response;
+            data = retry.data;
+            reason = readErrorReason(retry.data);
+          }
         }
+
+        if (response.ok) {
+          const text = extractAnswerText(data);
+          if (text) return { ok: true, text };
+          lastSoft = { ok: false, kind: 'unavailable', status: response.status, reason: 'empty generateContent text' };
+          console.error(`[Gemini] generateContent empty status=${response.status} model=${modelName} reason=${lastSoft.reason}`);
+          continue;
+        }
+
+        reason = readErrorReason(data);
+        const retired = isRetiredModel(response.status, reason);
+        const quota = isQuotaExhausted(response.status, reason);
+
+        if (retired || quota) {
+          if (retired) {
+            for (const key of apiKeys) markModelExhausted(key, modelName);
+          } else {
+            markModelExhausted(apiKey, modelName);
+          }
+          lastSoft = { ok: false, kind: 'unavailable', status: response.status, reason };
+          console.error(
+            `[Gemini] generateContent failed status=${response.status} model=${modelName} reason=${reason}; trying next candidate`
+          );
+
+          if (retired && !refreshed) {
+            cachedFlash = null;
+            refreshed = true;
+            const again = await discoverGeminiFlashModels(apiKey);
+            if (again.ok) {
+              for (const name of again.models) {
+                if (!models.includes(name)) models.push(name);
+              }
+            }
+          }
+          continue;
+        }
+
+        console.error(`[Gemini] generateContent failed status=${response.status} model=${modelName} reason=${reason}`);
+
+        if (isAuthFailure(response.status, reason)) {
+          deadKeys.add(apiKey);
+          lastAuth = { ok: false, kind: 'auth', status: response.status, reason };
+          break;
+        }
+
+        lastSoft = { ok: false, kind: 'unavailable', status: response.status, reason };
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : 'unknown';
+        console.error(`[Gemini] generateContent failed status=0 model=${modelName} reason=${reason}`);
+        lastSoft = { ok: false, kind: 'unavailable', status: 0, reason };
       }
+    }
 
-      if (response.ok) {
-        const text = extractAnswerText(data);
-        if (text) return { ok: true, text };
-        lastFailure = { ok: false, kind: 'unavailable', status: response.status, reason: 'empty generateContent text' };
-        console.error(`[Gemini] generateContent empty status=${response.status} model=${modelName} reason=${lastFailure.reason}`);
-        continue;
-      }
-
-      reason = readErrorReason(data);
-      console.error(`[Gemini] generateContent failed status=${response.status} model=${modelName} reason=${reason}`);
-
-      if (isAuthOrQuota(response.status, reason)) {
-        return { ok: false, kind: 'auth', status: response.status, reason };
-      }
-
-      lastFailure = { ok: false, kind: 'unavailable', status: response.status, reason };
-
-      if (isRetiredModel(response.status, reason) && !refreshed) {
-        cachedFlash = null;
-        refreshed = true;
-        const again = await discoverGeminiFlashModels(apiKey);
-        if (!again.ok) return again;
-        models = again.models;
-        index = -1;
-      }
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : 'unknown';
-      console.error(`[Gemini] generateContent failed status=0 model=${modelName} reason=${reason}`);
-      lastFailure = { ok: false, kind: 'unavailable', status: 0, reason };
+    if (!attempted) {
+      lastSoft = {
+        ok: false,
+        kind: 'unavailable',
+        status: 429,
+        reason: 'all candidate models temporarily exhausted',
+      };
     }
   }
 
-  return lastFailure;
+  return (
+    lastSoft ??
+    lastAuth ?? {
+      ok: false,
+      kind: 'unavailable',
+      status: 0,
+      reason: 'no live Gemini response',
+    }
+  );
 };
 
 const buildContents = (contents: ChatTurn[], question: string): ChatTurn[] => {
@@ -253,20 +369,24 @@ export class AiService {
     input: AssistantRequest
   ): Promise<{ answer: string; offerCopy: boolean }> {
     const offerCopy = wantsCopy(input.question);
-    const geminiKey = String(process.env.GEMINI_API_KEY || '').trim();
+    const apiKeys = readGeminiApiKeys();
 
-    if (!geminiKey) {
+    if (apiKeys.length === 0) {
       console.error('[Gemini] GEMINI_API_KEY is missing on the server. status=0 reason=API key not configured');
       return { answer: AUTH_MESSAGE, offerCopy: false };
     }
 
-    const result = await generateWithGemini(geminiKey, input.systemInstruction, buildContents(input.contents, input.question));
+    const result = await generateWithGemini(
+      apiKeys,
+      input.systemInstruction,
+      buildContents(input.contents, input.question)
+    );
     if (result.ok) {
       return { answer: cleanupAnswer(result.text), offerCopy };
     }
 
     if (result.kind === 'auth') {
-      console.error(`[Gemini] auth/quota rejected status=${result.status} reason=${result.reason}`);
+      console.error(`[Gemini] auth rejected status=${result.status} reason=${result.reason}`);
       return { answer: AUTH_MESSAGE, offerCopy: false };
     }
 
