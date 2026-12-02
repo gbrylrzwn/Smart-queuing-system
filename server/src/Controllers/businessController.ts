@@ -107,7 +107,16 @@ export class BusinessController {
         return;
       }
 
-      res.status(200).json({ business: businessProfile });
+      let contactPhone = String(businessProfile.contactPhone || '').trim();
+      if (!contactPhone && businessProfile.ownerId) {
+        const owner = await prisma.user.findUnique({
+          where: { id: businessProfile.ownerId },
+          select: { phone: true },
+        });
+        contactPhone = String(owner?.phone || '').trim();
+      }
+
+      res.status(200).json({ business: { ...businessProfile, contactPhone: contactPhone || null } });
     } catch (error) {
       next(error); // העברה בטוחה ל-Middleware המרכזי
     }
@@ -237,10 +246,16 @@ export class BusinessController {
               price: true,
             },
           },
+          owner: { select: { phone: true } },
         },
       });
 
-      res.status(200).json({ businesses });
+      const publicBusinesses = businesses.map(({ owner, contactPhone, ...business }) => ({
+        ...business,
+        contactPhone: String(contactPhone || '').trim() || String(owner?.phone || '').trim() || null,
+      }));
+
+      res.status(200).json({ businesses: publicBusinesses });
     } catch (error) {
       next(error);
     }

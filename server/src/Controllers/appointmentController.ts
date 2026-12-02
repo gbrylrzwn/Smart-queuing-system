@@ -87,7 +87,7 @@ export class AppointmentController {
         return;
       }
 
-      const dateStr = new Date(appointment.date).toLocaleDateString('he-IL');
+      const dateStr = QueueService.formatJerusalemDotted(new Date(appointment.date));
 
       if (action === 'CONFIRM') {
         const updated = await prisma.appointment.update({
@@ -191,18 +191,56 @@ export class AppointmentController {
         return;
       }
 
-      const slots = await QueueService.getAvailableSlots(businessId, serviceIds, dateStr, staffId);
-      const minAdvanceMinutes = Number(business?.minAdvanceMinutes || 0);
-      const bookableSlots = minAdvanceMinutes > 0
-        ? slots.filter((slot) => !QueueService.isBeforeMinAdvance(dateStr, slot, minAdvanceMinutes))
-        : slots;
-
-      if (staffId && await AppointmentController.isStaffOffDay(staffId, dateStr)) {
-        res.status(200).json({ slots: [], staffOffDay: true, minAdvanceMinutes, scheduleRevision });
+      const todayKey = QueueService.jerusalemTodayKey();
+      if (QueueService.parseIsoDate(dateStr)?.year && dateStr.slice(0, 10) < todayKey) {
+        res.status(200).json({
+          slots: [],
+          pastDate: true,
+          fullyBooked: false,
+          staffWorks: false,
+          staffOffDay: false,
+          minAdvanceMinutes: Number(business?.minAdvanceMinutes || 0),
+          scheduleRevision,
+        });
         return;
       }
 
-      res.status(200).json({ slots: bookableSlots, minAdvanceMinutes, scheduleRevision });
+      const opening = await QueueService.getDayOpenings(businessId, serviceIds, dateStr, staffId);
+      const minAdvanceMinutes = Number(business?.minAdvanceMinutes || 0);
+      const bookableSlots = opening.staffWorks
+        ? opening.slots.filter((slot) =>
+          !QueueService.isPastSlot(dateStr, slot) &&
+          !QueueService.isBeforeMinAdvance(dateStr, slot, minAdvanceMinutes)
+        )
+        : [];
+      const fullyBooked = opening.staffWorks && opening.capacitySlots.length > 0 && opening.slots.length === 0;
+      const tooSoonOnly = opening.staffWorks
+        && !fullyBooked
+        && bookableSlots.length === 0
+        && opening.slots.some((slot) => !QueueService.isPastSlot(dateStr, slot) && QueueService.isBeforeMinAdvance(dateStr, slot, minAdvanceMinutes));
+
+      if (!opening.staffWorks) {
+        res.status(200).json({
+          slots: [],
+          staffOffDay: true,
+          staffWorks: false,
+          fullyBooked: false,
+          tooSoonOnly: false,
+          minAdvanceMinutes,
+          scheduleRevision,
+        });
+        return;
+      }
+
+      res.status(200).json({
+        slots: bookableSlots,
+        fullyBooked,
+        tooSoonOnly,
+        staffWorks: true,
+        staffOffDay: false,
+        minAdvanceMinutes,
+        scheduleRevision,
+      });
     } catch (error: any) {
       if (error.message === 'BUSINESS_CLOSED_TODAY') {
         const closedBusinessId = Number(req.query.businessId);
@@ -220,22 +258,12 @@ export class AppointmentController {
   }
 
   private static async closureNoteFor(businessId: number, dateStr: string): Promise<string | null> {
-    const [year, month, day] = dateStr.split('-').map(Number);
-    if (!businessId || !year || !month || !day) return null;
-
-    const startOfDay = new Date(year, month - 1, day, 0, 0, 0, 0);
-    const endOfDay = new Date(year, month - 1, day, 23, 59, 59, 999);
-    const blocks = await prisma.blockedTime.findMany({
-      where: {
-        businessId,
-        staffId: null,
-        startTime: '00:00',
-        endTime: '23:59',
-        date: { gte: startOfDay, lte: endOfDay },
-      },
-      select: { reason: true },
-    });
-    const note = blocks.map((block) => (block.reason || '').trim()).find((reason) => reason.length > 0);
+    if (!businessId || !QueueService.parseIsoDate(dateStr)) return null;
+    const blocks = await QueueService.blocksForCalendarDay(businessId, dateStr);
+    const note = blocks
+      .filter((block) => QueueService.isFullDayClosure(block))
+      .map((block) => (block.reason || '').trim())
+      .find((reason) => reason.length > 0);
     return note || null;
   }
 
@@ -245,10 +273,10 @@ export class AppointmentController {
     });
     if (hours.length === 0) return false;
 
-    const [year, month, day] = dateStr.split('-').map(Number);
-    if (!year || !month || !day) return false;
+    const parts = QueueService.parseIsoDate(dateStr);
+    if (!parts) return false;
 
-    const dayOfWeek = new Date(year, month - 1, day, 12, 0, 0).getDay();
+    const dayOfWeek = QueueService.weekdayIndex(parts.year, parts.month, parts.day);
     const today = hours.find((item) => item.day === dayOfWeek);
     return !today || !today.isOpen;
   }
@@ -402,17 +430,31 @@ export class AppointmentController {
         dateStr: String(date),
         startTime: String(startTime)
       });
-      let responseAppointment = newAppointment;
-      if (targetBiz?.smartBiEnabled && clientId) {
-        const bookingClient = await prisma.user.findUnique({ where: { id: Number(clientId) } });
-        if (bookingClient && (bookingClient.noShowCount || 0) >= (targetBiz.maxNoShowsAllowed || 2)) {
-          await prisma.appointment.update({
-            where: { id: newAppointment.id },
-            data: { status: 'PENDING' },
-          });
-          responseAppointment = { ...newAppointment, status: 'PENDING' };
-        }
+      const bookingClient = clientId
+        ? await prisma.user.findUnique({ where: { id: Number(clientId) } })
+        : null;
+      const needsApproval = Boolean(
+        targetBiz?.smartBiEnabled &&
+        bookingClient &&
+        (bookingClient.noShowCount || 0) >= (targetBiz?.maxNoShowsAllowed || 2)
+      );
+      if (needsApproval) {
+        await prisma.appointment.update({
+          where: { id: newAppointment.id },
+          data: { status: 'PENDING' },
+        });
+      } else if (newAppointment.status !== 'CONFIRMED') {
+        await prisma.appointment.update({
+          where: { id: newAppointment.id },
+          data: { status: 'CONFIRMED' },
+        });
       }
+      const storedBooking = await prisma.appointment.findUnique({
+        where: { id: newAppointment.id },
+        select: { status: true },
+      });
+      const actualStatus = storedBooking?.status || 'CONFIRMED';
+      const responseAppointment = { ...newAppointment, status: actualStatus };
 
       const ownerUser = await prisma.user.findUnique({ where: { id: newAppointment.business.ownerId } });
       const clientUser = await prisma.user.findUnique({ where: { id: clientId } });
@@ -422,7 +464,7 @@ export class AppointmentController {
       });
 
       const staffNote = newAppointment.staffName ? ` אצל ${newAppointment.staffName}` : '';
-      const formattedDate = new Date(newAppointment.date).toLocaleDateString('he-IL');
+      const formattedDate = QueueService.dottedFromIso(String(date));
 
       if (ownerUser) {
         await NotificationService.notifyUser({
@@ -468,12 +510,17 @@ export class AppointmentController {
       res.status(201).json({
         message: awaitingApproval
           ? 'בקשת התור נשלחה לבעל העסק וממתינה לאישור. התור ייקבע רק לאחר אישור בעל העסק.'
-          : 'Appointment booked successfully.',
+          : 'התור נקבע בהצלחה.',
         awaitingApproval,
+        status: responseAppointment.status,
         appointment: responseAppointment
       });
     } catch (error: any) {
       if (AppointmentController.respondIfBookingPolicyError(res, error)) return;
+      if (error.message === 'PAST_DATE') {
+        res.status(400).json({ error: 'לא ניתן לקבוע תור לתאריך שכבר עבר.' });
+        return;
+      }
       if (error.message === 'BUSINESS_CLOSED_TODAY') {
         res.status(409).json({ error: 'העסק סגור בתאריך זה (חופשה או סגירה ביומן). אנא בחר תאריך אחר.' });
         return;
@@ -650,7 +697,7 @@ export class AppointmentController {
 
 
       const ownerUser = await prisma.user.findUnique({ where: { id: appointment.business.ownerId } });
-      const dateStr = new Date(appointment.date).toLocaleDateString('he-IL');
+      const dateStr = QueueService.formatJerusalemDotted(new Date(appointment.date));
       if (ownerUser) {
         await NotificationService.notifyUser({
           userId: ownerUser.id,
@@ -981,7 +1028,7 @@ export class AppointmentController {
       }
 
       if (currentApp.client && currentApp.status !== 'CONFIRMED') {
-        const dateStr = new Date(currentApp.date).toLocaleDateString('he-IL');
+        const dateStr = QueueService.formatJerusalemDotted(new Date(currentApp.date));
         const staffNote = currentApp.staffName ? ` אצל ${currentApp.staffName}` : '';
         await NotificationService.notifyUser({
           userId: currentApp.client.id,
@@ -1024,7 +1071,7 @@ export class AppointmentController {
       });
 
       if (appointment.client) {
-        const dateStr = new Date(appointment.date).toLocaleDateString('he-IL');
+        const dateStr = QueueService.formatJerusalemDotted(new Date(appointment.date));
         await NotificationService.notifyUser({
           userId: appointment.client.id,
           businessId: appointment.businessId,
@@ -1275,11 +1322,11 @@ export class AppointmentController {
   }
 
   public static async autoCompletePastAppointments(
-    businessIdOrScope: number | { businessId?: number; clientId?: number }
+    businessIdOrScope?: number | { businessId?: number; clientId?: number }
   ): Promise<void> {
     const scope = typeof businessIdOrScope === 'number'
       ? { businessId: businessIdOrScope }
-      : businessIdOrScope;
+      : (businessIdOrScope || {});
 
     const now = new Date();
     const confirmedApps = await prisma.appointment.findMany({
@@ -1293,11 +1340,12 @@ export class AppointmentController {
     const expiredIds: number[] = [];
 
     for (const app of confirmedApps) {
-      const appDate = new Date(app.date);
+      const key = QueueService.jerusalemDateKey(new Date(app.date));
+      const parts = QueueService.parseIsoDate(key);
+      if (!parts) continue;
       const [endHour, endMinute] = (app.endTime || '23:59').split(':').map(Number);
-      appDate.setHours(endHour, endMinute, 0, 0);
-
-      if (appDate < now) {
+      const endAt = QueueService.zonedWallTime(parts.year, parts.month, parts.day, endHour || 0, endMinute || 0);
+      if (endAt.getTime() <= now.getTime()) {
         expiredIds.push(app.id);
       }
     }
@@ -1466,14 +1514,26 @@ export class AppointmentController {
         dateStr: String(date),
         startTime: String(startTime)
       });
-      let quickAppointment = newAppointment;
-      if (newAppointment.business?.smartBiEnabled && (clientUser.noShowCount || 0) >= (newAppointment.business.maxNoShowsAllowed || 2)) {
+      const quickNeedsApproval = Boolean(
+        newAppointment.business?.smartBiEnabled &&
+        (clientUser.noShowCount || 0) >= (newAppointment.business.maxNoShowsAllowed || 2)
+      );
+      if (quickNeedsApproval) {
         await prisma.appointment.update({
           where: { id: newAppointment.id },
           data: { status: 'PENDING' },
         });
-        quickAppointment = { ...newAppointment, status: 'PENDING' };
+      } else if (newAppointment.status !== 'CONFIRMED') {
+        await prisma.appointment.update({
+          where: { id: newAppointment.id },
+          data: { status: 'CONFIRMED' },
+        });
       }
+      const storedQuick = await prisma.appointment.findUnique({
+        where: { id: newAppointment.id },
+        select: { status: true },
+      });
+      const quickAppointment = { ...newAppointment, status: storedQuick?.status || 'CONFIRMED' };
 
       await GoogleCalendarController.syncAppointmentToGoogle(Number(businessId), {
         ...quickAppointment,
@@ -1482,7 +1542,7 @@ export class AppointmentController {
 
       const ownerUser = await prisma.user.findUnique({ where: { id: newAppointment.business.ownerId } });
       const staffNote = newAppointment.staffName ? ` אצל ${newAppointment.staffName}` : '';
-      const formattedDate = new Date(newAppointment.date).toLocaleDateString('he-IL');
+      const formattedDate = QueueService.dottedFromIso(String(date));
       const awaitingApproval = quickAppointment.status === 'PENDING';
 
       if (ownerUser) {
@@ -1536,6 +1596,7 @@ export class AppointmentController {
             ? 'בקשת התור נשלחה לבעל העסק וממתינה לאישור. התור ייקבע רק לאחר אישור בעל העסק.'
             : 'התור נקבע בהצלחה!',
           awaitingApproval,
+          status: quickAppointment.status,
           appointment: quickAppointment,
           token,
           user: {
@@ -1554,10 +1615,15 @@ export class AppointmentController {
           ? 'בקשת התור נשלחה לבעל העסק וממתינה לאישור. התור ייקבע רק לאחר אישור בעל העסק.'
           : 'התור נקבע בהצלחה! פרטי התור נשלחו אליך לווטסאפ.',
         awaitingApproval,
+        status: quickAppointment.status,
         appointment: quickAppointment
       });
     } catch (error: any) {
       if (AppointmentController.respondIfBookingPolicyError(res, error)) return;
+      if (error.message === 'PAST_DATE') {
+        res.status(400).json({ error: 'לא ניתן לקבוע תור לתאריך שכבר עבר.' });
+        return;
+      }
       if (error.message === 'BUSINESS_CLOSED_TODAY') {
         res.status(409).json({ error: 'העסק סגור בתאריך זה (חופשה או סגירה ביומן). אנא בחר תאריך אחר.' });
         return;

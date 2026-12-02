@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import nodemailer from 'nodemailer';
 import prisma from '../Config/db';
+import { QueueService } from './queueService';
 
 export class NotificationService {
   /**
@@ -192,11 +193,12 @@ export class NotificationService {
     const expired = new Set<number>();
 
     for (const row of rows) {
-      if (NotificationService.isNotificationExpired(row.title, row.message, now)) {
+      const when = NotificationService.appointmentMomentFromText(row.title, row.message, now);
+      if (when && when.getTime() <= now.getTime()) {
         expired.add(row.id);
         continue;
       }
-      if (row.type === 'REMINDER') {
+      if (!when && row.type === 'REMINDER') {
         const created = new Date(row.createdAt).getTime();
         if (Number.isFinite(created) && now.getTime() - created > 4 * 60 * 60 * 1000) {
           expired.add(row.id);
@@ -204,8 +206,7 @@ export class NotificationService {
       }
     }
 
-    const since = new Date(now);
-    since.setDate(since.getDate() - 45);
+    const since = new Date(now.getTime() - 45 * 24 * 60 * 60 * 1000);
     const appointments = await prisma.appointment.findMany({
       where: {
         date: { gte: since },
@@ -216,6 +217,7 @@ export class NotificationService {
       select: {
         date: true,
         startTime: true,
+        endTime: true,
         clientId: true,
         business: { select: { ownerId: true } },
       },
@@ -223,15 +225,21 @@ export class NotificationService {
 
     const needles: Array<{ userIds: number[]; dates: string[]; times: string[] }> = [];
     for (const app of appointments) {
-      const start = new Date(app.date);
-      const [hour, minute] = String(app.startTime || '00:00').split(':').map(Number);
-      start.setHours(hour || 0, minute || 0, 0, 0);
-      if (start.getTime() > now.getTime()) continue;
-      const day = start.getDate();
-      const month = start.getMonth() + 1;
-      const year = start.getFullYear();
-      const paddedTime = `${String(hour || 0).padStart(2, '0')}:${String(minute || 0).padStart(2, '0')}`;
-      const plainTime = `${hour || 0}:${String(minute || 0).padStart(2, '0')}`;
+      const key = QueueService.jerusalemDateKey(new Date(app.date));
+      const parts = QueueService.parseIsoDate(key);
+      if (!parts) continue;
+      const [startHour, startMinute] = String(app.startTime || '00:00').split(':').map(Number);
+      const [endHour, endMinute] = String(app.endTime || app.startTime || '23:59').split(':').map(Number);
+      const startAt = QueueService.zonedWallTime(parts.year, parts.month, parts.day, startHour || 0, startMinute || 0);
+      const endAt = QueueService.zonedWallTime(parts.year, parts.month, parts.day, endHour || 0, endMinute || 0);
+      if (startAt.getTime() > now.getTime() && endAt.getTime() > now.getTime()) continue;
+      const day = parts.day;
+      const month = parts.month;
+      const year = parts.year;
+      const clock = (hour: number, minute: number) => [
+        `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`,
+        `${hour}:${String(minute).padStart(2, '0')}`,
+      ];
       needles.push({
         userIds: [app.clientId, app.business.ownerId],
         dates: [
@@ -240,17 +248,22 @@ export class NotificationService {
           `${day}/${month}/${year}`,
           `${String(day).padStart(2, '0')}/${String(month).padStart(2, '0')}/${year}`,
         ],
-        times: Array.from(new Set([paddedTime, plainTime, String(app.startTime || '')])),
+        times: Array.from(new Set([
+          ...clock(startHour || 0, startMinute || 0),
+          ...clock(endHour || 0, endMinute || 0),
+          String(app.startTime || ''),
+          String(app.endTime || ''),
+        ])),
       });
     }
 
     for (const row of rows) {
       if (expired.has(row.id)) continue;
-      const text = `${row.title || ''} ${row.message || ''}`;
+      const text = `${row.title || ''} ${row.message || ''}`.replace(/[\u200e\u200f\u202a-\u202e]/g, '');
       for (const needle of needles) {
         if (!needle.userIds.includes(row.userId)) continue;
-        const timeHit = needle.times.some((time) => time && text.includes(time));
-        const dateHit = needle.dates.some((date) => text.includes(date));
+        const timeHit = needle.times.some((time) => time && new RegExp(`(^|[^\\d])${time.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\d]|$)`).test(text));
+        const dateHit = needle.dates.some((date) => new RegExp(`(^|[^\\d])${date.replace(/\./g, '\\.')}([^\\d]|$)`).test(text));
         if (timeHit && dateHit) {
           expired.add(row.id);
           break;
@@ -281,7 +294,7 @@ export class NotificationService {
       ינואר: 0, פברואר: 1, מרץ: 2, אפריל: 3, מאי: 4, יוני: 5,
       יולי: 6, אוגוסט: 7, ספטמבר: 8, אוקטובר: 9, נובמבר: 10, דצמבר: 11,
     };
-    const timeMatch = text.match(/בשעה\s*(\d{1,2})[:.](\d{2})/);
+    const timeMatch = text.match(/(?:בשעה|שעה)\s*(\d{1,2})[:.](\d{2})/);
     const labeled = text.match(/תאריך\s*(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/);
     const labeledIso = text.match(/תאריך\s*(\d{4})-(\d{2})-(\d{2})/);
     const hebrew = text.match(/(\d{1,2})\s+ב?([א-ת]{3,10})[׳']?\s+(\d{4})/);
@@ -292,6 +305,7 @@ export class NotificationService {
     let month: number | null = null;
     let day: number | null = null;
 
+    // תאריכים בהודעות עבריות הם תמיד יום.חודש.שנה, לא חודש.יום.שנה.
     const applyNumeric = (dayRaw: string, monthRaw: string, yearRaw: string) => {
       day = Number(dayRaw);
       month = Number(monthRaw) - 1;
@@ -329,13 +343,14 @@ export class NotificationService {
     const minute = timeMatch ? Number(timeMatch[2]) : 59;
     if (hour > 23 || minute > 59) return null;
 
-    const moment = new Date(year, month, day, hour, minute, timeMatch ? 0 : 59, timeMatch ? 0 : 999);
-    if (
-      Number.isNaN(moment.getTime()) ||
-      moment.getFullYear() !== year ||
-      moment.getMonth() !== month ||
-      moment.getDate() !== day
-    ) {
+    if (month === 1 && day > 29) return null;
+    if ([3, 5, 8, 10].includes(month) && day > 30) return null;
+
+    const second = timeMatch ? 0 : 59;
+    const moment = QueueService.zonedWallTime(year, month + 1, day, hour, minute);
+    if (second > 0) moment.setTime(moment.getTime() + (second * 1000) + 999);
+    if (Number.isNaN(moment.getTime())) return null;
+    if (QueueService.jerusalemDateKey(moment) !== `${String(year).padStart(4, '0')}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`) {
       return null;
     }
 
@@ -348,6 +363,12 @@ export class NotificationService {
     const runCheck = async () => {
       try {
         await this.purgeExpiredNotifications();
+        try {
+          const { AppointmentController } = await import('../Controllers/appointmentController');
+          await AppointmentController.autoCompletePastAppointments();
+        } catch (completeError) {
+          console.error('Auto-complete appointments error:', completeError);
+        }
         try {
           const { WaitlistService } = await import('./waitlistService');
           await WaitlistService.processAll();
@@ -371,15 +392,18 @@ export class NotificationService {
         });
 
         for (const app of upcomingApps) {
-          const appDate = new Date(app.date);
+          const visitKey = QueueService.jerusalemDateKey(new Date(app.date));
+          const visitParts = QueueService.parseIsoDate(visitKey);
           const [h, m] = app.startTime.split(':').map(Number);
-          appDate.setHours(h, m, 0, 0);
+          const appDate = visitParts
+            ? QueueService.zonedWallTime(visitParts.year, visitParts.month, visitParts.day, h || 0, m || 0)
+            : new Date(app.date);
 
           const diffHours = (appDate.getTime() - now.getTime()) / (1000 * 60 * 60);
           if (diffHours <= 0) continue;
 
           const staffText = app.staffName ? ` אצל ${app.staffName}` : '';
-          const dateLabel = `${String(appDate.getDate()).padStart(2, '0')}.${String(appDate.getMonth() + 1).padStart(2, '0')}.${appDate.getFullYear()}`;
+          const dateLabel = QueueService.formatJerusalemDotted(appDate);
           const configuredLead = Number(app.business.reminderLeadHours);
           const leadHours = [1, 2, 3].includes(configuredLead) ? configuredLead : 2;
           const alreadySent = app.reminder2hSent || app.reminder24hSent;

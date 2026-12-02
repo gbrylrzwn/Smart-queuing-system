@@ -16,16 +16,101 @@ export class QueueService {
     return minutes;
   }
 
+  public static parseIsoDate(dateStr: string): { year: number; month: number; day: number } | null {
+    const match = String(dateStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!match) return null;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    if (!year || month < 1 || month > 12 || day < 1 || day > 31) return null;
+    const probe = new Date(Date.UTC(year, month - 1, day));
+    if (probe.getUTCFullYear() !== year || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) return null;
+    return { year, month, day };
+  }
+
+  /** Weekday of a calendar date. Sunday = 0. Independent of the server timezone. */
+  public static weekdayIndex(year: number, month: number, day: number): number {
+    return new Date(Date.UTC(year, month - 1, day, 12, 0, 0)).getUTCDay();
+  }
+
+  public static jerusalemDateKey(value: Date): string {
+    const formatted = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jerusalem',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(value);
+    return formatted.slice(0, 10);
+  }
+
+  public static jerusalemTodayKey(now: Date = new Date()): string {
+    return QueueService.jerusalemDateKey(now);
+  }
+
+  /** Wall-clock time in Asia/Jerusalem as an absolute instant. */
+  public static zonedWallTime(year: number, month: number, day: number, hour: number, minute: number): Date {
+    const utcGuess = new Date(Date.UTC(year, month - 1, day, hour, minute, 0));
+    const fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Jerusalem',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+    const parts = fmt.formatToParts(utcGuess);
+    const pick = (type: string) => Number(parts.find((part) => part.type === type)?.value);
+    let wallHour = pick('hour');
+    if (wallHour === 24) wallHour = 0;
+    const asUtc = Date.UTC(pick('year'), pick('month') - 1, pick('day'), wallHour, pick('minute'), pick('second'));
+    return new Date(utcGuess.getTime() - (asUtc - utcGuess.getTime()));
+  }
+
+  public static dottedFromIso(dateStr: string): string {
+    const parts = QueueService.parseIsoDate(dateStr);
+    if (!parts) return '';
+    return `${String(parts.day).padStart(2, '0')}.${String(parts.month).padStart(2, '0')}.${parts.year}`;
+  }
+
+  public static formatJerusalemDotted(value: Date): string {
+    return QueueService.dottedFromIso(QueueService.jerusalemDateKey(value));
+  }
+
+  public static isPastSlot(dateStr: string, startTime: string, now: Date = new Date()): boolean {
+    const parts = QueueService.parseIsoDate(dateStr);
+    const [hours, mins] = String(startTime || '').split(':').map(Number);
+    if (!parts || Number.isNaN(hours) || Number.isNaN(mins)) return false;
+    return QueueService.zonedWallTime(parts.year, parts.month, parts.day, hours, mins).getTime() <= now.getTime();
+  }
+
   public static isBeforeMinAdvance(dateStr: string, startTime: string, minAdvanceMinutes: number, now: Date = new Date()): boolean {
     const minutesAhead = Number(minAdvanceMinutes || 0);
     if (!Number.isFinite(minutesAhead) || minutesAhead <= 0) return false;
 
-    const [year, month, day] = String(dateStr).split('-').map(Number);
-    const [hours, mins] = String(startTime).split(':').map(Number);
-    if (!year || !month || !day || Number.isNaN(hours) || Number.isNaN(mins)) return false;
+    const parts = QueueService.parseIsoDate(dateStr);
+    const [hours, mins] = String(startTime || '').split(':').map(Number);
+    if (!parts || Number.isNaN(hours) || Number.isNaN(mins)) return false;
 
-    const start = new Date(year, month - 1, day, hours, mins, 0, 0);
+    const start = QueueService.zonedWallTime(parts.year, parts.month, parts.day, hours, mins);
     return start.getTime() < now.getTime() + minutesAhead * 60 * 1000;
+  }
+
+  private static calendarKey(year: number, month: number, day: number): string {
+    return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  }
+
+  private static jerusalemQueryWindow(year: number, month: number, day: number): { gte: Date; lte: Date } {
+    return {
+      gte: new Date(Date.UTC(year, month - 1, day - 2, 0, 0, 0)),
+      lte: new Date(Date.UTC(year, month - 1, day + 2, 23, 59, 59)),
+    };
+  }
+
+  private static onJerusalemDay<T extends { date: Date }>(rows: T[], year: number, month: number, day: number): T[] {
+    const key = QueueService.calendarKey(year, month, day);
+    return rows.filter((row) => QueueService.jerusalemDateKey(new Date(row.date)) === key);
   }
 
   /**
@@ -108,125 +193,165 @@ export class QueueService {
   }
 
   
-  public static async getAvailableSlots(
+  public static isFullDayClosure(block: { staffId?: number | null; startTime: string; endTime: string }): boolean {
+    if (block.staffId != null) return false;
+    const start = QueueService.clockToMinutes(block.startTime);
+    const end = QueueService.clockToMinutes(block.endTime, true);
+    return !Number.isNaN(start) && !Number.isNaN(end) && start <= 0 && end >= (23 * 60 + 59);
+  }
+
+  public static async blocksForCalendarDay(businessId: number, dateStr: string) {
+    const parts = QueueService.parseIsoDate(dateStr);
+    if (!parts || !businessId) return [];
+    const window = QueueService.jerusalemQueryWindow(parts.year, parts.month, parts.day);
+    const rows = await prisma.blockedTime.findMany({
+      where: { businessId, date: window },
+    });
+    return QueueService.onJerusalemDay(rows, parts.year, parts.month, parts.day);
+  }
+
+  private static async appointmentsForCalendarDay(
+    db: any,
+    businessId: number,
+    year: number,
+    month: number,
+    day: number,
+    staffId?: number | null
+  ): Promise<{ startTime: string; endTime: string }[]> {
+    const window = QueueService.jerusalemQueryWindow(year, month, day);
+    const rows: Array<{ date: Date; startTime: string; endTime: string }> = await db.appointment.findMany({
+      where: {
+        businessId,
+        date: window,
+        NOT: { status: 'CANCELED' },
+        ...(staffId ? { OR: [{ staffId }, { staffId: null }] } : {}),
+      },
+      select: { date: true, startTime: true, endTime: true },
+    });
+    return QueueService.onJerusalemDay(rows, year, month, day).map((row) => ({
+      startTime: row.startTime,
+      endTime: row.endTime,
+    }));
+  }
+
+  /**
+   * slots = שעות פנויות אחרי תורים קיימים.
+   * capacitySlots = אותן שעות בלי תורים (רק משמרת, הפסקות וחסימות).
+   * staffWorks = יש משמרת פתוחה ביום הזה.
+   * יום מלא בתורים: capacitySlots לא ריק ו-slots ריק.
+   */
+  public static async getDayOpenings(
     businessId: number,
     serviceIds: number[],
     dateStr: string,
     staffId?: number | null
-  ): Promise<string[]> {
-    const [year, month, day] = dateStr.split('-').map(Number);
-    const targetDate = new Date(year, month - 1, day, 12, 0, 0);
-    const dayOfWeek = targetDate.getDay();
+  ): Promise<{ slots: string[]; capacitySlots: string[]; staffWorks: boolean }> {
+    const empty = { slots: [] as string[], capacitySlots: [] as string[], staffWorks: false };
+    const parts = QueueService.parseIsoDate(dateStr);
+    if (!parts) return empty;
 
-    const startOfDay = new Date(year, month - 1, day);
-    startOfDay.setHours(0, 0, 0, 0);
-    const endOfDay = new Date(year, month - 1, day, 23, 59, 59, 999);
+    const { year, month, day } = parts;
+    const dayOfWeek = QueueService.weekdayIndex(year, month, day);
 
-    // 1. בדיקת שעות הפעילות הכלליות של העסק ליום זה
     const businessHours = await prisma.workingHours.findFirst({
-      where: { businessId, day: dayOfWeek }
+      where: { businessId, day: dayOfWeek },
     });
 
     if (!businessHours || !businessHours.isOpen) {
       throw new Error('BUSINESS_CLOSED_TODAY');
     }
 
-    // שליפת חסימות זמן וימי חופשה לאותו יום, כולל תאריכים שנשמרו בחצות מקומית או UTC
-    const dayBlockedTimes = await prisma.blockedTime.findMany({
-      where: {
-        businessId,
-        date: { gte: startOfDay, lte: endOfDay }
-      }
-    });
-
-    const businessClosedAllDay = dayBlockedTimes.some((block) =>
-      block.staffId === null && block.startTime <= '00:00' && block.endTime >= '23:59'
-    );
-    if (businessClosedAllDay) {
+    const dayBlockedTimes = await QueueService.blocksForCalendarDay(businessId, QueueService.calendarKey(year, month, day));
+    if (dayBlockedTimes.some((block) => QueueService.isFullDayClosure(block))) {
       throw new Error('BUSINESS_CLOSED_TODAY');
     }
 
-    // 2. סכימת משך הטיפול הכולל של כל השירותים שנבחרו
     const services = await prisma.service.findMany({
-      where: { id: { in: serviceIds } }
+      where: { id: { in: serviceIds } },
     });
     const duration = services.length > 0
       ? services.reduce((sum, srv) => sum + srv.durationMinutes, 0)
       : 30;
 
-    // 3. שליפת אנשי הצוות בעסק כולל המשמרות, ההפסקות והשירותים שלהם
     const allStaff = await prisma.staff.findMany({
       where: { businessId },
       include: {
-        workingHours: { where: { day: dayOfWeek } },
-        breaks: { where: { day: dayOfWeek } },
-        services: { select: { id: true } }
-      }
+        workingHours: true,
+        breaks: true,
+        services: { select: { id: true } },
+      },
     });
 
-    // מצב א: עסק ללא אנשי צוות רשומים כלל
+    const partialBlocks = (memberId?: number | null) => dayBlockedTimes
+      .filter((block) => !QueueService.isFullDayClosure(block))
+      .filter((block) => block.staffId == null || (memberId != null && block.staffId === memberId))
+      .map((block) => ({ startTime: block.startTime, endTime: block.endTime }));
+
+    const scheduleOf = (member: (typeof allStaff)[number]) => {
+      if (member.workingHours.length === 0) return businessHours;
+      return member.workingHours.find((hours) => hours.day === dayOfWeek) || null;
+    };
+
+    const worksToday = (member: (typeof allStaff)[number]) => {
+      const schedule = scheduleOf(member);
+      return Boolean(schedule && schedule.isOpen);
+    };
+
     if (allStaff.length === 0) {
-      const apps = await prisma.appointment.findMany({
-        where: { businessId, date: startOfDay, NOT: { status: 'CANCELED' } },
-        select: { startTime: true, endTime: true }
-      });
-      const generalBlocks = dayBlockedTimes.map(b => ({ startTime: b.startTime, endTime: b.endTime }));
-      return this.computeSlotsForSchedule(businessHours, generalBlocks, apps, duration);
+      const apps = await QueueService.appointmentsForCalendarDay(prisma, businessId, year, month, day);
+      const blocks = partialBlocks(null);
+      const capacitySlots = await this.computeSlotsForSchedule(businessHours, blocks, [], duration);
+      const slots = await this.computeSlotsForSchedule(businessHours, blocks, apps, duration);
+      return { slots, capacitySlots, staffWorks: true };
     }
 
-    // מצב ב: נבחר עובד ספציפי
     if (staffId) {
-      const member = allStaff.find(s => s.id === Number(staffId));
-      if (!member) return [];
-      if (!this.canMemberPerformServices(member, serviceIds)) return [];
-
-      const memberSchedule = member.workingHours.length > 0 ? member.workingHours[0] : businessHours;
-      if (!memberSchedule.isOpen) return [];
-
-      const memberApps = await prisma.appointment.findMany({
-        where: {
-          businessId,
-          date: startOfDay,
-          NOT: { status: 'CANCELED' },
-          OR: [{ staffId: member.id }, { staffId: null }]
-        },
-        select: { startTime: true, endTime: true }
-      });
-
-      const memberBlocks = dayBlockedTimes
-        .filter(b => b.staffId === null || b.staffId === member.id)
-        .map(b => ({ startTime: b.startTime, endTime: b.endTime }));
-
-      return this.computeSlotsForSchedule(memberSchedule, [...member.breaks, ...memberBlocks], memberApps, duration);
+      const member = allStaff.find((item) => item.id === Number(staffId));
+      if (!member || !worksToday(member) || !this.canMemberPerformServices(member, serviceIds)) {
+        return empty;
+      }
+      const memberSchedule = scheduleOf(member);
+      const dayBreaks = member.breaks.filter((brk) => brk.day === dayOfWeek);
+      const blocks = [...dayBreaks, ...partialBlocks(member.id)];
+      const apps = await QueueService.appointmentsForCalendarDay(prisma, businessId, year, month, day, member.id);
+      const capacitySlots = await this.computeSlotsForSchedule(memberSchedule, blocks, [], duration);
+      const slots = await this.computeSlotsForSchedule(memberSchedule, blocks, apps, duration);
+      return { slots, capacitySlots, staffWorks: true };
     }
 
-    // מצב ג: נבחר "הראשון שמתפנה" (staffId לא סופק)
-    const combinedSlotsSet = new Set<string>();
+    const combined = new Set<string>();
+    const capacity = new Set<string>();
+    let staffWorks = false;
 
     for (const member of allStaff) {
+      if (!worksToday(member)) continue;
+      staffWorks = true;
       if (!this.canMemberPerformServices(member, serviceIds)) continue;
-      const memberSchedule = member.workingHours.length > 0 ? member.workingHours[0] : businessHours;
-      if (!memberSchedule.isOpen) continue;
-
-      const memberApps = await prisma.appointment.findMany({
-        where: {
-          businessId,
-          date: startOfDay,
-          NOT: { status: 'CANCELED' },
-          OR: [{ staffId: member.id }, { staffId: null }]
-        },
-        select: { startTime: true, endTime: true }
-      });
-
-      const memberBlocks = dayBlockedTimes
-        .filter(b => b.staffId === null || b.staffId === member.id)
-        .map(b => ({ startTime: b.startTime, endTime: b.endTime }));
-
-      const slotsForMember = await this.computeSlotsForSchedule(memberSchedule, [...member.breaks, ...memberBlocks], memberApps, duration);
-      slotsForMember.forEach(s => combinedSlotsSet.add(s));
+      const memberSchedule = scheduleOf(member);
+      const dayBreaks = member.breaks.filter((brk) => brk.day === dayOfWeek);
+      const blocks = [...dayBreaks, ...partialBlocks(member.id)];
+      const apps = await QueueService.appointmentsForCalendarDay(prisma, businessId, year, month, day, member.id);
+      const openSlots = await this.computeSlotsForSchedule(memberSchedule, blocks, [], duration);
+      const taken = await this.computeSlotsForSchedule(memberSchedule, blocks, apps, duration);
+      openSlots.forEach((slot) => capacity.add(slot));
+      taken.forEach((slot) => combined.add(slot));
     }
 
-    return Array.from(combinedSlotsSet).sort();
+    return {
+      slots: Array.from(combined).sort(),
+      capacitySlots: Array.from(capacity).sort(),
+      staffWorks,
+    };
+  }
+
+  public static async getAvailableSlots(
+    businessId: number,
+    serviceIds: number[],
+    dateStr: string,
+    staffId?: number | null
+  ): Promise<string[]> {
+    const opening = await this.getDayOpenings(businessId, serviceIds, dateStr, staffId);
+    return opening.slots;
   }
 
   /**
@@ -241,23 +366,18 @@ export class QueueService {
     dateStr: string;
     startTime: string;
   }): Promise<void> {
-    const [year, month, day] = String(data.dateStr).split('-').map(Number);
-    if (!year || !month || !day) {
+    const parts = QueueService.parseIsoDate(data.dateStr);
+    if (!parts) {
       throw new Error('תאריך לא תקין.');
     }
+    const { year, month, day } = parts;
 
-    const dayOfWeek = new Date(year, month - 1, day, 12, 0, 0).getDay();
-    const dayStart = new Date(year, month - 1, day, 0, 0, 0, 0);
-    const dayEnd = new Date(year, month - 1, day, 23, 59, 59, 999);
-    const dayBlockedTimes = await prisma.blockedTime.findMany({
-      where: {
-        businessId: data.businessId,
-        date: { gte: dayStart, lte: dayEnd },
-      },
-    });
-    const businessClosedAllDay = dayBlockedTimes.some((block) =>
-      block.staffId === null && block.startTime <= '00:00' && block.endTime >= '23:59'
+    const dayOfWeek = QueueService.weekdayIndex(year, month, day);
+    const dayBlockedTimes = await QueueService.blocksForCalendarDay(
+      data.businessId,
+      QueueService.calendarKey(year, month, day)
     );
+    const businessClosedAllDay = dayBlockedTimes.some((block) => QueueService.isFullDayClosure(block));
     if (businessClosedAllDay) {
       throw new Error('BUSINESS_CLOSED_TODAY');
     }
@@ -358,7 +478,8 @@ export class QueueService {
    * דקות מתחילת היום. כש-asEnd פעיל, 00:00 ו-24:00 הם חצות של סוף היום (1440) ולא תחילת היום.
    */
   public static clockToMinutes(timeStr: string, asEnd = false): number {
-    const match = String(timeStr || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+    const cleaned = String(timeStr || '').trim().replace(/[\u200e\u200f]/g, '');
+    const match = cleaned.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
     if (!match) return Number.NaN;
     const hours = Number(match[1]);
     const minutes = Number(match[2]);
@@ -384,16 +505,23 @@ export class QueueService {
     const { userId, businessId, serviceId, serviceIds, staffId, dateStr, startTime, clientPackageId } = data;
     const idsToCalc = serviceIds && serviceIds.length > 0 ? serviceIds : [Number(serviceId)];
 
-    const [year, month, day] = dateStr.split('-').map(Number);
+    const parts = QueueService.parseIsoDate(dateStr);
+    if (!parts) {
+      throw new Error('תאריך לא תקין.');
+    }
+    const { year, month, day } = parts;
+    if (QueueService.calendarKey(year, month, day) < QueueService.jerusalemTodayKey()) {
+      throw new Error('PAST_DATE');
+    }
     const targetDate = new Date(year, month - 1, day);
     targetDate.setHours(0, 0, 0, 0);
 
     const [hours, minutes] = startTime.split(':').map(Number);
 
-    // 1. הגנת קצה: חסימת קביעת תור לשעה שכבר עברה ביחס לזמן השרת
+    // 1. הגנת קצה: חסימת קביעת תור לשעה שכבר עברה לפי שעון ירושלים
     const now = new Date();
-    const appointmentStartDateTime = new Date(year, month - 1, day, hours, minutes, 0, 0);
-    if (appointmentStartDateTime <= now) {
+    const appointmentStartDateTime = QueueService.zonedWallTime(year, month, day, hours, minutes);
+    if (appointmentStartDateTime.getTime() <= now.getTime()) {
       throw new Error('לא ניתן לקבוע תור לשעה שכבר עברה.');
     }
 
@@ -442,14 +570,7 @@ export class QueueService {
           const member = allStaff.find(s => s.id === assignedStaffId);
           if (!member) throw new Error('איש הצוות שנבחר אינו קיים.');
 
-          const memberApps = await tx.appointment.findMany({
-            where: {
-              businessId,
-              date: targetDate,
-              NOT: { status: 'CANCELED' },
-              OR: [{ staffId: assignedStaffId }, { staffId: null }]
-            }
-          });
+          const memberApps = await QueueService.appointmentsForCalendarDay(tx, businessId, year, month, day, assignedStaffId);
 
           const hasConflict = memberApps.some(app => {
             const aStart = QueueService.clockToMinutes(app.startTime);
@@ -483,9 +604,7 @@ export class QueueService {
           assignedStaffName = availableMember.name;
         }
       } else {
-        const businessApps = await tx.appointment.findMany({
-          where: { businessId, date: targetDate, NOT: { status: 'CANCELED' } }
-        });
+        const businessApps = await QueueService.appointmentsForCalendarDay(tx, businessId, year, month, day);
 
         const hasConflict = businessApps.some(app => {
           const aStart = QueueService.clockToMinutes(app.startTime);

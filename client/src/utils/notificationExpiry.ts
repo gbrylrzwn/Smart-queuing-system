@@ -13,20 +13,44 @@ const HEBREW_MONTHS: Record<string, number> = {
     דצמבר: 11,
 };
 
+function jerusalemDateKey(value: Date): string {
+    return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Jerusalem',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    }).format(value).slice(0, 10);
+}
+
+function zonedWallTime(year: number, month: number, day: number, hour: number, minute: number): Date {
+    const utcGuess = new Date(Date.UTC(year, month - 1, day, hour, minute, 0));
+    const fmt = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Jerusalem',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hourCycle: 'h23',
+    });
+    const parts = fmt.formatToParts(utcGuess);
+    const pick = (type: string) => Number(parts.find((part) => part.type === type)?.value);
+    let wallHour = pick('hour');
+    if (wallHour === 24) wallHour = 0;
+    const asUtc = Date.UTC(pick('year'), pick('month') - 1, pick('day'), wallHour, pick('minute'), pick('second'));
+    return new Date(utcGuess.getTime() - (asUtc - utcGuess.getTime()));
+}
+
 export function isAppointmentNoticeExpired(
     notification: { title?: string; message?: string; type?: string; createdAt?: string },
     nowMs: number = Date.now()
 ): boolean {
-    if (notification.type === 'REMINDER' && notification.createdAt) {
-        const created = new Date(notification.createdAt).getTime();
-        if (Number.isFinite(created) && nowMs - created > 4 * 60 * 60 * 1000) return true;
-    }
-
     const now = new Date(nowMs);
     const text = `${notification.title || ''} ${notification.message || ''}`
         .replace(/[\u200e\u200f\u202a-\u202e]/g, '')
         .replace(/[\u2024\uFF0E]/g, '.');
-    const timeMatch = text.match(/בשעה\s*(\d{1,2})[:.](\d{2})/);
+    const timeMatch = text.match(/(?:בשעה|שעה)\s*(\d{1,2})[:.](\d{2})/);
     const labeled = text.match(/תאריך\s*(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/);
     const labeledIso = text.match(/תאריך\s*(\d{4})-(\d{2})-(\d{2})/);
     const hebrew = text.match(/(\d{1,2})\s+ב?([א-ת]{3,10})[׳']?\s+(\d{4})/);
@@ -37,6 +61,7 @@ export function isAppointmentNoticeExpired(
     let month: number | null = null;
     let day: number | null = null;
 
+    // 02.12.2026, 3.12.2026 ו-04.12.2026 הם יום.חודש.שנה בישראל, לא חודש.יום.שנה.
     const applyNumeric = (dayRaw: string, monthRaw: string, yearRaw: string) => {
         day = Number(dayRaw);
         month = Number(monthRaw) - 1;
@@ -60,24 +85,30 @@ export function isAppointmentNoticeExpired(
         month = Number(iso[2]) - 1;
         day = Number(iso[3]);
     } else if (timeMatch && text.includes('היום')) {
-        year = now.getFullYear();
-        month = now.getMonth();
-        day = now.getDate();
+        const today = jerusalemDateKey(now).split('-').map(Number);
+        year = today[0];
+        month = today[1] - 1;
+        day = today[2];
+    } else if (notification.type === 'REMINDER' && notification.createdAt) {
+        const created = new Date(notification.createdAt).getTime();
+        return Number.isFinite(created) && nowMs - created > 4 * 60 * 60 * 1000;
     } else {
         return false;
     }
 
     if (year === null || month === null || day === null) return false;
     if (month < 0 || month > 11 || day < 1 || day > 31) return false;
+    if (month === 1 && day > 29) return false;
+    if ([3, 5, 8, 10].includes(month) && day > 30) return false;
 
     const hour = timeMatch ? Number(timeMatch[1]) : 23;
     const minute = timeMatch ? Number(timeMatch[2]) : 59;
     if (hour > 23 || minute > 59) return false;
 
-    const moment = new Date(year, month, day, hour, minute, timeMatch ? 0 : 59, timeMatch ? 0 : 999);
+    const moment = zonedWallTime(year, month + 1, day, hour, minute);
+    if (!timeMatch) moment.setTime(moment.getTime() + (59 * 1000) + 999);
+    const expected = `${String(year).padStart(4, '0')}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     return !Number.isNaN(moment.getTime())
-        && moment.getFullYear() === year
-        && moment.getMonth() === month
-        && moment.getDate() === day
+        && jerusalemDateKey(moment) === expected
         && moment.getTime() <= nowMs;
 }

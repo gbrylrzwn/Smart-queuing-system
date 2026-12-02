@@ -5,6 +5,17 @@ import { Business, Service } from '../types';
 import Navbar from '../components/layout/Navbar';
 import { useAuth } from '../context/AuthContext';
 
+const jerusalemTodayKey = () => new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jerusalem',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+}).format(new Date());
+
+const parseIsoDate = (iso: string) => {
+    const [year, month, day] = String(iso || '').split('-').map(Number);
+    return new Date(year || 1970, (month || 1) - 1, day || 1, 12, 0, 0, 0);
+};
 
 const BusinessProfile: React.FC = () => {
     const { id } = useParams<{ id: string }>();
@@ -40,15 +51,12 @@ const BusinessProfile: React.FC = () => {
 
     const [selectedServices, setSelectedServices] = useState<number[]>([]);
     const [selectedDate, setSelectedDate] = useState<string>(() => {
+        const today = jerusalemTodayKey();
         const queryDate = searchParams.get('date');
-        if (queryDate && /^\d{4}-\d{2}-\d{2}$/.test(queryDate)) {
+        if (queryDate && /^\d{4}-\d{2}-\d{2}$/.test(queryDate) && queryDate >= today) {
             return queryDate;
         }
-        const d = new Date();
-        const year = d.getFullYear();
-        const month = String(d.getMonth() + 1).padStart(2, '0');
-        const day = String(d.getDate()).padStart(2, '0');
-        return `${year}-${month}-${day}`;
+        return today;
     });
 
     const [selectedSlot, setSelectedSlot] = useState<string | null>(null);
@@ -64,8 +72,10 @@ const BusinessProfile: React.FC = () => {
     const [isDayClosed, setIsDayClosed] = useState<boolean>(false);
     const [dayClosureNote, setDayClosureNote] = useState<string>('');
     const [staffOffDay, setStaffOffDay] = useState<boolean>(false);
+    const [dayFullyBooked, setDayFullyBooked] = useState<boolean>(false);
+    const [tooSoonOnly, setTooSoonOnly] = useState<boolean>(false);
 
-    const [currentCalendarDate, setCurrentCalendarDate] = useState<Date>(new Date());
+    const [currentCalendarDate, setCurrentCalendarDate] = useState<Date>(() => parseIsoDate(jerusalemTodayKey()));
     const [calendarMode, setCalendarMode] = useState<'gregorian' | 'hebrew'>('gregorian');
 
     useEffect(() => {
@@ -93,6 +103,8 @@ const BusinessProfile: React.FC = () => {
                 setIsDayClosed(false);
                 setDayClosureNote('');
                 setStaffOffDay(false);
+                setDayFullyBooked(false);
+                setTooSoonOnly(false);
 
                 const staffQuery = selectedStaffId ? `&staffId=${selectedStaffId}` : '';
                 const response = await axiosClient.get(
@@ -100,7 +112,9 @@ const BusinessProfile: React.FC = () => {
                 );
                 setIsDayClosed(Boolean(response.data?.closedToday));
                 setDayClosureNote(response.data?.note ? String(response.data.note) : '');
-                setStaffOffDay(Boolean(response.data?.staffOffDay));
+                setStaffOffDay(Boolean(response.data?.staffOffDay) || response.data?.staffWorks === false);
+                setDayFullyBooked(Boolean(response.data?.fullyBooked));
+                setTooSoonOnly(Boolean(response.data?.tooSoonOnly));
                 setShabbatMessage(response.data?.isShabbatNow ? (response.data.message || '🕯️ לא ניתן לקבוע תורים בשבת') : null);
 
                 setAvailableSlots(response.data.slots || []);
@@ -126,7 +140,9 @@ const BusinessProfile: React.FC = () => {
                     setAvailableSlots(freshSlots);
                     setIsDayClosed(Boolean(res.data?.closedToday));
                     setDayClosureNote(res.data?.note ? String(res.data.note) : '');
-                    setStaffOffDay(Boolean(res.data?.staffOffDay));
+                    setStaffOffDay(Boolean(res.data?.staffOffDay) || res.data?.staffWorks === false);
+                    setDayFullyBooked(Boolean(res.data?.fullyBooked));
+                    setTooSoonOnly(Boolean(res.data?.tooSoonOnly));
                     setShabbatMessage(res.data?.isShabbatNow ? (res.data.message || '🕯️ לא ניתן לקבוע תורים בשבת') : null);
 
                     setSelectedSlot(prev => (prev && !freshSlots.includes(prev) ? null : prev));
@@ -202,7 +218,7 @@ const BusinessProfile: React.FC = () => {
     const getHebrewDateAndHoliday = (dateStr: string) => {
         if (!dateStr) return { hebStr: '', hebDayShort: '', holiday: '', hebMonthStr: '' };
         try {
-            const dateObj = new Date(dateStr);
+            const dateObj = parseIsoDate(dateStr);
 
             const currentYear = dateObj.getFullYear();
             let hebYearStr = "ה'תשפ\"ז";
@@ -278,7 +294,8 @@ const BusinessProfile: React.FC = () => {
 
     const getWeeklyDays = () => {
         const list = [];
-        const currentSelected = new Date(selectedDate || new Date());
+        const today = jerusalemTodayKey();
+        const currentSelected = parseIsoDate(selectedDate && selectedDate >= today ? selectedDate : today);
         const startOfWeek = new Date(currentSelected);
         startOfWeek.setDate(currentSelected.getDate() - currentSelected.getDay());
         const dayNames = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
@@ -289,6 +306,7 @@ const BusinessProfile: React.FC = () => {
             const month = String(loopDate.getMonth() + 1).padStart(2, '0');
             const day = String(loopDate.getDate()).padStart(2, '0');
             const fullDate = `${year}-${month}-${day}`;
+            if (fullDate < today) continue;
             list.push({ dayName: dayNames[i], dayNum: loopDate.getDate(), fullDate, hebData: getHebrewDateAndHoliday(fullDate) });
         }
         return list;
@@ -319,7 +337,9 @@ const BusinessProfile: React.FC = () => {
             const freshNote = freshResponse.data?.note ? String(freshResponse.data.note) : '';
             const freshShabbat = Boolean(freshResponse.data?.isShabbatNow);
             setAvailableSlots(freshSlots);
-            setStaffOffDay(freshStaffOffDay);
+            setStaffOffDay(freshStaffOffDay || freshResponse.data?.staffWorks === false);
+            setDayFullyBooked(Boolean(freshResponse.data?.fullyBooked));
+            setTooSoonOnly(Boolean(freshResponse.data?.tooSoonOnly));
             setIsDayClosed(freshClosed);
             setDayClosureNote(freshNote);
             setShabbatMessage(freshShabbat ? (freshResponse.data?.message || '🕯️ לא ניתן לקבוע תורים בשבת') : null);
@@ -351,8 +371,10 @@ const BusinessProfile: React.FC = () => {
                 date: selectedDate,
                 startTime: selectedSlot
             });
-            const bookedStatus = bookingResponse.data?.appointment?.status;
-            setAwaitingOwnerApproval(bookedStatus === 'PENDING' || bookingResponse.data?.awaitingApproval === true);
+            const bookedStatus = String(
+                bookingResponse.data?.appointment?.status || bookingResponse.data?.status || ''
+            ).toUpperCase();
+            setAwaitingOwnerApproval(bookedStatus === 'PENDING');
 
             try {
                 const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
@@ -595,7 +617,7 @@ const BusinessProfile: React.FC = () => {
                     <div className="w-full flex flex-col items-center space-y-5 animate-fade-in text-right">
 
                         <div className="w-full max-w-md bg-white p-4 rounded-3xl border border-gray-100 shadow-sm flex items-center gap-3" dir="rtl">
-                            <button type="button" onClick={() => { setCurrentCalendarDate(new Date(selectedDate || new Date())); const m = document.getElementById('calendar-popup-modal'); if (m) m.classList.remove('hidden'); }} className="w-12 h-12 bg-cyan-50 border border-cyan-100 text-cyan-600 rounded-2xl flex flex-col items-center justify-center cursor-pointer">
+                            <button type="button" onClick={() => { setCurrentCalendarDate(parseIsoDate(selectedDate || jerusalemTodayKey())); const m = document.getElementById('calendar-popup-modal'); if (m) m.classList.remove('hidden'); }} className="w-12 h-12 bg-cyan-50 border border-cyan-100 text-cyan-600 rounded-2xl flex flex-col items-center justify-center cursor-pointer">
                                 <span className="text-base">📅</span>
                                 <span className="text-[9px] font-black -mt-0.5">חודש</span>
                             </button>
@@ -604,7 +626,7 @@ const BusinessProfile: React.FC = () => {
                                 {getWeeklyDays().map((day) => {
                                     const isSelected = selectedDate === day.fullDate;
                                     return (
-                                        <div key={day.fullDate} onClick={() => setSelectedDate(day.fullDate)} className="flex flex-col items-center gap-1 cursor-pointer flex-shrink-0 min-w-[44px]">
+                                        <div key={day.fullDate} onClick={() => { if (day.fullDate >= jerusalemTodayKey()) setSelectedDate(day.fullDate); }} className="flex flex-col items-center gap-1 cursor-pointer flex-shrink-0 min-w-[44px]">
                                             <span className={`text-[10px] font-bold ${isSelected ? 'text-cyan-500 font-black' : 'text-gray-400'}`}>{day.dayName}</span>
                                             <div className={`w-10 h-10 rounded-xl flex flex-col items-center justify-center text-xs font-black transition-all ${isSelected ? 'bg-cyan-500 text-white shadow-md scale-105' : 'bg-slate-50 text-gray-700'}`}>
                                                 <span>{calendarMode === 'hebrew' ? day.hebData?.hebDayShort : day.dayNum}</span>
@@ -626,7 +648,7 @@ const BusinessProfile: React.FC = () => {
                                 </div>
 
                                 <div className="flex items-center justify-between w-full bg-gray-50 p-2.5 rounded-2xl border mb-3">
-                                    <button type="button" onClick={() => setCurrentCalendarDate(new Date(currentCalendarDate.setMonth(currentCalendarDate.getMonth() - 1)))} className="w-8 h-8 bg-white rounded-xl flex items-center justify-center text-xs font-black">▶</button>
+                                    <button type="button" disabled={currentCalendarDate.getFullYear() < parseIsoDate(jerusalemTodayKey()).getFullYear() || (currentCalendarDate.getFullYear() === parseIsoDate(jerusalemTodayKey()).getFullYear() && currentCalendarDate.getMonth() <= parseIsoDate(jerusalemTodayKey()).getMonth())} onClick={() => { const today = parseIsoDate(jerusalemTodayKey()); const previous = new Date(currentCalendarDate.getFullYear(), currentCalendarDate.getMonth() - 1, 1, 12, 0, 0, 0); if (previous.getFullYear() < today.getFullYear() || (previous.getFullYear() === today.getFullYear() && previous.getMonth() < today.getMonth())) return; setCurrentCalendarDate(previous); }} className="w-8 h-8 bg-white rounded-xl flex items-center justify-center text-xs font-black disabled:opacity-30">▶</button>
                                     {/* 🔥 שדרוג פרימיום: הצגת שני החודשים העבריים המיוצגים בטבלה הנוכחית במידה ויש פיצול חודשים */}
                                     <span className="text-sm font-black text-gray-800 select-none">
                                         {calendarMode === 'hebrew' ? (() => {
@@ -659,6 +681,7 @@ const BusinessProfile: React.FC = () => {
                                 <div className="grid grid-cols-7 gap-0.5 sm:gap-1 w-full">
                                     {getDaysInMonthGrid().map((day, idx) => {
                                         if (day.dayNum === null) return <div key={`empty-${idx}`} />;
+                                        if (day.fullDate < jerusalemTodayKey()) return <div key={day.fullDate} className="h-11 sm:h-12" />;
                                         const isSelected = selectedDate === day.fullDate;
                                         const hasHoliday = day.hebData?.holiday !== '';
                                         return (
@@ -666,6 +689,7 @@ const BusinessProfile: React.FC = () => {
                                                 key={day.fullDate}
                                                 type="button"
                                                 onClick={() => {
+                                                    if (day.fullDate < jerusalemTodayKey()) return;
                                                     setSelectedDate(day.fullDate);
                                                     const m = document.getElementById('calendar-popup-modal');
                                                     if (m) m.classList.add('hidden');
@@ -695,7 +719,7 @@ const BusinessProfile: React.FC = () => {
                         </div>
 
                         <div className="text-center bg-gray-100/60 py-2 px-4 rounded-xl mb-2 text-[10px] font-black text-gray-500 w-full max-w-sm leading-relaxed">
-                            <span>📅 לועזי: {selectedDate ? `${new Date(selectedDate).getDate()}/${new Date(selectedDate).getMonth() + 1}/${new Date(selectedDate).getFullYear()}` : ''}</span>
+                            <span>📅 לועזי: {selectedDate ? `${Number(selectedDate.slice(8, 10))}/${Number(selectedDate.slice(5, 7))}/${selectedDate.slice(0, 4)}` : ''}</span>
                             {getHebrewDateAndHoliday(selectedDate)?.hebStr && <span className="block mt-0.5">📜 עברי: {getHebrewDateAndHoliday(selectedDate).hebStr}</span>}
                             {getHebrewDateAndHoliday(selectedDate)?.holiday && <span className="block text-red-500 font-extrabold mt-0.5">🎉 מועד: {getHebrewDateAndHoliday(selectedDate).holiday}</span>}
                         </div>
@@ -715,16 +739,24 @@ const BusinessProfile: React.FC = () => {
                                 <div className="text-center py-10 bg-slate-50 text-slate-700 rounded-2xl border border-slate-200 w-full text-xs font-black">
                                     העובד אינו עובד ביום זה
                                 </div>
-                            ) : availableSlots.length === 0 ? (
+                            ) : dayFullyBooked ? (
                                 <div className="text-center py-8 bg-red-50 rounded-2xl border border-red-100/50 w-full p-6 flex flex-col items-center gap-3">
                                     <span className="text-xs font-bold text-red-600">🔒 לא נותרו זמנים פנויים ליום זה</span>
                                     <button type="button" onClick={() => setShowWaitlistModal(true)} className="px-4 py-2 bg-red-500 text-white text-xs font-bold rounded-full">🔔 היכנס לרשימת המתנה</button>
+                                </div>
+                            ) : tooSoonOnly ? (
+                                <div className="text-center py-8 bg-amber-50 rounded-2xl border border-amber-100 w-full p-6 text-xs font-bold text-amber-800">
+                                    אין משבצות פנויות שעומדות במדיניות זמן המינימום מראש של העסק.
+                                </div>
+                            ) : availableSlots.length === 0 ? (
+                                <div className="text-center py-8 bg-slate-50 rounded-2xl border border-slate-200 w-full p-6 text-xs font-bold text-slate-600">
+                                    אין משבצות פנויות למועד זה.
                                 </div>
                             ) : (
 
                                 <div className="space-y-5" dir="rtl">
                                     {(() => {
-                                        const isToday = selectedDate === new Date().toISOString().split('T')[0];
+                                        const isToday = selectedDate === jerusalemTodayKey();
                                         const now = new Date();
                                         const currentHour = now.getHours();
                                         const currentMinute = now.getMinutes();
@@ -844,7 +876,7 @@ const BusinessProfile: React.FC = () => {
                             <div className="flex justify-between items-center border-b border-gray-50 pb-3 w-full"><span className="text-xs text-gray-400 font-bold">עסק</span><span className="text-sm font-black text-gray-800">{business.name}</span></div>
                             <div className="flex justify-between items-center border-b border-gray-50 pb-3 w-full"><span className="text-xs text-gray-400 font-bold">איש צוות</span><span className="text-sm font-black text-gray-800">{selectedStaff}</span></div>
 
-                            <div className="flex justify-between items-center border-b border-gray-50 pb-3 w-full"><span className="text-xs text-gray-400 font-bold">תאריך</span><span className="text-sm font-black text-gray-800">{selectedDate ? new Date(selectedDate).toLocaleDateString('he-IL') : ''}</span></div>
+                            <div className="flex justify-between items-center border-b border-gray-50 pb-3 w-full"><span className="text-xs text-gray-400 font-bold">תאריך</span><span className="text-sm font-black text-gray-800">{selectedDate ? `${selectedDate.slice(8, 10)}.${selectedDate.slice(5, 7)}.${selectedDate.slice(0, 4)}` : ''}</span></div>
                             <div className="flex justify-between items-center border-b border-gray-50 pb-3 w-full"><span className="text-xs text-gray-400 font-bold">שעת הגעה</span><span className="text-sm font-black text-cyan-600">{selectedSlot}</span></div>
                             <div className="flex justify-between items-center border-b border-gray-50 pb-3 w-full"><span className="text-xs text-gray-400 font-bold">טיפול מבוחר</span><span className="text-xs font-bold text-gray-700 truncate max-w-[180px]">{totals.name}</span></div>
 
@@ -891,7 +923,7 @@ const BusinessProfile: React.FC = () => {
                             <h3 className="text-xl font-black text-gray-900 mb-1.5 text-center">{awaitingOwnerApproval ? 'הבקשה ממתינה לאישור' : 'נקבע בהצלחה!'}</h3>
                             {awaitingOwnerApproval ? (
                                 <p className="text-sm font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 max-w-xs mx-auto leading-relaxed text-center">
-                                    בקשת התור נשלחה לבעל העסק וממתינה לאישור. התור עדיין לא נקבע סופית — תקבלו הודעה כשהעסק יאשר או ידחה את הבקשה.
+                                    הבקשה נשלחה לאישור בעל העסק. התור עדיין לא נקבע סופית — תקבלו הודעה כשהעסק יאשר או ידחה את הבקשה.
                                 </p>
                             ) : (
                                 <p className="text-xs text-gray-400 font-medium max-w-xs mx-auto leading-relaxed text-center">

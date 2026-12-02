@@ -163,7 +163,6 @@ const Dashboard: React.FC = () => {
     const [loading, setLoading] = useState<boolean>(true);
     const [error, setError] = useState<string | null>(null);
     const [waitlist, setWaitlist] = useState<any[]>([]);
-    const [contactPhoneDraft, setContactPhoneDraft] = useState<string>('');
     const dashboardLoadedRef = useRef(false);
 
     const [showInviteMenu, setShowInviteMenu] = useState<boolean>(false);
@@ -172,9 +171,6 @@ const Dashboard: React.FC = () => {
         const timerId = window.setInterval(() => setNowTick(Date.now()), 30000);
         return () => window.clearInterval(timerId);
     }, []);
-    useEffect(() => {
-        setContactPhoneDraft(String(myBusiness?.contactPhone || ''));
-    }, [myBusiness?.contactPhone]);
     const [platformSupportPhone, setPlatformSupportPhone] = useState<string>('972500000000');
     const [selectedClientIdForCrm, setSelectedClientIdForCrm] = useState<number | null>(null);
     const [showSmartBiModal, setShowSmartBiModal] = useState<boolean>(false);
@@ -932,42 +928,6 @@ const Dashboard: React.FC = () => {
                                 <option value={3}>3 שעות לפני התור</option>
                             </select>
                         </div>
-                        <form
-                            className="mt-3 pt-3 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full"
-                            onSubmit={async (e) => {
-                                e.preventDefault();
-                                const contactPhone = contactPhoneDraft.trim();
-                                try {
-                                    const res = await axiosClient.put('/business/update-my-business', {
-                                        ...myBusiness,
-                                        contactPhone,
-                                    });
-                                    const saved = res.data?.business?.contactPhone || '';
-                                    setMyBusiness((prev: any) => prev ? { ...prev, contactPhone: saved || null } : prev);
-                                    setContactPhoneDraft(saved);
-                                    alert(saved ? 'טלפון העסק נשמר. לקוחות יוכלו להתקשר בלחיצה.' : 'טלפון העסק הוסר.');
-                                } catch (err: any) {
-                                    alert(err.response?.data?.error || 'נכשלנו בשמירת טלפון העסק.');
-                                }
-                            }}
-                        >
-                            <div>
-                                <span className="block text-xs font-black text-gray-800">טלפון העסק ליצירת קשר (אופציונלי)</span>
-                                <span className="block text-[11px] text-gray-400">אם השדה מלא, לקוחות יראו כפתור התקשרות לעסק</span>
-                            </div>
-                            <div className="flex items-center gap-2">
-                                <input
-                                    type="tel"
-                                    inputMode="tel"
-                                    dir="ltr"
-                                    value={contactPhoneDraft}
-                                    onChange={(e) => setContactPhoneDraft(e.target.value)}
-                                    placeholder="050-0000000"
-                                    className="w-40 px-3 py-2 border border-gray-200 bg-gray-50 rounded-xl text-xs font-bold text-gray-800 text-left"
-                                />
-                                <button type="submit" className="px-3 py-2 rounded-xl bg-slate-900 text-white text-[11px] font-black cursor-pointer">שמירה</button>
-                            </div>
-                        </form>
                         <div className="mt-3 pt-3 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
                             <div>
                                 <span className="block text-xs font-black text-gray-800">מדיניות זמן מינימום מראש לקביעת תור</span>
