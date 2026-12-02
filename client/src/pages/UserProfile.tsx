@@ -26,6 +26,7 @@ const UserProfile: React.FC = () => {
   const [deleteNotice, setDeleteNotice] = useState<string | null>(null);
   const [confirmCancelBusiness, setConfirmCancelBusiness] = useState<boolean>(false);
   const [cancelingBusiness, setCancelingBusiness] = useState<boolean>(false);
+  const [myBusiness, setMyBusiness] = useState<any>(null);
 
   const handleCancelBusiness = async () => {
     try {
@@ -47,6 +48,23 @@ const UserProfile: React.FC = () => {
       setEmail(user.email || '');
     }
   }, [user]);
+
+  useEffect(() => {
+    if (user?.role !== 'BUSINESS_OWNER') return;
+    axiosClient
+      .get('/business/my-business')
+      .then((res) => setMyBusiness(res.data?.business || null))
+      .catch(() => setMyBusiness(null));
+  }, [user?.role]);
+
+  const saveBusinessPhoto = async (imageUrl: string) => {
+    if (!myBusiness) return;
+    const res = await axiosClient.put('/business/update-my-business', {
+      ...myBusiness,
+      imageUrl,
+    });
+    setMyBusiness((prev: any) => (prev ? { ...prev, imageUrl: res.data?.business?.imageUrl || imageUrl } : prev));
+  };
 
   const handleUpdateProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -132,6 +150,62 @@ const UserProfile: React.FC = () => {
             <h2 className="text-xl font-black text-gray-800 text-center">הגדרות ופרטי חשבון</h2>
             <p className="text-xs text-gray-400 font-bold mt-1 text-center">עריכת פרטים אישיים וניהול החשבון</p>
           </div>
+
+          {user?.role === 'BUSINESS_OWNER' && myBusiness && (
+            <div className="mb-8 pb-6 border-b border-gray-50 text-right" dir="rtl">
+              <p className="text-xs font-bold text-gray-500 mb-3">תמונת הפרופיל של העסק</p>
+              <div className="flex items-center gap-4">
+                <div className="w-16 h-16 rounded-full overflow-hidden border-2 border-white shadow-md bg-slate-100 shrink-0">
+                  {myBusiness.imageUrl ? (
+                    <img src={myBusiness.imageUrl} alt="תמונת העסק" className="w-full h-full object-cover" />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-slate-400 text-xl">📷</div>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="cursor-pointer px-3 py-1.5 rounded-full bg-slate-900 text-white text-[11px] font-black hover:bg-slate-800">
+                    {myBusiness.imageUrl ? 'החלפת תמונה' : 'העלאת תמונה'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const reader = new FileReader();
+                        reader.onloadend = async () => {
+                          try {
+                            await saveBusinessPhoto(String(reader.result || ''));
+                            showToast('תמונת העסק עודכנה בהצלחה!');
+                          } catch {
+                            showToast('נכשלנו בשמירת התמונה בשרת.');
+                          }
+                        };
+                        reader.readAsDataURL(file);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                  {myBusiness.imageUrl && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await saveBusinessPhoto('');
+                          showToast('תמונת העסק נמחקה בהצלחה!');
+                        } catch {
+                          showToast('נכשלנו במחיקת התמונה מהשרת.');
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-full bg-white text-red-600 border border-red-200 text-[11px] font-black cursor-pointer"
+                    >
+                      הסרה
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
 
           {errorMessage && (
             <div className="mb-6 p-4 rounded-2xl text-xs font-bold text-right border bg-red-50 text-red-600 border-red-100" dir="rtl">

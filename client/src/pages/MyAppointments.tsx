@@ -188,6 +188,27 @@ const MyAppointments: React.FC = () => {
                 <p className="text-[11px] text-amber-800 mt-2 leading-relaxed">
                   אם יתפנה מקום ביום זה, התור יישמר אוטומטית ותישלח אליך הודעה. אם היום יעבור בלי מקום פנוי, נעדכן אותך והרשומה תרד מהרשימה.
                 </p>
+                <div className="mt-3 flex justify-end">
+                  <button
+                    type="button"
+                    disabled={actionLoading}
+                    onClick={async () => {
+                      try {
+                        setActionLoading(true);
+                        await axiosClient.delete(`/appointments/waitlist/${item.id}`);
+                        setWaitlist((prev) => prev.filter((entry) => entry.id !== item.id));
+                        showToast('ההמתנה בוטלה.');
+                      } catch (err: any) {
+                        showToast(err.response?.data?.error || 'לא הצלחנו לבטל את ההמתנה.');
+                      } finally {
+                        setActionLoading(false);
+                      }
+                    }}
+                    className="px-3 py-1.5 bg-white hover:bg-amber-100 border border-amber-200 text-amber-800 text-[10px] font-black rounded-xl cursor-pointer disabled:opacity-40"
+                  >
+                    בטל המתנה
+                  </button>
+                </div>
               </div>
             ))}
             {visibleAppointments.map((app) => {

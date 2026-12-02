@@ -184,32 +184,78 @@ const BusinessProfile: React.FC = () => {
             }
         };
         fetchSlots();
-        // רענון שקט ברקע כל 4 שניות בזמן שהלקוח בוחר שעה (שלב 3)
-        const intervalId = setInterval(async () => {
-            if (currentStep === 3 && id && selectedServices.length > 0 && selectedDate && !isBeyondHorizon(selectedDate)) {
-                try {
-                    const staffQuery = selectedStaffId ? `&staffId=${selectedStaffId}` : '';
-                    const res = await axiosClient.get(
-                        `/appointments/available?businessId=${id}&serviceId=${selectedServices.join(',')}&date=${selectedDate}${staffQuery}&_=${Date.now()}`
-                    );
-                    const freshSlots: string[] = res.data.slots || [];
-                    setAvailableSlots(freshSlots);
-                    setIsDayClosed(Boolean(res.data?.closedToday));
-                    setDayClosureNote(res.data?.note ? String(res.data.note) : '');
-                    setStaffOffDay(Boolean(res.data?.staffOffDay) || res.data?.staffWorks === false);
-                    setDayFullyBooked(Boolean(res.data?.fullyBooked));
-                    setTooSoonOnly(Boolean(res.data?.tooSoonOnly));
-                    setBeyondHorizon(Boolean(res.data?.beyondHorizon));
-                    setShabbatMessage(res.data?.isShabbatNow ? (res.data.message || '🕯️ לא ניתן לקבוע תורים בשבת') : null);
-
-                    setSelectedSlot(prev => (prev && !freshSlots.includes(prev) ? null : prev));
-                } catch { }
-            }
-        }, 4000);
-
-        return () => clearInterval(intervalId);
-
     }, [currentStep, selectedDate, id, selectedServices, selectedStaffId, maxBookableKey]);
+
+    useEffect(() => {
+        if (!id) return;
+        let active = true;
+
+        const syncAvailability = async () => {
+            try {
+                const [profileRes, blocksRes] = await Promise.all([
+                    axiosClient.get(`/business/${id}`),
+                    axiosClient.get(`/business/${id}/blocked-times`),
+                ]);
+                if (!active) return;
+                const fresh = profileRes.data?.business;
+                if (fresh) {
+                    setBusiness((prev) => {
+                        if (!prev) return prev;
+                        const current = prev as Business & { blockedTimes?: unknown; staff?: any[] };
+                        const freshStaff = Array.isArray(fresh.staff) ? fresh.staff : [];
+                        const staff = freshStaff.length > 0
+                            ? freshStaff.map((member: any) => {
+                                const existing = (current.staff || []).find((item: any) => item.id === member.id);
+                                if (!existing) return member;
+                                return {
+                                    ...existing,
+                                    workingHours: member.workingHours ?? existing.workingHours,
+                                    breaks: member.breaks ?? existing.breaks,
+                                };
+                            })
+                            : current.staff;
+                        return {
+                            ...current,
+                            bookingOpenUntil: fresh.bookingOpenUntil ?? current.bookingOpenUntil,
+                            maxAdvanceDays: fresh.maxAdvanceDays ?? current.maxAdvanceDays,
+                            workingHours: fresh.workingHours ?? current.workingHours,
+                            blockedTimes: blocksRes.data?.blockedTimes ?? current.blockedTimes,
+                            staff,
+                        };
+                    });
+                }
+            } catch {
+                // רענון שקט של זמינות בלי הבהוב מסך
+            }
+
+            if (currentStep !== 3 || selectedServices.length === 0 || !selectedDate || isBeyondHorizon(selectedDate)) return;
+            try {
+                const staffQuery = selectedStaffId ? `&staffId=${selectedStaffId}` : '';
+                const res = await axiosClient.get(
+                    `/appointments/available?businessId=${id}&serviceId=${selectedServices.join(',')}&date=${selectedDate}${staffQuery}&_=${Date.now()}`
+                );
+                if (!active) return;
+                const freshSlots: string[] = res.data.slots || [];
+                setAvailableSlots(freshSlots);
+                setIsDayClosed(Boolean(res.data?.closedToday));
+                setDayClosureNote(res.data?.note ? String(res.data.note) : '');
+                setStaffOffDay(Boolean(res.data?.staffOffDay) || res.data?.staffWorks === false);
+                setDayFullyBooked(Boolean(res.data?.fullyBooked));
+                setTooSoonOnly(Boolean(res.data?.tooSoonOnly));
+                setBeyondHorizon(Boolean(res.data?.beyondHorizon));
+                setShabbatMessage(res.data?.isShabbatNow ? (res.data.message || '🕯️ לא ניתן לקבוע תורים בשבת') : null);
+                setSelectedSlot((prev) => (prev && !freshSlots.includes(prev) ? null : prev));
+            } catch {
+                // השארת המשבצות הקיימות אם הרענון השקט נכשל
+            }
+        };
+
+        const intervalId = window.setInterval(syncAvailability, 10000);
+        return () => {
+            active = false;
+            window.clearInterval(intervalId);
+        };
+    }, [id, currentStep, selectedDate, selectedServices, selectedStaffId, maxBookableKey]);
 
     // מניעת חזרה אחורה בדפדפן לאחר שהתור כבר נקבע בהצלחה (שלב 5)
     useEffect(() => {

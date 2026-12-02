@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import prisma from '../Config/db';
+import { AiService } from '../Services/aiService';
 
 const CATEGORY_LABELS: Record<string, string> = {
   HAIR_SALON: 'מספרה ועיצוב שיער',
@@ -39,14 +40,6 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       return;
     }
 
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      res.status(503).json({
-        error: 'שירות ה-AI טרם הופעל בשרת (חסר GEMINI_API_KEY בהגדרות השרת).',
-      });
-      return;
-    }
-
     const authUser = extractOptionalUser(req);
     const role = authUser?.role || 'CLIENT';
     const userId = authUser?.userId || null;
@@ -54,6 +47,7 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
     const rawHistory = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
 
     let systemInstruction = '';
+    let assistantFacts: Record<string, unknown> = {};
     const nowStr = new Date().toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' });
     if (role === 'BUSINESS_OWNER' && userId) {
       const myBusiness = await prisma.business.findFirst({
@@ -96,7 +90,7 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
           0
         );
 
-        ownerAnalyticsContext = JSON.stringify({
+        assistantFacts = {
           businessName: myBusiness.name,
           category: CATEGORY_LABELS[myBusiness.category] || myBusiness.category,
           address: myBusiness.address,
@@ -111,7 +105,8 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
           })),
           paidAppointmentsThisMonth: monthPaidApps.length,
           monthlyRevenueILS: monthlyRevenue,
-        });
+        };
+        ownerAnalyticsContext = JSON.stringify(assistantFacts);
       }
 
       systemInstruction = `
@@ -132,6 +127,14 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
         prisma.business.count({ where: { subscriptionStatus: 'SUSPENDED' } }),
         prisma.appointment.count(),
       ]);
+
+      assistantFacts = {
+        totalBusinesses,
+        activeSubs,
+        trialSubs,
+        suspendedSubs,
+        totalAppointments,
+      };
 
       systemInstruction = `
       אתה "עוזר הניהול והתפעול" של מנהל המערכת הראשי (Super Admin) בפלטפורמת SmartQueue.
@@ -191,9 +194,17 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
         name: b.name,
         category: CATEGORY_LABELS[b.category] || b.category,
         address: b.address,
-        services: b.services || [],
+        services: (b.services || []).map((service: any) => ({
+          name: service.name,
+          price: service.price,
+          durationMinutes: service.durationMinutes,
+        })),
         workingHours: b.workingHours || [],
       }));
+      assistantFacts = {
+        businesses: businessesSummary,
+        myAppointments: userId ? JSON.parse(userAppointmentsContext.startsWith('[') ? userAppointmentsContext : '[]') : [],
+      };
 
       systemInstruction = `
       אתה העוזר החכם ללקוחות של מערכת קביעת התורים "SmartQueue | תור חכם".
@@ -219,49 +230,23 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       });
     }
 
-    const domain = ['generativelanguage', 'googleapis', 'com'].join('.');
-    const baseHost = `https://${domain}/v1beta`;
-    const fastModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+    const result = await AiService.generateAssistantAnswer({
+      systemInstruction,
+      contents: conversationContents,
+      question: rawQuestion,
+      role,
+      facts: assistantFacts,
+    });
 
-    let data: any = {};
-    let succeeded = false;
-    let lastError = 'לא התקבלה תשובה מהמודל';
-
-    for (const modelName of fastModels) {
-      const url = `${baseHost}/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const geminiResp = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemInstruction }] },
-          contents: conversationContents,
-          generationConfig: {
-            temperature: 0.55,
-            maxOutputTokens: 550,
-          },
-        }),
-      });
-
-      data = await geminiResp.json().catch(() => ({}));
-      if (geminiResp.ok) {
-        succeeded = true;
-        break;
-      }
-      lastError = data?.error?.message || `HTTP ${geminiResp.status}`;
-    }
-
-    if (!succeeded) {
-      res.status(502).json({ error: `שגיאת Gemini: ${lastError}` });
-      return;
-    }
-
-    const answer =
-      data?.candidates?.at(0)?.content?.parts?.at(0)?.text?.replace(/\*\*/g, '').trim() ||
-      'לא הצלחתי לנסח תשובה כרגע, אנא נסה לשאול שוב.';
-
-    res.json({ answer });
+    res.json({
+      answer: result.answer || 'לא הצלחתי לנסח תשובה כרגע, אנא נסה לשאול שוב.',
+      offerCopy: result.offerCopy,
+    });
   } catch (err: any) {
     console.error('askAiAssistant error:', err);
-    res.status(500).json({ error: `שגיאה פנימית: ${err?.message || 'שגיאה בעיבוד השאלה'}` });
+    res.json({
+      answer: 'לא הצלחתי לשלוף נתונים כרגע. נסה לשאול שוב בעוד רגע.',
+      offerCopy: false,
+    });
   }
 };

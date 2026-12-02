@@ -200,6 +200,63 @@ export class WaitlistService {
     }
   }
 
+  public static async cancelForOwner(waitlistId: number, ownerId: number) {
+    const entry = await prisma.waitlist.findUnique({
+      where: { id: waitlistId },
+      include: { client: true, service: true, business: true },
+    });
+
+    if (!entry || entry.business.ownerId !== ownerId) {
+      throw Object.assign(new Error('אינך בעל העסק המורשה להסיר המתנה זו.'), { status: 403 });
+    }
+
+    await prisma.waitlist.delete({ where: { id: entry.id } });
+    const dateLabel = dateStamp(new Date(entry.date));
+    const serviceName = entry.service?.name || 'טיפול';
+
+    if (entry.client) {
+      await NotificationService.notifyUser({
+        userId: entry.clientId,
+        businessId: entry.businessId,
+        phone: entry.client.phone,
+        email: entry.client.email,
+        title: 'רשימת ההמתנה בוטלה',
+        message: `הבקשה שלך להמתנה ב-${entry.business.name} ל-${serviceName} בתאריך ${dateLabel} בוטלה על ידי בית העסק.`,
+        type: 'WAITLIST',
+      });
+    }
+
+    return { id: entry.id };
+  }
+
+  public static async cancelForClient(waitlistId: number, clientId: number) {
+    const entry = await prisma.waitlist.findUnique({
+      where: { id: waitlistId },
+      include: { client: true, service: true, business: true },
+    });
+
+    if (!entry || entry.clientId !== clientId) {
+      throw Object.assign(new Error('לא נמצאה בקשת המתנה לביטול.'), { status: 404 });
+    }
+
+    await prisma.waitlist.delete({ where: { id: entry.id } });
+    const dateLabel = dateStamp(new Date(entry.date));
+    const serviceName = entry.service?.name || 'טיפול';
+
+    if (entry.business?.ownerId && !entry.business.muteNotifications) {
+      await NotificationService.notifyUser({
+        userId: entry.business.ownerId,
+        businessId: entry.businessId,
+        title: 'לקוח יצא מרשימת ההמתנה',
+        message: `${entry.client?.name || 'לקוח'} ביטל/ה את ההמתנה ל-${serviceName} בתאריך ${dateLabel}.`,
+        type: 'WAITLIST',
+        skipExternal: true,
+      });
+    }
+
+    return { id: entry.id };
+  }
+
   public static async convertForOwner(waitlistId: number, ownerId: number) {
     const entry = await prisma.waitlist.findUnique({
       where: { id: waitlistId },

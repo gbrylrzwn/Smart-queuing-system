@@ -280,12 +280,20 @@ const Navbar: React.FC = () => {
                                     )}
 
                                     {user.role === 'BUSINESS_OWNER' && (
-                                        <Link
-                                            to="/dashboard"
-                                            className="hidden sm:inline-block text-blue-700 hover:bg-blue-100/70 px-3 py-1.5 rounded-xl bg-blue-50/80 transition-all font-bold"
-                                        >
-                                            ניהול יומן
-                                        </Link>
+                                        <>
+                                            <Link
+                                                to="/dashboard"
+                                                className="hidden sm:inline-block text-blue-700 hover:bg-blue-100/70 px-3 py-1.5 rounded-xl bg-blue-50/80 transition-all font-bold"
+                                            >
+                                                ניהול יומן
+                                            </Link>
+                                            <Link
+                                                to="/business-subscription"
+                                                className="hidden md:inline-block text-amber-800 hover:bg-amber-100/70 px-3 py-1.5 rounded-xl bg-amber-50/80 transition-all font-bold"
+                                            >
+                                                מנוי ותמיכה
+                                            </Link>
+                                        </>
                                     )}
                                 </>
                             )}
@@ -606,6 +614,15 @@ const Navbar: React.FC = () => {
                                                 <rect x="3" y="14" width="7" height="7" rx="1" />
                                             </svg>
                                             <span>לוח בקרה וניהול יומן</span>
+                                        </button>
+                                        <button
+                                            onClick={() => {
+                                                setIsDrawerOpen(false);
+                                                navigate('/business-subscription');
+                                            }}
+                                            className="w-full text-right px-4 py-3 text-sm font-bold text-amber-800 bg-amber-50/70 hover:bg-amber-100/70 rounded-xl transition-all flex items-center gap-3 group cursor-pointer"
+                                        >
+                                            <span>מנוי, מכסות ותמיכה</span>
                                         </button>
 
                                         <button

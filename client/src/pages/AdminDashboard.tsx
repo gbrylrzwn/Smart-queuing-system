@@ -30,6 +30,7 @@ const AdminDashboard: React.FC = () => {
     const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'TRIAL' | 'SUSPENDED'>('ALL');
 
     const [loading, setLoading] = useState<boolean>(true);
+    const [supportMessages, setSupportMessages] = useState<any[]>([]);
     const [updatingId, setUpdatingId] = useState<number | null>(null);
 
     const fetchAllAdminData = async () => {
@@ -43,6 +44,7 @@ const AdminDashboard: React.FC = () => {
             const bizList = overviewRes.data.businesses || [];
             setStats(overviewRes.data.stats);
             setBusinesses(bizList);
+            setSupportMessages(overviewRes.data.supportMessages || []);
             setFinancialData(financeRes.data);
 
             const initialFees: { [id: number]: string } = {};
@@ -278,11 +280,30 @@ const AdminDashboard: React.FC = () => {
                             </button>
                         </div>
                     </div>
+                    <div className="bg-white p-4 sm:px-6 rounded-2xl border border-gray-100 shadow-xs">
+                        <div className="flex items-center justify-between gap-3 mb-3">
+                            <p className="text-xs font-black text-gray-900">פניות מבעלי עסקים</p>
+                            <span className="text-[10px] font-black text-gray-400">{supportMessages.length}</span>
+                        </div>
+                        {supportMessages.length === 0 ? (
+                            <p className="text-xs text-gray-400">אין פניות חדשות.</p>
+                        ) : (
+                            <div className="space-y-2 max-h-64 overflow-y-auto">
+                                {supportMessages.map((item) => (
+                                    <div key={item.id} className="rounded-2xl bg-gray-50 border border-gray-100 p-3 text-right">
+                                        <p className="text-xs font-black text-gray-900">{item.title}</p>
+                                        <p className="text-[11px] text-gray-600 mt-1 whitespace-pre-line leading-relaxed">{item.message}</p>
+                                        <p className="text-[10px] text-gray-400 mt-1">{new Date(item.createdAt).toLocaleString('he-IL')}</p>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
                     <div className="bg-white p-4 sm:px-6 rounded-2xl border border-gray-100 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                         <div>
                             <p className="text-xs font-black text-gray-900">📞 מספר וואטסאפ לתמיכה ושדרוג מנויים</p>
                             <p className="text-[11px] text-gray-500">
-                                בעלי עסקים שילחצו על כפתור השדרוג בלוח הבקרה שלהם יופנו ישירות למספר זה.
+                                מספר הוואטסאפ מוצג לבעלי עסקים כשצריך להסדיר מנוי. פניות מתוך עמוד המנוי מופיעות בתיבת הפניות.
                             </p>
                         </div>
                         <div className="flex items-center gap-2">

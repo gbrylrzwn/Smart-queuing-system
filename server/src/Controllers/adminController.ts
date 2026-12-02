@@ -24,7 +24,8 @@ export class AdminController {
     try {
       if (!AdminController.verifySuperAdmin(req, res)) return;
 
-      const [businesses, totalClients, totalAppointments] = await Promise.all([
+      const adminId = Number((req as any).user?.userId || (req as any).user?.id);
+      const [businesses, totalClients, totalAppointments, supportMessages] = await Promise.all([
         prisma.business.findMany({
           include: {
             owner: { select: { id: true, name: true, email: true, phone: true } },
@@ -33,7 +34,13 @@ export class AdminController {
           orderBy: { createdAt: 'desc' }
         }),
         prisma.user.count({ where: { role: 'CLIENT' } }),
-        prisma.appointment.count()
+        prisma.appointment.count(),
+        prisma.notification.findMany({
+          where: { userId: adminId, type: 'SUPPORT' },
+          orderBy: { createdAt: 'desc' },
+          take: 15,
+          select: { id: true, title: true, message: true, createdAt: true, isRead: true },
+        })
       ]);
 
       res.status(200).json({
@@ -45,7 +52,8 @@ export class AdminController {
           totalClients,
           totalAppointments
         },
-        businesses
+        businesses,
+        supportMessages
       });
     } catch (error) {
       next(error);

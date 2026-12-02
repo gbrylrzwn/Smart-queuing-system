@@ -132,7 +132,7 @@ export class NotificationService {
     email?: string | null;
     title: string;
     message: string;
-    type?: 'BOOKING' | 'CANCEL' | 'REMINDER' | 'WAITLIST' | 'INFO';
+    type?: 'BOOKING' | 'CANCEL' | 'REMINDER' | 'WAITLIST' | 'INFO' | 'SUPPORT';
     skipExternal?: boolean;
   }): Promise<void> {
     try {

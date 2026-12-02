@@ -6,6 +6,7 @@ import { showToast } from './GlobalAlertModal';
 interface ChatMessage {
   sender: 'USER' | 'ASSISTANT';
   text: string;
+  offerCopy?: boolean;
 }
 
 interface SmartQueueAssistantProps {
@@ -95,14 +96,18 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
       });
       setMessages((prev) => [
         ...prev,
-        { sender: 'ASSISTANT', text: res.data?.answer || 'לא התקבלה תשובה כרגע.' },
+        {
+          sender: 'ASSISTANT',
+          text: res.data?.answer || 'לא התקבלה תשובה כרגע.',
+          offerCopy: Boolean(res.data?.offerCopy),
+        },
       ]);
-    } catch (err: any) {
+    } catch {
       setMessages((prev) => [
         ...prev,
         {
           sender: 'ASSISTANT',
-          text: err.response?.data?.error || 'אירעה שגיאה זמנית. נסה שוב בעוד רגע.',
+          text: 'לא הצלחתי להתחבר כרגע. נסה לשאול שוב בעוד רגע.',
         },
       ]);
     } finally {
@@ -130,7 +135,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
               <p className="text-xs font-black">
                 {isAdmin ? 'עוזר מנהל המערכת' : isOwner ? 'היועץ העסקי החכם' : 'העוזר החכם של SmartQueue'}
               </p>
-              <p className="text-[10px] text-blue-100">מופעל על ידי Gemini AI</p>
+              <p className="text-[10px] text-blue-100">מחובר לנתונים של התפקיד שלך בלבד</p>
             </div>
           </div>
           <div className="flex items-center gap-1">
@@ -197,7 +202,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
                     }`}
                   >
                     {msg.text}
-                    {msg.sender === 'ASSISTANT' && idx > 0 && (
+                    {msg.sender === 'ASSISTANT' && msg.offerCopy && (
                       <div className="mt-1.5 pt-1 border-t border-slate-100 flex justify-end">
                         <button
                           type="button"
@@ -215,8 +220,12 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
                 </div>
               ))}
               {loading && (
-                <div className="text-[11px] text-blue-600 font-bold text-left animate-pulse">
-                  מנסח תשובה מהירה...
+                <div className="flex justify-end" aria-label="מכין תשובה">
+                  <div className="bg-white border border-slate-200 rounded-2xl rounded-tl-sm px-3 py-2.5 flex items-center gap-1 shadow-xs">
+                    <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-bounce" style={{ animationDelay: '0ms' }} />
+                    <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-bounce" style={{ animationDelay: '150ms' }} />
+                    <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-bounce" style={{ animationDelay: '300ms' }} />
+                  </div>
                 </div>
               )}
               <div ref={bottomRef} />

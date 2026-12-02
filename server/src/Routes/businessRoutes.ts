@@ -41,6 +41,13 @@ router.get(
   BusinessController.getMyBusiness
 );
 
+router.post(
+  '/contact-admin',
+  authMiddleware,
+  roleMiddleware(['BUSINESS_OWNER']),
+  BusinessController.contactPlatformAdmin
+);
+
 router.delete(
   '/delete-my-business',
   authMiddleware,

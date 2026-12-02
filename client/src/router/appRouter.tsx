@@ -26,6 +26,7 @@ import PrivacyPolicy from '../pages/PrivacyPolicy';
 import SystemGuide from '../pages/SystemGuide';
 import StatusPage from '../pages/StatusPage';
 import StaffDashboard from '../pages/StaffDashboard';
+import BusinessSubscription from '../pages/BusinessSubscription';
 
 
 const MaintenanceBanner: React.FC = () => (
@@ -138,6 +139,7 @@ const AppRouter: React.FC = () => {
         <Route path="/business-invoices" element={<BusinessInvoices />} />
 
           <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/business-subscription" element={<BusinessSubscription />} />
           <Route path="/create-business" element={<CreateBusiness />} />
           <Route path="/business-home" element={<BusinessHome />} />
           <Route path="/financial-analytics" element={<FinancialDashboard />} />

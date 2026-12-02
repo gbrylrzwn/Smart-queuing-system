@@ -1439,4 +1439,65 @@ export class BusinessController {
     }
   }
 
+  /**
+   * פנייה ישירה מבעל העסק אל מנהל המערכת.
+   * POST /api/business/contact-admin
+   */
+  public static async contactPlatformAdmin(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
+      const message = String(req.body?.message || '').trim();
+
+      if (!ownerId || isNaN(ownerId)) {
+        res.status(401).json({ error: 'יש להתחבר כדי לשלוח פנייה.' });
+        return;
+      }
+      if (message.length < 5 || message.length > 1000) {
+        res.status(400).json({ error: 'יש לכתוב פנייה בין 5 ל-1000 תווים.' });
+        return;
+      }
+
+      const business = await prisma.business.findFirst({
+        where: { ownerId },
+        include: { owner: { select: { name: true, phone: true, email: true } } },
+      });
+      if (!business) {
+        res.status(404).json({ error: 'לא נמצא עסק משויך לחשבון.' });
+        return;
+      }
+
+      const admins = await prisma.user.findMany({
+        where: { role: 'SUPER_ADMIN' },
+        select: { id: true, email: true, phone: true },
+      });
+
+      const body = [
+        `עסק: ${business.name} (#${business.id})`,
+        `סטטוס מנוי: ${business.subscriptionStatus}`,
+        `בעל העסק: ${business.owner?.name || 'לא צוין'}`,
+        `טלפון: ${business.owner?.phone || 'לא צוין'}`,
+        `הודעות תזכורת שנשלחו החודש: ${business.smsUsedThisMonth}/${business.smsQuota}`,
+        '',
+        message,
+      ].join('\n');
+
+      await Promise.all(
+        admins.map((admin) =>
+          NotificationService.notifyUser({
+            userId: admin.id,
+            title: '📩 פנייה מבעל עסק',
+            message: body,
+            type: 'SUPPORT',
+            email: admin.email,
+            phone: admin.phone,
+          })
+        )
+      );
+
+      res.status(200).json({ message: 'הפנייה נשלחה למנהל המערכת.' });
+    } catch (error) {
+      next(error);
+    }
+  }
+
 }

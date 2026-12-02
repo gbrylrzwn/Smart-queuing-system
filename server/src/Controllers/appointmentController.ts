@@ -1179,6 +1179,39 @@ export class AppointmentController {
       next(error);
     }
   }
+
+  public static async cancelWaitlistEntry(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const waitlistId = Number(req.params.waitlistId);
+      const userId = Number((req as any).user?.userId || (req as any).user?.id);
+      const role = String((req as any).user?.role || '');
+
+      if (!waitlistId || !userId) {
+        res.status(400).json({ error: 'בקשת ההמתנה לא תקינה.' });
+        return;
+      }
+
+      if (role === 'BUSINESS_OWNER') {
+        await WaitlistService.cancelForOwner(waitlistId, userId);
+        res.status(200).json({ message: 'הלקוח הוסר מרשימת ההמתנה ונשלחה אליו הודעה.' });
+        return;
+      }
+
+      if (role === 'CLIENT') {
+        await WaitlistService.cancelForClient(waitlistId, userId);
+        res.status(200).json({ message: 'ההמתנה בוטלה.' });
+        return;
+      }
+
+      res.status(403).json({ error: 'אין הרשאה לבטל המתנה זו.' });
+    } catch (error: any) {
+      if (error?.status) {
+        res.status(error.status).json({ error: error.message });
+        return;
+      }
+      next(error);
+    }
+  }
   public static async getFinancialReport(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const ownerId = Number((req as any).user?.userId || (req as any).user?.id);

@@ -311,9 +311,30 @@ const Dashboard: React.FC = () => {
         setShowInviteMenu(false);
     };
 
-    const shareInviteBySms = () => {
+    const shareInviteBySms = async () => {
         const msg = bookingInviteText();
-        window.location.href = `sms:?body=${encodeURIComponent(msg)}`;
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(msg);
+            } else {
+                const area = document.createElement('textarea');
+                area.value = msg;
+                area.setAttribute('readonly', 'true');
+                area.style.position = 'fixed';
+                area.style.left = '-9999px';
+                document.body.appendChild(area);
+                area.select();
+                document.execCommand('copy');
+                document.body.removeChild(area);
+            }
+            showToast('ההזמנה והקישור הועתקו ללוח. אפשר להדביק אותם במסרון.');
+        } catch {
+            showToast('לא הצלחנו להעתיק את ההזמנה. נסו שוב.');
+        }
+        const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+        if (isMobile) {
+            window.location.href = `sms:?body=${encodeURIComponent(msg)}`;
+        }
         setShowInviteMenu(false);
     };
 
@@ -686,6 +707,10 @@ const Dashboard: React.FC = () => {
         setStaffServiceIds(member.services ? member.services.map((s: any) => s.id) : []);
     };
 
+    const countedAppointmentTotal = appointments.filter((app) =>
+        ['CONFIRMED', 'PENDING', 'PAID'].includes(String(app.status || '').toUpperCase())
+    ).length;
+
     const isTrialExpired =
         myBusiness?.subscriptionStatus === 'TRIAL' &&
         myBusiness?.trialEndsAt &&
@@ -732,78 +757,6 @@ const Dashboard: React.FC = () => {
             <Navbar />
 
             <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8" dir="rtl">
-                {/* באנר מצב מנוי ותעריף חודשי לבעל העסק */}
-                {myBusiness && (
-                    <div
-                        className={`mb-5 p-4 sm:px-6 rounded-2xl border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 shadow-xs ${myBusiness.subscriptionStatus === 'ACTIVE'
-                            ? 'bg-emerald-50/80 border-emerald-200 text-emerald-950'
-                            : myBusiness.subscriptionStatus === 'SUSPENDED'
-                                ? 'bg-red-50 border-red-200 text-red-950'
-                                : 'bg-amber-50/90 border-amber-200 text-amber-950'
-                            }`}
-                    >
-                        <div className="flex items-start sm:items-center gap-3">
-                            <span className="text-2xl">
-                                {myBusiness.subscriptionStatus === 'ACTIVE'
-                                    ? '✅'
-                                    : myBusiness.subscriptionStatus === 'SUSPENDED'
-                                        ? '⛔'
-                                        : '⏳'}
-                            </span>
-                            <div>
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <span className="text-sm font-black">
-                                        {myBusiness.subscriptionStatus === 'ACTIVE'
-                                            ? 'מנוי עסקי פעיל'
-                                            : myBusiness.subscriptionStatus === 'SUSPENDED'
-                                                ? 'המנוי מושעה זמנית — קביעת תורים חדשים חסומה'
-                                                : 'חשבון בתקופת ניסיון חינמית (Trial)'}
-                                    </span>
-                                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-white/80 border border-black/10">
-                                        תעריף מנוי: ₪{myBusiness.monthlyFee ?? 99} / חודש
-                                    </span>
-                                </div>
-                                <p className="text-xs opacity-85 mt-1">
-                                    יתרת הודעות תזכורת החודש:{' '}
-                                    <span className="font-black">
-                                        {Math.max(0, (myBusiness.smsQuota || 150) - (myBusiness.smsUsedThisMonth || 0))} מתוך{' '}
-                                        {myBusiness.smsQuota || 150}
-                                    </span>{' '}
-                                    הודעות זמינות
-                                    {myBusiness.subscriptionStatus === 'TRIAL' && myBusiness.trialEndsAt && (
-                                        <> • סיום ניסיון: {new Date(myBusiness.trialEndsAt).toLocaleDateString('he-IL')}</>
-                                    )}
-                                </p>
-                            </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 self-start sm:self-center">
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    const adminPhone = platformSupportPhone; // החלף למספר הוואטסאפ שלך כמנהל הפלטפורמה
-                                    const msg =
-                                        myBusiness.subscriptionStatus === 'ACTIVE'
-                                            ? `היי, אני בעל העסק "${myBusiness.name}" ואשמח להרחיב את חבילת ההודעות / התוכנית שלי ב-SmartQueue.`
-                                            : `היי, אני בעל העסק "${myBusiness.name}" ואשמח להסדיר תשלום ולהפעיל מנוי חודשי (₪${myBusiness.monthlyFee ?? 99}/חודש) ב-SmartQueue.`;
-                                    const waBase = 'https://' + 'wa.me/';
-                                    window.open(waBase + adminPhone + '?text=' + encodeURIComponent(msg), '_blank');
-                                }}
-                                className={`px-4 py-2 rounded-xl text-xs font-black text-white shadow-sm transition-all cursor-pointer ${myBusiness.subscriptionStatus === 'ACTIVE'
-                                    ? 'bg-emerald-600 hover:bg-emerald-700'
-                                    : myBusiness.subscriptionStatus === 'SUSPENDED'
-                                        ? 'bg-red-600 hover:bg-red-700'
-                                        : 'bg-amber-600 hover:bg-amber-700'
-                                    }`}
-                            >
-                                {myBusiness.subscriptionStatus === 'ACTIVE'
-                                    ? '💬 הרחבת חבילה / תמיכה'
-                                    : '🚀 שדרג והפעל מנוי'}
-                            </button>
-                        </div>
-                    </div>
-                )}
-
                 <div className="mb-8 bg-white p-6 rounded-2xl shadow-sm border border-gray-100 flex flex-col gap-4 text-right" dir="rtl">
                     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-gray-100 pb-5">
                         <div className="text-right">
@@ -817,12 +770,18 @@ const Dashboard: React.FC = () => {
                         <div className="flex flex-wrap items-center gap-2 justify-end">
                             <div className="flex items-center gap-2 bg-gray-50 px-3 py-1.5 rounded-xl border border-gray-200">
                                 <span className="text-xs font-bold text-gray-600">הצג תאריך:</span>
-                                <input
-                                    type="date"
-                                    value={selectedDate}
-                                    onChange={(e) => setSelectedDate(e.target.value)}
-                                    className="bg-transparent text-xs font-black text-gray-900 focus:outline-none cursor-pointer"
-                                />
+                                {calendarSystem === 'hebrew' ? (
+                                    <div className="min-w-[15rem]">
+                                        <HebrewClosureDateField value={selectedDate} onChange={setSelectedDate} />
+                                    </div>
+                                ) : (
+                                    <input
+                                        type="date"
+                                        value={selectedDate}
+                                        onChange={(e) => setSelectedDate(e.target.value)}
+                                        className="bg-transparent text-xs font-black text-gray-900 focus:outline-none cursor-pointer"
+                                    />
+                                )}
                             </div>
 
                             {myBusiness && (
@@ -868,77 +827,6 @@ const Dashboard: React.FC = () => {
 
 
                     {myBusiness && (<>
-                        <div className="mt-2 pt-4 border-t border-gray-100 w-full text-right" dir="rtl">
-                            <p className="text-xs font-bold text-gray-500 mb-3">תמונת הפרופיל של העסק</p>
-                            <div className="flex items-center gap-4">
-                                <div className="w-16 h-16 rounded-full overflow-hidden border-2 border-white shadow-md bg-slate-100 shrink-0">
-                                    {myBusiness.imageUrl ? (
-                                        <img src={myBusiness.imageUrl} alt="תמונת העסק" className="w-full h-full object-cover" />
-                                    ) : (
-                                        <div className="w-full h-full flex items-center justify-center text-slate-400 text-xl">📷</div>
-                                    )}
-                                </div>
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <label className="cursor-pointer px-3 py-1.5 rounded-full bg-slate-900 text-white text-[11px] font-black hover:bg-slate-800">
-                                        {myBusiness.imageUrl ? 'החלפת תמונה' : 'העלאת תמונה'}
-                                        <input
-                                            type="file"
-                                            accept="image/*"
-                                            className="hidden"
-                                            onChange={async (e) => {
-                                                const file = e.target.files?.[0];
-                                                if (!file) return;
-                                                const reader = new FileReader();
-                                                reader.onloadend = async () => {
-                                                    const base64String = reader.result as string;
-                                                    try {
-                                                        const res = await axiosClient.put('/business/update-my-business', {
-                                                            ...myBusiness,
-                                                            imageUrl: base64String
-                                                        });
-                                                        setMyBusiness((prev: any) => prev ? { ...prev, imageUrl: res.data?.business?.imageUrl || base64String } : prev);
-                                                        showToast('תמונת העסק עודכנה בהצלחה!');
-                                                    } catch (err) {
-                                                        showToast('נכשלנו בשמירת התמונה בשרת.');
-                                                    }
-                                                };
-                                                reader.readAsDataURL(file);
-                                            }}
-                                        />
-                                    </label>
-                                    {myBusiness.imageUrl && (
-                                        <button
-                                            type="button"
-                                            onClick={async () => {
-                                                const ok = await showConfirm({
-                                                    title: 'הסרת תמונת העסק',
-                                                    message: 'להסיר את תמונת הפרופיל של העסק?',
-                                                    confirmText: 'כן, הסר',
-                                                    cancelText: 'ביטול',
-                                                    isDanger: true,
-                                                });
-
-                                                if (!ok) return;
-
-                                                try {
-                                                    await axiosClient.put('/business/update-my-business', {
-                                                        ...myBusiness,
-                                                        imageUrl: ""
-                                                    });
-                                                    setMyBusiness((prev: any) => prev ? { ...prev, imageUrl: '' } : prev);
-                                                    showToast('תמונת העסק נמחקה בהצלחה!');
-                                                } catch (err) {
-                                                    showToast('נכשלנו במחיקת התמונה מהשרת.');
-                                                }
-                                            }}
-                                            className="px-3 py-1.5 rounded-full bg-white text-red-600 border border-red-200 text-[11px] font-black cursor-pointer"
-                                        >
-                                            הסרה
-                                        </button>
-                                    )}
-                                </div>
-                            </div>
-                        </div>
                         <div className="mt-3 pt-3 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
                             <div>
                                 <span className="block text-xs font-black text-gray-800">⏳ מדיניות ביטול תור עצמי על ידי לקוח:</span>
@@ -1181,7 +1069,7 @@ const Dashboard: React.FC = () => {
                                         >
                                             + הוסף תור ידני
                                         </button>
-                                        <span className="text-[10px] bg-blue-50 text-blue-700 px-2.5 py-0.5 rounded-full font-bold">סה"כ: {appointments.length} תורים</span>
+                                        <span className="text-[10px] bg-blue-50 text-blue-700 px-2.5 py-0.5 rounded-full font-bold">סה"כ: {countedAppointmentTotal} תורים</span>
                                     </div>
 
                                 </div>
@@ -1440,7 +1328,32 @@ const Dashboard: React.FC = () => {
                                                         <p className="text-xs font-black text-gray-800 text-right">{waitItem.client?.name}</p>
                                                         <p className="text-[10px] font-bold text-red-600 text-right mt-0.5">מבקש: {waitItem.service?.name} | 📞 {waitItem.client?.phone}</p>
                                                     </div>
-                                                    <p className="shrink-0 max-w-[9.5rem] text-[10px] font-medium leading-snug text-gray-400 text-right">השיבוץ מתבצע אוטומטית כשמתפנה תור</p>
+                                                    <div className="flex flex-col items-end gap-2 shrink-0">
+                                                        <p className="max-w-[9.5rem] text-[10px] font-medium leading-snug text-gray-400 text-right">השיבוץ מתבצע אוטומטית כשמתפנה תור</p>
+                                                        <button
+                                                            type="button"
+                                                            onClick={async () => {
+                                                                const ok = await showConfirm({
+                                                                    title: 'הסרה מרשימת המתנה',
+                                                                    message: `להסיר את ${waitItem.client?.name || 'הלקוח'} מרשימת ההמתנה? תישלח אליו הודעה שהבקשה בוטלה על ידי העסק.`,
+                                                                    confirmText: 'הסר מהמתנה',
+                                                                    cancelText: 'ביטול',
+                                                                    isDanger: true,
+                                                                });
+                                                                if (!ok) return;
+                                                                try {
+                                                                    await axiosClient.delete(`/appointments/waitlist/${waitItem.id}`);
+                                                                    setWaitlist((prev) => prev.filter((item) => item.id !== waitItem.id));
+                                                                    showToast('הלקוח הוסר מרשימת ההמתנה ונשלחה אליו הודעה.');
+                                                                } catch (err: any) {
+                                                                    showToast(err.response?.data?.error || 'לא הצלחנו להסיר את ההמתנה.');
+                                                                }
+                                                            }}
+                                                            className="px-2.5 py-1 rounded-lg bg-white border border-red-200 text-red-600 text-[10px] font-black cursor-pointer hover:bg-red-50"
+                                                        >
+                                                            הסר מהמתנה
+                                                        </button>
+                                                    </div>
                                                 </div>
                                             ))}
                                         </div>
@@ -1464,32 +1377,39 @@ const Dashboard: React.FC = () => {
                                         onChange={(e) => setStaffName(e.target.value)}
                                         className="w-full px-3 py-2 border border-gray-200 bg-gray-50 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500 text-right"
                                     />
-                                    <div className="flex items-center gap-3">
-                                        <label className="cursor-pointer flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 text-[11px] font-bold py-2 rounded-xl text-center border border-gray-200 transition-all active:scale-95">
-                                            {staffImage ? '🔄 החלף תמונת עובד' : '📷 העלה תמונת עובד'}
-                                            <input
-                                                type="file"
-                                                accept="image/*"
-                                                className="hidden"
-                                                onChange={(e) => {
-                                                    const file = e.target.files?.[0];
-                                                    if (!file) return;
-                                                    const reader = new FileReader();
-                                                    reader.onloadend = () => setStaffImage(reader.result as string);
-                                                    reader.readAsDataURL(file);
-                                                }}
-                                            />
-                                        </label>
-                                        {staffImage && (
-                                            <div className="flex items-center gap-2 animate-fade-in">
-                                                <span className="text-[10px] text-green-600 font-bold whitespace-nowrap">✓ מוכנה</span>
+                                    <div className="flex items-center gap-4">
+                                        <div className="w-16 h-16 rounded-full overflow-hidden border-2 border-white shadow-md bg-slate-100 shrink-0">
+                                            {staffImage ? (
+                                                <img src={staffImage} alt="תמונת איש צוות" className="w-full h-full object-cover" />
+                                            ) : (
+                                                <div className="w-full h-full flex items-center justify-center text-slate-400 text-xl">👤</div>
+                                            )}
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <label className="cursor-pointer px-3 py-1.5 rounded-full bg-slate-900 text-white text-[11px] font-black hover:bg-slate-800">
+                                                {staffImage ? 'החלפת תמונה' : 'העלאת תמונה'}
+                                                <input
+                                                    type="file"
+                                                    accept="image/*"
+                                                    className="hidden"
+                                                    onChange={(e) => {
+                                                        const file = e.target.files?.[0];
+                                                        if (!file) return;
+                                                        const reader = new FileReader();
+                                                        reader.onloadend = () => setStaffImage(reader.result as string);
+                                                        reader.readAsDataURL(file);
+                                                        e.target.value = '';
+                                                    }}
+                                                />
+                                            </label>
+                                            {staffImage && (
                                                 <button
                                                     type="button"
                                                     onClick={async () => {
                                                         const ok = await showConfirm({
-                                                            title: 'אישור פעולה',
-                                                            message: 'האם אתה בטוח שברצונך לבצע פעולה זו?',
-                                                            confirmText: 'כן, המשך',
+                                                            title: 'הסרת תמונת עובד',
+                                                            message: 'להסיר את תמונת איש הצוות?',
+                                                            confirmText: 'כן, הסר',
                                                             cancelText: 'ביטול',
                                                             isDanger: true,
                                                         });
@@ -1513,12 +1433,12 @@ const Dashboard: React.FC = () => {
                                                             showToast('נכשלנו במחיקת תמונת העובד מהשרת.');
                                                         }
                                                     }}
-                                                    className="px-2 py-1 bg-red-50 text-red-600 hover:bg-red-100 border border-red-200 text-[10px] font-bold rounded-lg transition-all active:scale-95 cursor-pointer"
+                                                    className="px-3 py-1.5 rounded-full bg-white text-red-600 border border-red-200 text-[11px] font-black cursor-pointer"
                                                 >
-                                                    ✕ מחק תמונה
+                                                    הסרה
                                                 </button>
-                                            </div>
-                                        )}
+                                            )}
+                                        </div>
                                     </div>
                                     {myBusiness?.services && myBusiness.services.length > 0 && (
                                         <div className="bg-gray-50 p-3 rounded-xl border border-gray-200 text-right">

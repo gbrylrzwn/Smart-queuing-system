@@ -83,6 +83,13 @@ router.post(
   AppointmentController.convertWaitlistToAppointment
 );
 
+router.delete(
+  '/waitlist/:waitlistId',
+  authMiddleware,
+  roleMiddleware(['CLIENT', 'BUSINESS_OWNER']),
+  AppointmentController.cancelWaitlistEntry
+);
+
 router.put(
   '/:id/approve',
   authMiddleware,
