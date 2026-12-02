@@ -97,6 +97,31 @@ export class QueueService {
     return start.getTime() < now.getTime() + minutesAhead * 60 * 1000;
   }
 
+  public static normalizeMaxAdvanceDays(value: unknown): number {
+    const days = Number(value);
+    return [14, 30, 60, 90].includes(days) ? days : 30;
+  }
+
+  /** Calendar date `days` ahead of an ISO date, independent of the server timezone. */
+  public static addCalendarDays(dateStr: string, days: number): string | null {
+    const parts = QueueService.parseIsoDate(dateStr);
+    if (!parts || !Number.isFinite(days)) return null;
+    const shifted = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + days));
+    return QueueService.calendarKey(shifted.getUTCFullYear(), shifted.getUTCMonth() + 1, shifted.getUTCDate());
+  }
+
+  /** True when the calendar date is after today + maxAdvanceDays in Asia/Jerusalem. */
+  public static isBeyondMaxAdvance(dateStr: string, maxAdvanceDays: number, now: Date = new Date()): boolean {
+    const parts = QueueService.parseIsoDate(dateStr);
+    if (!parts) return true;
+    const lastAllowed = QueueService.addCalendarDays(
+      QueueService.jerusalemTodayKey(now),
+      QueueService.normalizeMaxAdvanceDays(maxAdvanceDays)
+    );
+    if (!lastAllowed) return true;
+    return QueueService.calendarKey(parts.year, parts.month, parts.day) > lastAllowed;
+  }
+
   private static calendarKey(year: number, month: number, day: number): string {
     return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
   }
@@ -527,8 +552,12 @@ export class QueueService {
 
     const businessPolicy = await prisma.business.findUnique({
       where: { id: businessId },
-      select: { minAdvanceMinutes: true },
+      select: { minAdvanceMinutes: true, maxAdvanceDays: true },
     });
+    const maxAdvanceDays = QueueService.normalizeMaxAdvanceDays(businessPolicy?.maxAdvanceDays);
+    if (QueueService.isBeyondMaxAdvance(dateStr, maxAdvanceDays, now)) {
+      throw new Error(`TOO_FAR:${maxAdvanceDays}`);
+    }
     const minAdvanceMinutes = Number(businessPolicy?.minAdvanceMinutes || 0);
     if (QueueService.isBeforeMinAdvance(dateStr, startTime, minAdvanceMinutes, now)) {
       throw new Error(`TOO_SOON:${minAdvanceMinutes}`);

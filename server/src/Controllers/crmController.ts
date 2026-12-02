@@ -21,7 +21,15 @@ export class CrmController {
       const [client, appointments, notes, forms, clientPackages, servicePackages] = await Promise.all([
         prisma.user.findUnique({
           where: { id: clientId },
-          select: { id: true, name: true, phone: true, email: true, createdAt: true },
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+            email: true,
+            createdAt: true,
+            reliabilityScore: true,
+            noShowCount: true,
+          },
         }),
         prisma.appointment.findMany({
           where: { businessId, clientId },
@@ -52,10 +60,21 @@ export class CrmController {
         }),
       ]);
 
-      if (!client) {
-        res.status(404).json({ error: 'הלקוח לא נמצא במערכת.' });
+      const belongsToBusiness =
+        appointments.length > 0 ||
+        notes.length > 0 ||
+        forms.length > 0 ||
+        clientPackages.length > 0;
+
+      if (!client || !belongsToBusiness) {
+        res.status(404).json({ error: 'הלקוח אינו לקוח של העסק הזה.' });
         return;
       }
+
+      const paidRevenue = appointments.reduce((sum, appointment) => {
+        if (appointment.status !== 'PAID' || appointment.clientPackageId) return sum;
+        return sum + Number(appointment.service?.price || 0);
+      }, 0);
 
       res.status(200).json({
         client,
@@ -64,6 +83,7 @@ export class CrmController {
         forms,
         clientPackages,
         servicePackages,
+        paidRevenue,
       });
     } catch (error) {
       next(error);

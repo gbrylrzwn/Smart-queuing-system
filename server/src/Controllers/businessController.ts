@@ -294,7 +294,7 @@ export class BusinessController {
   public static async updateBusiness(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
-      const { name, category, address, imageUrl, cancellationHours, reminderLeadHours, smartBiEnabled, maxNoShowsAllowed, flashDiscountPercent, minAdvanceMinutes, contactPhone } = req.body;
+      const { name, category, address, imageUrl, cancellationHours, reminderLeadHours, smartBiEnabled, maxNoShowsAllowed, flashDiscountPercent, minAdvanceMinutes, maxAdvanceDays, contactPhone } = req.body;
 
       if (!ownerId || isNaN(ownerId)) {
         res.status(401).json({ error: 'Unauthorized. Missing authentication token.' });
@@ -349,6 +349,13 @@ export class BusinessController {
       const advanceMinutes = Number(minAdvanceMinutes);
       if ([0, 30, 60, 120, 180].includes(advanceMinutes)) {
         dataToUpdate.minAdvanceMinutes = advanceMinutes;
+      }
+
+      if (maxAdvanceDays !== undefined && maxAdvanceDays !== null && maxAdvanceDays !== '') {
+        const advanceDays = Number(maxAdvanceDays);
+        if ([14, 30, 60, 90].includes(advanceDays)) {
+          dataToUpdate.maxAdvanceDays = advanceDays;
+        }
       }
 
       if (typeof contactPhone === 'string') {
@@ -1099,6 +1106,90 @@ export class BusinessController {
   }
 
   /**
+   * ביטול תורים פעילים שנופלים על ימי סגירה, בלי לפגוע בציון האמינות, ושליחת הודעה ללקוח.
+   */
+  private static async cancelAppointmentsClosedByOwner(
+    business: { id: number; name: string },
+    closureDates: Date[],
+    reason: string | null
+  ): Promise<number> {
+    if (closureDates.length === 0) return 0;
+
+    const keys = new Set(
+      closureDates.map((value) => {
+        const year = value.getFullYear();
+        const month = String(value.getMonth() + 1).padStart(2, '0');
+        const day = String(value.getDate()).padStart(2, '0');
+        return `${year}-${month}-${day}`;
+      })
+    );
+
+    const sorted = [...closureDates].sort((a, b) => a.getTime() - b.getTime());
+    const windowStart = new Date(sorted[0]);
+    windowStart.setDate(windowStart.getDate() - 2);
+    windowStart.setHours(0, 0, 0, 0);
+    const windowEnd = new Date(sorted[sorted.length - 1]);
+    windowEnd.setDate(windowEnd.getDate() + 2);
+    windowEnd.setHours(23, 59, 59, 999);
+
+    const localKey = (value: Date) => {
+      const date = new Date(value);
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    };
+
+    const appointments = await prisma.appointment.findMany({
+      where: {
+        businessId: business.id,
+        status: { in: ['CONFIRMED', 'PENDING'] },
+        date: { gte: windowStart, lte: windowEnd },
+      },
+      include: {
+        client: { select: { id: true, name: true, phone: true, email: true } },
+        service: { select: { name: true } },
+      },
+    });
+
+    const affected = appointments.filter((appointment) => {
+      const when = new Date(appointment.date);
+      return keys.has(QueueService.jerusalemDateKey(when)) || keys.has(localKey(when));
+    });
+
+    if (affected.length === 0) return 0;
+
+    await prisma.$transaction(async (tx) => {
+      for (const appointment of affected) {
+        await tx.appointment.update({
+          where: { id: appointment.id },
+          data: { status: 'CANCELED' },
+        });
+        if (appointment.clientPackageId) {
+          await tx.clientPackage.update({
+            where: { id: appointment.clientPackageId },
+            data: { remainingSessions: { increment: 1 } },
+          });
+        }
+      }
+    });
+
+    const reasonLine = reason ? ` סיבת הסגירה: ${reason}.` : '';
+    for (const appointment of affected) {
+      const dateLabel = QueueService.formatJerusalemDotted(new Date(appointment.date));
+      const serviceName = appointment.service?.name || 'טיפול';
+      await NotificationService.notifyUser({
+        userId: appointment.clientId,
+        businessId: business.id,
+        phone: appointment.client?.phone,
+        email: appointment.client?.email,
+        title: 'התור בוטל — העסק סגור',
+        message: `שלום ${appointment.client?.name || ''}, התור שלך ב-${business.name} ל-${serviceName} בתאריך ${dateLabel} בשעה ${appointment.startTime} בוטל כי העסק סגור בתאריך זה.${reasonLine} הביטול אינו נספר נגד ציון האמינות שלך.`,
+        type: 'CANCEL',
+      });
+    }
+
+    return affected.length;
+  }
+
+  /**
    * הוספת חסימת זמן / חופשה נקודתית לעסק או לעובד ספציפי
    * POST /api/business/:id/blocked-times
    */
@@ -1194,10 +1285,18 @@ export class BusinessController {
         });
 
         AvailabilityCache.invalidate(businessId);
+        const canceledAppointments = await BusinessController.cancelAppointmentsClosedByOwner(
+          business,
+          closureDates,
+          note
+        );
         res.status(201).json({
-          message: 'ימי הסגירה נשמרו ביומן והתאריכים נחסמו לקביעת תורים.',
+          message: canceledAppointments > 0
+            ? `ימי הסגירה נשמרו. ${canceledAppointments} תורים בוטלו והלקוחות קיבלו הודעה.`
+            : 'ימי הסגירה נשמרו ביומן והתאריכים נחסמו לקביעת תורים.',
           blockedTimes: saved,
           blockedTime: saved[0] || null,
+          canceledAppointments,
           scheduleRevision: AvailabilityCache.current(businessId),
         });
         return;

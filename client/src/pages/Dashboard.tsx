@@ -522,16 +522,20 @@ const Dashboard: React.FC = () => {
         if (!myBusiness?.id || !closureStart || !closureEnd) return;
         try {
             setSavingBlock(true);
-            await axiosClient.post(`/business/${myBusiness.id}/blocked-times`, {
+            const saved = await axiosClient.post(`/business/${myBusiness.id}/blocked-times`, {
                 startDate: closureStart,
                 endDate: closureEnd,
                 isFullDay: true,
                 reason: closureNote
             });
-            showToast('ימי הסגירה נשמרו והתאריכים נחסמו לקביעת תורים.');
+            const canceledAppointments = Number(saved.data?.canceledAppointments || 0);
+            showToast(canceledAppointments > 0
+                ? `ימי הסגירה נשמרו. ${canceledAppointments} תורים בוטלו והלקוחות קיבלו הודעה.`
+                : 'ימי הסגירה נשמרו והתאריכים נחסמו לקביעת תורים.');
             setClosureNote('');
             setClosureAnchor(null);
             await fetchBlockedTimes(myBusiness.id);
+            await refreshAppointmentsQuietly();
         } catch (err: any) {
             showToast(err.response?.data?.error || 'נכשלנו בשמירת ימי הסגירה.');
         } finally {
@@ -1004,6 +1008,34 @@ const Dashboard: React.FC = () => {
                                 <option value={60}>שעה לפני</option>
                                 <option value={120}>שעתיים לפני</option>
                                 <option value={180}>3 שעות לפני</option>
+                            </select>
+                        </div>
+                        <div className="mt-3 pt-3 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
+                            <div>
+                                <span className="block text-xs font-black text-gray-800">טווח הזמנה קדימה ביומן</span>
+                                <span className="block text-[11px] text-gray-400">לקוחות לא יוכלו לבחור תאריך מעבר לטווח הזה</span>
+                            </div>
+                            <select
+                                value={[14, 30, 60, 90].includes(Number(myBusiness.maxAdvanceDays)) ? myBusiness.maxAdvanceDays : 30}
+                                onChange={async (e) => {
+                                    const maxAdvanceDays = Number(e.target.value);
+                                    try {
+                                        await axiosClient.put('/business/update-my-business', {
+                                            ...myBusiness,
+                                            maxAdvanceDays,
+                                        });
+                                        setMyBusiness({ ...myBusiness, maxAdvanceDays });
+                                        showToast('טווח ההזמנה קדימה עודכן.');
+                                    } catch {
+                                        showToast('נכשלנו בעדכון טווח ההזמנה קדימה.');
+                                    }
+                                }}
+                                className="px-3.5 py-2 border border-gray-200 bg-gray-50 rounded-xl text-xs font-black text-gray-800 cursor-pointer"
+                            >
+                                <option value={14}>שבועיים קדימה (14 יום)</option>
+                                <option value={30}>חודש קדימה (30 יום)</option>
+                                <option value={60}>חודשיים קדימה (60 יום)</option>
+                                <option value={90}>3 חודשים קדימה (90 יום)</option>
                             </select>
                         </div>
 

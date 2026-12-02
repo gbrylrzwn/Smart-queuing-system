@@ -36,7 +36,7 @@ const BusinessInvoices: React.FC = () => {
   const [clientTaxId, setClientTaxId] = useState<string>('');
   const [serviceName, setServiceName] = useState<string>('');
   const [amount, setAmount] = useState<string>('');
-  const [paymentMethod, setPaymentMethod] = useState<string>('אשראי / העברה');
+  const [paymentMethod, setPaymentMethod] = useState<string>('מזומן');
   const [notes, setNotes] = useState<string>('');
 
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -113,6 +113,7 @@ const BusinessInvoices: React.FC = () => {
   });
 
   const totalInvoicedAmount = invoices.reduce((sum, inv) => sum + Number(inv.amount || 0), 0);
+  const appointmentsReadyForReceipt = paidAppointments.filter((app) => !app.hasInvoice);
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans" dir="rtl">
@@ -143,7 +144,7 @@ const BusinessInvoices: React.FC = () => {
               הפקת חשבונית / קבלה חדשה
             </h2>
 
-            {paidAppointments.length > 0 && (
+            {appointmentsReadyForReceipt.length > 0 && (
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
                   מילוי אוטומטי מתור ששולם (אופציונלי)
@@ -154,7 +155,7 @@ const BusinessInvoices: React.FC = () => {
                   className="w-full px-3.5 py-2.5 bg-blue-50/60 border border-blue-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none"
                 >
                   <option value="">-- בחר תור ששולם למילוי מהיר --</option>
-                  {paidAppointments.map((app) => (
+                  {appointmentsReadyForReceipt.map((app) => (
                     <option key={app.id} value={app.id}>
                       {new Date(app.date).toLocaleDateString('he-IL')} | {app.client?.name} — {app.service?.name} (₪{app.service?.price})
                     </option>
@@ -231,9 +232,10 @@ const BusinessInvoices: React.FC = () => {
                   onChange={(e) => setPaymentMethod(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold"
                 >
-                  <option value="אשראי / העברה">אשראי / העברה</option>
                   <option value="מזומן">מזומן</option>
+                  <option value="העברה בנקאית">העברה בנקאית</option>
                   <option value="Bit / PayBox">Bit / PayBox</option>
+                  <option value="אחר">אחר</option>
                 </select>
               </div>
             </div>
@@ -322,6 +324,30 @@ const BusinessInvoices: React.FC = () => {
                 ))}
               </div>
             )}
+
+            <div className="border-t border-slate-100 pt-4 space-y-2">
+              <h3 className="text-sm font-black text-slate-900">היסטוריית תשלומים ({paidAppointments.length})</h3>
+              {paidAppointments.length === 0 ? (
+                <p className="text-xs text-slate-400 text-center py-6">אין עדיין תורים שסומנו כשולמו.</p>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {paidAppointments.map((app) => (
+                    <div key={app.id} className="py-2.5 flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-black text-slate-900">{app.client?.name || 'לקוח'}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {app.service?.name || 'שירות'} • {new Date(app.date).toLocaleDateString('he-IL')} • {app.startTime}
+                        </p>
+                      </div>
+                      <div className="text-left">
+                        <p className="text-sm font-black text-emerald-700">₪{Number(app.service?.price || 0)}</p>
+                        <p className="text-[10px] font-bold text-slate-400">{app.hasInvoice ? 'הופקה קבלה' : 'טרם הופקה קבלה'}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </main>

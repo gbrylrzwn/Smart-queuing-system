@@ -192,6 +192,7 @@ export class AppointmentController {
       }
 
       const todayKey = QueueService.jerusalemTodayKey();
+      const maxAdvanceDays = QueueService.normalizeMaxAdvanceDays(business?.maxAdvanceDays);
       if (QueueService.parseIsoDate(dateStr)?.year && dateStr.slice(0, 10) < todayKey) {
         res.status(200).json({
           slots: [],
@@ -200,6 +201,21 @@ export class AppointmentController {
           staffWorks: false,
           staffOffDay: false,
           minAdvanceMinutes: Number(business?.minAdvanceMinutes || 0),
+          maxAdvanceDays,
+          scheduleRevision,
+        });
+        return;
+      }
+
+      if (business && QueueService.isBeyondMaxAdvance(dateStr.slice(0, 10), maxAdvanceDays)) {
+        res.status(200).json({
+          slots: [],
+          beyondHorizon: true,
+          fullyBooked: false,
+          staffWorks: false,
+          staffOffDay: false,
+          minAdvanceMinutes: Number(business.minAdvanceMinutes || 0),
+          maxAdvanceDays,
           scheduleRevision,
         });
         return;
@@ -239,6 +255,7 @@ export class AppointmentController {
         staffWorks: true,
         staffOffDay: false,
         minAdvanceMinutes,
+        maxAdvanceDays: QueueService.normalizeMaxAdvanceDays(business?.maxAdvanceDays),
         scheduleRevision,
       });
     } catch (error: any) {
@@ -283,6 +300,18 @@ export class AppointmentController {
 
   private static respondIfBookingPolicyError(res: Response, error: any): boolean {
     const message = String(error?.message || '');
+    if (message.startsWith('TOO_FAR')) {
+      const days = QueueService.normalizeMaxAdvanceDays(message.split(':')[1]);
+      const label =
+        days === 14 ? 'שבועיים' :
+        days === 60 ? 'חודשיים' :
+        days === 90 ? '3 חודשים' :
+        'חודש';
+      res.status(400).json({
+        error: `ניתן לקבוע תור עד ${label} קדימה בלבד (${days} יום).`,
+      });
+      return true;
+    }
     if (!message.startsWith('TOO_SOON')) return false;
 
     const minutes = Number(message.split(':')[1]) || 0;

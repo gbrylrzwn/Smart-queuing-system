@@ -87,6 +87,7 @@ model Business {
   cancellationHours    Int               @default(0) // מינימום שעות מראש לביטול תור עצמי ע"י לקוח (0 = ללא הגבלה)
   reminderLeadHours    Int               @default(2) // כמה שעות לפני התור נשלחת תזכורת אוטומטית: 1, 2 או 3
   minAdvanceMinutes    Int               @default(0) // מינימום דקות מראש לקביעת תור (0 = ללא הגבלה)
+  maxAdvanceDays       Int               @default(30) // כמה ימים קדימה לקוח יכול לקבוע תור ביומן
   googleRefreshToken   String?
   monthlyFee           Float             @default(99) // תעריף מנוי חודשי בש"ח (ברירת מחדל 99 ₪)
   platformPayments     PlatformPayment[]

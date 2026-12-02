@@ -101,7 +101,7 @@ export class InvoiceController {
       const clientPhone = req.body.clientPhone ? String(req.body.clientPhone).trim() : null;
       const clientEmail = req.body.clientEmail ? String(req.body.clientEmail).trim() : null;
       const clientTaxId = req.body.clientTaxId ? String(req.body.clientTaxId).trim() : null;
-      const paymentMethod = String(req.body.paymentMethod || 'אשראי / העברה').trim();
+      const paymentMethod = String(req.body.paymentMethod || 'מזומן').trim();
       const notes = req.body.notes ? String(req.body.notes).trim() : null;
       const appointmentId = req.body.appointmentId ? Number(req.body.appointmentId) : null;
 

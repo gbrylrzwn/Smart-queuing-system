@@ -147,6 +147,20 @@ const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
                     📞 {data.client.phone || 'ללא טלפון'} • ✉️ {data.client.email || 'ללא מייל'}
                   </p>
                 </div>
+                {(() => {
+                  const score = Math.max(0, Math.min(100, Number(data.client.reliabilityScore ?? 100)));
+                  return (
+                    <div
+                      className="w-14 h-14 rounded-full flex items-center justify-center shrink-0"
+                      style={{ background: `conic-gradient(#4f46e5 ${score * 3.6}deg, #e5e7eb 0deg)` }}
+                      aria-label={`אמינות ${score}%`}
+                    >
+                      <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center text-[11px] font-black text-slate-900">
+                        {score}%
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="flex items-center gap-2">
@@ -219,6 +233,16 @@ const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
             <div className="p-6 overflow-y-auto flex-1 space-y-4">
               {activeTab === 'HISTORY' && (
                 <div className="space-y-2.5">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="rounded-2xl border border-gray-100 bg-white px-3 py-2">
+                      <p className="text-[10px] font-bold text-gray-400">ביקורים בעסק</p>
+                      <p className="text-sm font-black text-gray-900">{data.appointments.length}</p>
+                    </div>
+                    <div className="rounded-2xl border border-emerald-100 bg-emerald-50/60 px-3 py-2">
+                      <p className="text-[10px] font-bold text-emerald-700">שולם בפועל</p>
+                      <p className="text-sm font-black text-emerald-900">₪{Number(data.paidRevenue || 0).toLocaleString('he-IL')}</p>
+                    </div>
+                  </div>
                   {data.appointments.length === 0 ? (
                     <p className="text-center text-gray-400 text-xs font-bold py-8">אין היסטוריית ביקורים קודמת.</p>
                   ) : (

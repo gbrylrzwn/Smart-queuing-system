@@ -75,6 +75,19 @@ const BusinessProfile: React.FC = () => {
     const [staffOffDay, setStaffOffDay] = useState<boolean>(false);
     const [dayFullyBooked, setDayFullyBooked] = useState<boolean>(false);
     const [tooSoonOnly, setTooSoonOnly] = useState<boolean>(false);
+    const [beyondHorizon, setBeyondHorizon] = useState<boolean>(false);
+
+    const maxAdvanceDays = [14, 30, 60, 90].includes(Number(business?.maxAdvanceDays))
+        ? Number(business?.maxAdvanceDays)
+        : 30;
+    const maxBookableKey = (() => {
+        const today = parseIsoDate(jerusalemTodayKey());
+        const limit = new Date(today.getFullYear(), today.getMonth(), today.getDate() + maxAdvanceDays, 12, 0, 0, 0);
+        const month = String(limit.getMonth() + 1).padStart(2, '0');
+        const day = String(limit.getDate()).padStart(2, '0');
+        return `${limit.getFullYear()}-${month}-${day}`;
+    })();
+    const isBeyondHorizon = (key: string) => Boolean(key) && key > maxBookableKey;
 
     const [currentCalendarDate, setCurrentCalendarDate] = useState<Date>(() => parseIsoDate(jerusalemTodayKey()));
     const [calendarMode, setCalendarMode] = useState<'gregorian' | 'hebrew'>('gregorian');
@@ -98,6 +111,18 @@ const BusinessProfile: React.FC = () => {
     useEffect(() => {
         const fetchSlots = async () => {
             if (currentStep !== 3 || !id || selectedServices.length === 0 || !selectedDate) return;
+            if (isBeyondHorizon(selectedDate)) {
+                setSlotsLoading(false);
+                setAvailableSlots([]);
+                setSelectedSlot(null);
+                setBeyondHorizon(true);
+                setIsDayClosed(false);
+                setDayFullyBooked(false);
+                setTooSoonOnly(false);
+                setStaffOffDay(false);
+                setShabbatMessage(null);
+                return;
+            }
             try {
                 setSlotsLoading(true);
                 setSelectedSlot(null);
@@ -106,6 +131,7 @@ const BusinessProfile: React.FC = () => {
                 setStaffOffDay(false);
                 setDayFullyBooked(false);
                 setTooSoonOnly(false);
+                setBeyondHorizon(false);
 
                 const staffQuery = selectedStaffId ? `&staffId=${selectedStaffId}` : '';
                 const response = await axiosClient.get(
@@ -116,6 +142,7 @@ const BusinessProfile: React.FC = () => {
                 setStaffOffDay(Boolean(response.data?.staffOffDay) || response.data?.staffWorks === false);
                 setDayFullyBooked(Boolean(response.data?.fullyBooked));
                 setTooSoonOnly(Boolean(response.data?.tooSoonOnly));
+                setBeyondHorizon(Boolean(response.data?.beyondHorizon));
                 setShabbatMessage(response.data?.isShabbatNow ? (response.data.message || '🕯️ לא ניתן לקבוע תורים בשבת') : null);
 
                 setAvailableSlots(response.data.slots || []);
@@ -131,7 +158,7 @@ const BusinessProfile: React.FC = () => {
         fetchSlots();
         // רענון שקט ברקע כל 4 שניות בזמן שהלקוח בוחר שעה (שלב 3)
         const intervalId = setInterval(async () => {
-            if (currentStep === 3 && id && selectedServices.length > 0 && selectedDate) {
+            if (currentStep === 3 && id && selectedServices.length > 0 && selectedDate && !isBeyondHorizon(selectedDate)) {
                 try {
                     const staffQuery = selectedStaffId ? `&staffId=${selectedStaffId}` : '';
                     const res = await axiosClient.get(
@@ -144,6 +171,7 @@ const BusinessProfile: React.FC = () => {
                     setStaffOffDay(Boolean(res.data?.staffOffDay) || res.data?.staffWorks === false);
                     setDayFullyBooked(Boolean(res.data?.fullyBooked));
                     setTooSoonOnly(Boolean(res.data?.tooSoonOnly));
+                    setBeyondHorizon(Boolean(res.data?.beyondHorizon));
                     setShabbatMessage(res.data?.isShabbatNow ? (res.data.message || '🕯️ לא ניתן לקבוע תורים בשבת') : null);
 
                     setSelectedSlot(prev => (prev && !freshSlots.includes(prev) ? null : prev));
@@ -153,7 +181,7 @@ const BusinessProfile: React.FC = () => {
 
         return () => clearInterval(intervalId);
 
-    }, [currentStep, selectedDate, id, selectedServices, selectedStaffId]);
+    }, [currentStep, selectedDate, id, selectedServices, selectedStaffId, maxBookableKey]);
 
     // מניעת חזרה אחורה בדפדפן לאחר שהתור כבר נקבע בהצלחה (שלב 5)
     useEffect(() => {
@@ -412,6 +440,10 @@ const BusinessProfile: React.FC = () => {
             showToast('בחרו שירות ותאריך לפני ההצטרפות לרשימת ההמתנה.');
             return;
         }
+        if (isBeyondHorizon(selectedDate)) {
+            showToast(`ניתן להצטרף לרשימת ההמתנה עד ${maxAdvanceDays} ימים קדימה בלבד.`);
+            return;
+        }
         try {
             await axiosClient.post('/appointments/waitlist', {
                 businessId: Number(id),
@@ -626,8 +658,9 @@ const BusinessProfile: React.FC = () => {
                             <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto pb-1.5" dir="rtl">
                                 {getWeeklyDays().map((day) => {
                                     const isSelected = selectedDate === day.fullDate;
+                                    const blockedByHorizon = isBeyondHorizon(day.fullDate);
                                     return (
-                                        <div key={day.fullDate} onClick={() => { if (day.fullDate >= jerusalemTodayKey()) setSelectedDate(day.fullDate); }} className="flex flex-col items-center gap-1 cursor-pointer flex-shrink-0 min-w-[44px]">
+                                        <div key={day.fullDate} onClick={() => { if (!blockedByHorizon && day.fullDate >= jerusalemTodayKey()) setSelectedDate(day.fullDate); }} className={`flex flex-col items-center gap-1 flex-shrink-0 min-w-[44px] ${blockedByHorizon ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'}`}>
                                             <span className={`text-[10px] font-bold ${isSelected ? 'text-cyan-500 font-black' : 'text-gray-400'}`}>{day.dayName}</span>
                                             <div className={`w-10 h-10 rounded-xl flex flex-col items-center justify-center text-xs font-black transition-all ${isSelected ? 'bg-cyan-500 text-white shadow-md scale-105' : 'bg-slate-50 text-gray-700'}`}>
                                                 <span>{calendarMode === 'hebrew' ? day.hebData?.hebDayShort : day.dayNum}</span>
@@ -670,7 +703,7 @@ const BusinessProfile: React.FC = () => {
                                         })() : currentCalendarDate.toLocaleDateString('he-IL', { month: 'long', year: 'numeric' })}
                                     </span>
 
-                                    <button type="button" onClick={() => setCurrentCalendarDate(new Date(currentCalendarDate.setMonth(currentCalendarDate.getMonth() + 1)))} className="w-8 h-8 bg-white rounded-xl flex items-center justify-center text-xs font-black">◀</button>
+                                    <button type="button" disabled={(() => { const next = new Date(currentCalendarDate.getFullYear(), currentCalendarDate.getMonth() + 1, 1, 12); const key = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-01`; return key > maxBookableKey; })()} onClick={() => { const next = new Date(currentCalendarDate.getFullYear(), currentCalendarDate.getMonth() + 1, 1, 12); const key = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-01`; if (key > maxBookableKey) return; setCurrentCalendarDate(next); }} className="w-8 h-8 bg-white rounded-xl flex items-center justify-center text-xs font-black disabled:opacity-30">◀</button>
                                 </div>
 
                                 <div className="grid grid-cols-7 gap-0.5 sm:gap-1 text-center text-[10px] font-black text-gray-400 pb-2 border-b mb-2 w-full">
@@ -683,19 +716,21 @@ const BusinessProfile: React.FC = () => {
                                     {getDaysInMonthGrid().map((day, idx) => {
                                         if (day.dayNum === null) return <div key={`empty-${idx}`} />;
                                         if (day.fullDate < jerusalemTodayKey()) return <div key={day.fullDate} className="h-11 sm:h-12" />;
+                                        const blockedByHorizon = isBeyondHorizon(day.fullDate);
                                         const isSelected = selectedDate === day.fullDate;
                                         const hasHoliday = day.hebData?.holiday !== '';
                                         return (
                                             <button
                                                 key={day.fullDate}
                                                 type="button"
+                                                disabled={blockedByHorizon}
                                                 onClick={() => {
-                                                    if (day.fullDate < jerusalemTodayKey()) return;
+                                                    if (blockedByHorizon || day.fullDate < jerusalemTodayKey()) return;
                                                     setSelectedDate(day.fullDate);
                                                     const m = document.getElementById('calendar-popup-modal');
                                                     if (m) m.classList.add('hidden');
                                                 }}
-                                                className={`h-11 sm:h-12 w-full min-w-0 rounded-lg sm:rounded-xl flex flex-col items-center justify-center p-0.5 border relative overflow-hidden ${isSelected
+                                                className={`h-11 sm:h-12 w-full min-w-0 rounded-lg sm:rounded-xl flex flex-col items-center justify-center p-0.5 border relative overflow-hidden ${blockedByHorizon ? 'opacity-30 cursor-not-allowed bg-gray-50 border-gray-100 text-gray-300' : isSelected
                                                     ? 'bg-cyan-500 border-cyan-500 text-white shadow-md'
                                                     : hasHoliday
                                                         ? 'bg-red-50 border-red-100 text-gray-800'
@@ -727,6 +762,10 @@ const BusinessProfile: React.FC = () => {
                         <div className="w-full pt-2 text-right">
                             {slotsLoading ? (
                                 <div className="text-center text-xs font-bold text-gray-400 py-10 animate-pulse w-full">היומן בבדיקה...</div>
+                            ) : beyondHorizon || isBeyondHorizon(selectedDate) ? (
+                                <div className="text-center py-8 bg-slate-50 rounded-2xl border border-slate-200 w-full p-6 text-xs font-bold text-slate-700">
+                                    ניתן לקבוע תור עד {maxAdvanceDays} ימים קדימה בלבד.
+                                </div>
                             ) : isDayClosed ? (
                                 <div className="text-center py-10 bg-amber-50 text-amber-900 rounded-2xl border border-amber-200 w-full text-xs font-black px-4">
                                     {dayClosureNote ? `העסק סגור ביום זה: ${dayClosureNote}` : '🔒 בית העסק סגור ביום זה.'}

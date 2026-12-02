@@ -6,7 +6,7 @@ import { GoogleCalendarController } from '../Controllers/googleCalendarControlle
 type WaitlistRow = Awaited<ReturnType<typeof prisma.waitlist.findMany>>[number] & {
   client: { id: number; name: string; phone: string; email: string | null };
   service: { id: number; name: string };
-  business: { id: number; name: string; ownerId: number; muteNotifications?: boolean };
+  business: { id: number; name: string; ownerId: number; muteNotifications?: boolean; minAdvanceMinutes?: number | null };
 };
 
 const dateStamp = (value: Date) => {
@@ -63,6 +63,14 @@ export class WaitlistService {
     const business = await prisma.business.findUnique({ where: { id: input.businessId } });
     if (!business) {
       throw Object.assign(new Error('העסק לא נמצא.'), { status: 404 });
+    }
+
+    const maxAdvanceDays = QueueService.normalizeMaxAdvanceDays(business.maxAdvanceDays);
+    if (QueueService.isBeyondMaxAdvance(dateStr, maxAdvanceDays)) {
+      throw Object.assign(
+        new Error(`ניתן להצטרף לרשימת ההמתנה עד ${maxAdvanceDays} ימים קדימה בלבד.`),
+        { status: 400 }
+      );
     }
 
     const requestedIds = (input.serviceIds && input.serviceIds.length > 0 ? input.serviceIds : [input.serviceId])
@@ -148,21 +156,33 @@ export class WaitlistService {
       const cutoff = calendarKeys(now).slice().sort()[0];
 
       for (const row of rows) {
+        const typed = row as WaitlistRow;
         const rowKeys = calendarKeys(new Date(row.date));
         if (rowKeys.every((key) => key < cutoff)) {
-          await prisma.waitlist.delete({ where: { id: row.id } }).catch(() => undefined);
-          await NotificationService.notifyUser({
-            userId: row.clientId,
-            businessId: row.businessId,
-            phone: row.client?.phone,
-            email: row.client?.email,
-            title: 'רשימת ההמתנה נסגרה',
-            message: `שלום ${row.client?.name || ''}, לא התפנה מקום בזמן ל${row.service?.name || 'הטיפול'} ב-${row.business?.name || 'העסק'}. הוסרת מרשימת ההמתנה.`,
-            type: 'WAITLIST',
-          });
-        } else {
-          active.push(row as WaitlistRow);
+          await WaitlistService.expireEntry(
+            typed,
+            `שלום ${row.client?.name || ''}, לא התפנה מקום בזמן ל${row.service?.name || 'הטיפול'} ב-${row.business?.name || 'העסק'}. הוסרת מרשימת ההמתנה.`
+          );
+          continue;
         }
+
+        const dateStr = dateKeyFromDate(new Date(row.date));
+        const buffer = WaitlistService.leadBufferMinutes(typed.business?.minAdvanceMinutes);
+        const deadlineSlot = await WaitlistService.lastPossibleSlot(typed, dateStr);
+        const todayKey = QueueService.jerusalemTodayKey(now);
+        const deadlineReached = deadlineSlot
+          ? QueueService.isPastSlot(dateStr, deadlineSlot, now) || QueueService.isBeforeMinAdvance(dateStr, deadlineSlot, buffer, now)
+          : dateStr <= todayKey;
+
+        if (deadlineReached) {
+          await WaitlistService.expireEntry(
+            typed,
+            `שלום ${row.client?.name || ''}, לא נפתח תור בזמן שמאפשר להגיע אל ${row.business?.name || 'העסק'} ל${row.service?.name || 'הטיפול'}. ההמתנה הסתיימה והוסרת מהרשימה.`
+          );
+          continue;
+        }
+
+        active.push(typed);
       }
 
       for (const row of active) {
@@ -183,14 +203,43 @@ export class WaitlistService {
       throw Object.assign(new Error('אינך בעל העסק המורשה לבצע שיבוץ זה.'), { status: 403 });
     }
 
-    const booked = await WaitlistService.tryBookEntry(entry as WaitlistRow);
+    const booked = await WaitlistService.tryBookEntry(entry as WaitlistRow, false);
     if (!booked) {
       throw Object.assign(new Error('לא נמצא חלון זמן פנוי לשיבוץ ביום זה.'), { status: 400 });
     }
     return booked;
   }
 
-  private static async tryBookEntry(entry: WaitlistRow) {
+  private static leadBufferMinutes(minAdvanceMinutes: number | null | undefined): number {
+    return Math.max(60, Number(minAdvanceMinutes || 0));
+  }
+
+  private static async expireEntry(entry: WaitlistRow, message: string): Promise<void> {
+    await prisma.waitlist.delete({ where: { id: entry.id } }).catch(() => undefined);
+    await NotificationService.notifyUser({
+      userId: entry.clientId,
+      businessId: entry.businessId,
+      phone: entry.client?.phone,
+      email: entry.client?.email,
+      title: 'רשימת ההמתנה נסגרה',
+      message,
+      type: 'WAITLIST',
+    });
+  }
+
+  /** השעה האחרונה שאפשר עדיין לשבץ באותו יום עסקים, בלי קשר לתורים שכבר תפוסים. */
+  private static async lastPossibleSlot(entry: WaitlistRow, dateStr: string): Promise<string | null> {
+    const serviceIds = entry.serviceIds?.length ? entry.serviceIds : [entry.serviceId];
+    try {
+      const opening = await QueueService.getDayOpenings(entry.businessId, serviceIds, dateStr, entry.staffId);
+      const pool = opening.capacitySlots.length > 0 ? opening.capacitySlots : opening.slots;
+      return pool.length > 0 ? pool[pool.length - 1] : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private static async tryBookEntry(entry: WaitlistRow, enforceLeadTime = true) {
     const dateStr = dateKeyFromDate(entry.date);
     const serviceIds = entry.serviceIds?.length ? entry.serviceIds : [entry.serviceId];
 
@@ -215,10 +264,11 @@ export class WaitlistService {
     }
 
     const now = new Date();
+    const buffer = WaitlistService.leadBufferMinutes(entry.business?.minAdvanceMinutes);
     const futureSlots = slots.filter((slot) => {
-      const [hour, minute] = slot.split(':').map(Number);
-      const when = new Date(entry.date.getFullYear(), entry.date.getMonth(), entry.date.getDate(), hour || 0, minute || 0, 0, 0);
-      return when.getTime() > now.getTime();
+      if (QueueService.isPastSlot(dateStr, slot, now)) return false;
+      if (enforceLeadTime && QueueService.isBeforeMinAdvance(dateStr, slot, buffer, now)) return false;
+      return true;
     });
 
     for (const startTime of futureSlots) {

@@ -348,12 +348,20 @@ const Navbar: React.FC = () => {
                                                                 <p className={ownerView ? 'text-sm font-black text-slate-900 leading-snug' : 'text-xs font-black text-gray-900'}>{n.title}</p>
                                                                 <p className={ownerView ? 'text-xs text-slate-600 mt-1 leading-relaxed whitespace-pre-line' : 'text-[11px] text-gray-600 mt-0.5 leading-relaxed'}>{n.message}</p>
                                                                 <span className="text-[9px] text-gray-400 block mt-1.5">
-                                                                    {new Date(n.createdAt).toLocaleString('he-IL', {
-                                                                        hour: '2-digit',
-                                                                        minute: '2-digit',
-                                                                        day: '2-digit',
-                                                                        month: '2-digit'
-                                                                    })}
+                                                                    {(() => {
+                                                                        const when = new Date(n.createdAt);
+                                                                        if (Number.isNaN(when.getTime())) return '';
+                                                                        const parts = new Intl.DateTimeFormat('en-GB', {
+                                                                            timeZone: 'Asia/Jerusalem',
+                                                                            day: '2-digit',
+                                                                            month: '2-digit',
+                                                                            hour: '2-digit',
+                                                                            minute: '2-digit',
+                                                                            hourCycle: 'h23',
+                                                                        }).formatToParts(when);
+                                                                        const pick = (type: string) => parts.find((part) => part.type === type)?.value || '';
+                                                                        return `נשלח בתאריך: ${pick('day')}.${pick('month')}, ${pick('hour')}:${pick('minute')}`;
+                                                                    })()}
                                                                 </span>
                                                             </div>
                                                         );

@@ -71,6 +71,7 @@ export interface Business {
   cancellationHours?: number;
   reminderLeadHours?: number;
   minAdvanceMinutes?: number;
+  maxAdvanceDays?: number;
   smartBiEnabled?: boolean;
 }
 
