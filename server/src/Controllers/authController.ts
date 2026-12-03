@@ -254,6 +254,20 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
       return;
     }
 
+    if (user.role === 'STAFF') {
+      const staffAccount = await prisma.staff.findUnique({
+        where: { userId: user.id },
+        select: { business: { select: { subscriptionStatus: true } } },
+      });
+      if (staffAccount?.business?.subscriptionStatus === 'SUSPENDED') {
+        res.status(403).json({
+          error: 'הגישה לאזור הצוות הושעתה זמנית עקב השעיית חשבון העסק על ידי הנהלת המערכת',
+          code: 'BUSINESS_SUSPENDED',
+        });
+        return;
+      }
+    }
+
     const jwtSecret = process.env.JWT_SECRET;
     if (!jwtSecret) {
       throw new Error('JWT_SECRET is missing from the environment variables.');

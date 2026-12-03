@@ -5,7 +5,18 @@ import { AvailabilityCache } from '../Services/availabilityCache';
 import { QueueService } from '../Services/queueService';
 import { AppointmentController } from './appointmentController';
 
+const STAFF_SUSPENDED_MESSAGE = 'הגישה לאזור הצוות הושעתה זמנית עקב השעיית חשבון העסק על ידי הנהלת המערכת';
+
 export class StaffAuthController {
+  private static denyIfBusinessSuspended(res: Response, subscriptionStatus?: string | null): boolean {
+    if (subscriptionStatus !== 'SUSPENDED') return false;
+    res.status(403).json({
+      error: STAFF_SUSPENDED_MESSAGE,
+      code: 'BUSINESS_SUSPENDED',
+    });
+    return true;
+  }
+
   // הנפקת או עדכון חשבון כניסה אישי לעובד ע"י בעל העסק בלבד
   public static async provisionStaffAccount(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
@@ -160,6 +171,7 @@ export class StaffAuthController {
               workingHours: true,
               hasWaitingRoomAddon: true,
               hasKioskAddon: true,
+              subscriptionStatus: true,
             },
           },
           services: { select: { id: true, name: true, durationMinutes: true } },
@@ -170,6 +182,15 @@ export class StaffAuthController {
 
       if (!staffProfile) {
         res.status(404).json({ error: 'פרופיל איש הצוות לא נמצא או שגישתו הוסרה.' });
+        return;
+      }
+
+      if (StaffAuthController.denyIfBusinessSuspended(res, staffProfile.business?.subscriptionStatus)) {
+        return;
+      }
+
+      if (String(req.query.access || '') === '1') {
+        res.status(200).json({ ok: true });
         return;
       }
 
@@ -237,9 +258,16 @@ export class StaffAuthController {
         return;
       }
 
-      const staffProfile = await prisma.staff.findUnique({ where: { userId } });
+      const staffProfile = await prisma.staff.findUnique({
+        where: { userId },
+        include: { business: { select: { subscriptionStatus: true } } },
+      });
       if (!staffProfile) {
         res.status(403).json({ error: 'פרופיל עובד לא נמצא.' });
+        return;
+      }
+
+      if (StaffAuthController.denyIfBusinessSuspended(res, staffProfile.business?.subscriptionStatus)) {
         return;
       }
 
@@ -284,6 +312,10 @@ export class StaffAuthController {
 
       if (!staffMember) {
         res.status(404).json({ error: 'פרופיל איש הצוות לא נמצא או שגישתו הוסרה.' });
+        return;
+      }
+
+      if (StaffAuthController.denyIfBusinessSuspended(res, staffMember.business?.subscriptionStatus)) {
         return;
       }
 

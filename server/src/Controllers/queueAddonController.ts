@@ -83,8 +83,9 @@ const authorizeDisplay = async (
   if (user.role === 'STAFF') {
     const staff = await prisma.staff.findUnique({
       where: { userId: user.userId },
-      select: { businessId: true },
+      select: { businessId: true, business: { select: { subscriptionStatus: true } } },
     });
+    if (staff?.business?.subscriptionStatus === 'SUSPENDED') return false;
     return staff?.businessId === business.id;
   }
   return false;
@@ -274,16 +275,8 @@ export class QueueAddonController {
       if (ticketMode && parts) {
         for (const row of rows) {
           if (row.queueTicketNumber) continue;
-          row.queueTicketNumber = await prisma.$transaction(async (tx) => {
-            const current = await tx.appointment.findUnique({
-              where: { id: row.id },
-              select: { queueTicketNumber: true },
-            });
-            if (current?.queueTicketNumber) return current.queueTicketNumber;
-            const queueTicketNumber = await QueueService.nextDailyTicket(tx, business.id, parts.year, parts.month, parts.day);
-            await tx.appointment.update({ where: { id: row.id }, data: { queueTicketNumber } });
-            return queueTicketNumber;
-          });
+          const assigned = await QueueService.assignMissingDailyTicket(row.id, business.id, parts.year, parts.month, parts.day);
+          row.queueTicketNumber = assigned.queueTicketNumber;
         }
       }
       const visible = rows.filter((row) => {
@@ -546,20 +539,23 @@ export class QueueAddonController {
           });
           const chosen = inProgress || upcoming || todays[todays.length - 1];
           const parts = QueueService.parseIsoDate(clock.key);
-          const updated = await prisma.$transaction(async (tx) => {
-            let queueTicketNumber = chosen.queueTicketNumber;
-            if (!queueTicketNumber && parts) {
-              queueTicketNumber = await QueueService.nextDailyTicket(tx, business.id, parts.year, parts.month, parts.day);
-            }
-            return tx.appointment.update({
-              where: { id: chosen.id },
-              data: {
-                arrivedAt: new Date(),
-                status: chosen.status === 'PENDING' ? 'CONFIRMED' : chosen.status,
-                ...(queueTicketNumber ? { queueTicketNumber } : {}),
-              },
-            });
-          });
+          const arrivalUpdate = {
+            arrivedAt: new Date(),
+            status: chosen.status === 'PENDING' ? 'CONFIRMED' : chosen.status,
+          };
+          const updated = parts
+            ? await QueueService.assignMissingDailyTicket(
+                chosen.id,
+                business.id,
+                parts.year,
+                parts.month,
+                parts.day,
+                arrivalUpdate
+              )
+            : await prisma.appointment.update({
+                where: { id: chosen.id },
+                data: arrivalUpdate,
+              });
 
           res.status(200).json({
             mode: 'appointment',

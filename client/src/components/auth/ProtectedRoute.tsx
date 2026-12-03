@@ -14,13 +14,37 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, enforceCl
   const { user, loading, logout } = useAuth();
   const location = useLocation();
   const [isSuspended, setIsSuspended] = useState<boolean>(false);
+  const [staffSuspended, setStaffSuspended] = useState<boolean>(false);
   const [suspendedBusinessName, setSuspendedBusinessName] = useState<string>('');
-  const [checkingSubscription, setCheckingSubscription] = useState<boolean>(false);
+  const [checkingSubscription, setCheckingSubscription] = useState<boolean>(true);
 
   useEffect(() => {
     const checkBusinessSubscription = async () => {
-      if (!user || user.role !== 'BUSINESS_OWNER') {
+      if (!user) {
         setIsSuspended(false);
+        setStaffSuspended(false);
+        setCheckingSubscription(false);
+        return;
+      }
+
+      if (user.role === 'STAFF') {
+        try {
+          setCheckingSubscription(true);
+          await axiosClient.get('/staff/my-dashboard?access=1');
+          setStaffSuspended(false);
+        } catch (err: any) {
+          setStaffSuspended(err?.response?.data?.code === 'BUSINESS_SUSPENDED');
+        } finally {
+          setCheckingSubscription(false);
+        }
+        return;
+      }
+
+      setStaffSuspended(false);
+
+      if (user.role !== 'BUSINESS_OWNER') {
+        setIsSuspended(false);
+        setCheckingSubscription(false);
         return;
       }
 
@@ -69,6 +93,27 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, enforceCl
   }
 
   const onSubscriptionPage = location.pathname.replace(/\/+$/, '') === '/business-subscription';
+
+  if (user.role === 'STAFF' && staffSuspended) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex flex-col font-sans" dir="rtl">
+        <Navbar />
+        <div className="flex-1 flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-white rounded-3xl p-8 shadow-sm border border-red-100 text-center space-y-4">
+            <div className="w-16 h-16 bg-red-50 text-red-600 rounded-2xl flex items-center justify-center text-3xl mx-auto">
+              🔒
+            </div>
+            <h1 className="text-xl font-black text-gray-900 leading-relaxed">
+              הגישה לאזור הצוות הושעתה זמנית עקב השעיית חשבון העסק על ידי הנהלת המערכת
+            </h1>
+            <p className="text-xs text-gray-400">
+              רק בעל העסק מטפל בחיוב ובמנוי.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (user.role === 'BUSINESS_OWNER' && isSuspended && !onSubscriptionPage) {
     return (

@@ -198,6 +198,19 @@ export class PasskeyController {
       challengeStore.delete(`auth_${clientData.challenge}`);
 
       const user = passkeyRecord.user;
+      if (user.role === 'STAFF') {
+        const staffAccount = await prisma.staff.findUnique({
+          where: { userId: user.id },
+          select: { business: { select: { subscriptionStatus: true } } },
+        });
+        if (staffAccount?.business?.subscriptionStatus === 'SUSPENDED') {
+          res.status(403).json({
+            error: 'הגישה לאזור הצוות הושעתה זמנית עקב השעיית חשבון העסק על ידי הנהלת המערכת',
+            code: 'BUSINESS_SUSPENDED',
+          });
+          return;
+        }
+      }
       const secret = process.env.JWT_SECRET || 'super_secret_jwt_key_123';
       const token = jwt.sign({ userId: user.id, role: user.role }, secret, { expiresIn: '7d' });
 

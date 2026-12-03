@@ -141,13 +141,21 @@ const StaffDashboard: React.FC = () => {
   const [staffBreaks, setStaffBreaks] = useState<any[]>([]);
   const [savingSchedule, setSavingSchedule] = useState<boolean>(false);
   const [callingId, setCallingId] = useState<number | null>(null);
+  const [accessSuspended, setAccessSuspended] = useState<boolean>(false);
   const slotNow = useJerusalemClock(15000);
+
+  const suspendedResponse = (err: any) => err?.response?.data?.code === 'BUSINESS_SUSPENDED';
 
   const loadDashboard = async () => {
     try {
       setLoading(true);
       const res = await axiosClient.get('/staff/my-dashboard');
       const profile = res.data.staff;
+      if (profile?.business?.subscriptionStatus === 'SUSPENDED') {
+        setAccessSuspended(true);
+        return;
+      }
+      setAccessSuspended(false);
       setStaff(profile);
       const nextAppointments = res.data.appointments || [];
       setAppointments(nextAppointments);
@@ -175,6 +183,10 @@ const StaffDashboard: React.FC = () => {
       setStaffHours(clamped.workingHours);
       setStaffBreaks(clamped.breaks);
     } catch (err: any) {
+      if (suspendedResponse(err)) {
+        setAccessSuspended(true);
+        return;
+      }
       showToast(err.response?.data?.error || 'שגיאה בטעינת יומן העובד.');
     } finally {
       setLoading(false);
@@ -190,11 +202,15 @@ const StaffDashboard: React.FC = () => {
         if (!current) return null;
         return nextAppointments.find((app: any) => app.id === current.id) || current;
       });
+      if (res.data.staff?.business?.subscriptionStatus === 'SUSPENDED') {
+        setAccessSuspended(true);
+        return;
+      }
       if (res.data.staff?.business) {
         setStaff((current: any) => current ? { ...current, business: { ...current.business, ...res.data.staff.business } } : current);
       }
-    } catch {
-      // רענון שקט של התורים בלי לאפס את טופס המשמרות
+    } catch (err: any) {
+      if (suspendedResponse(err)) setAccessSuspended(true);
     }
   };
 
@@ -218,12 +234,12 @@ const StaffDashboard: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (!staff?.business?.hasWaitingRoomAddon && !staff?.business?.hasKioskAddon) return;
+    if (accessSuspended || (!staff?.business?.hasWaitingRoomAddon && !staff?.business?.hasKioskAddon)) return;
     const timerId = window.setInterval(() => {
       refreshAppointmentsQuietly();
     }, 3000);
     return () => window.clearInterval(timerId);
-  }, [staff?.business?.hasWaitingRoomAddon, staff?.business?.hasKioskAddon]);
+  }, [staff?.business?.hasWaitingRoomAddon, staff?.business?.hasKioskAddon, accessSuspended]);
 
   const handleSaveSchedule = async () => {
     const openDays = new Set(staffHours.filter((hours) => hours.isOpen).map((hours) => hours.day));
@@ -272,6 +288,27 @@ const StaffDashboard: React.FC = () => {
     const next = new Date(year, month - 1 + delta, 1);
     setVisibleMonth(`${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`);
   };
+
+  if (!loading && accessSuspended) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex flex-col font-sans" dir="rtl">
+        <Navbar />
+        <div className="flex-1 flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-white rounded-3xl p-8 shadow-sm border border-red-100 text-center space-y-4">
+            <div className="w-16 h-16 bg-red-50 text-red-600 rounded-2xl flex items-center justify-center text-3xl mx-auto">
+              🔒
+            </div>
+            <h1 className="text-xl font-black text-gray-900 leading-relaxed">
+              הגישה לאזור הצוות הושעתה זמנית עקב השעיית חשבון העסק על ידי הנהלת המערכת
+            </h1>
+            <p className="text-xs text-gray-400">
+              רק בעל העסק מטפל בחיוב ובמנוי.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans" dir="rtl">

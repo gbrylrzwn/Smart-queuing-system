@@ -1799,9 +1799,19 @@ export class AppointmentController {
           return;
         }
       } else if (role === 'STAFF') {
-        const staffProfile = await prisma.staff.findUnique({ where: { userId } });
+        const staffProfile = await prisma.staff.findUnique({
+          where: { userId },
+          include: { business: { select: { subscriptionStatus: true } } },
+        });
         if (!staffProfile || staffProfile.businessId !== appointment.businessId) {
           res.status(403).json({ error: 'אין הרשאה לקרוא לתור זה.' });
+          return;
+        }
+        if (staffProfile.business?.subscriptionStatus === 'SUSPENDED') {
+          res.status(403).json({
+            error: 'הגישה לאזור הצוות הושעתה זמנית עקב השעיית חשבון העסק על ידי הנהלת המערכת',
+            code: 'BUSINESS_SUSPENDED',
+          });
           return;
         }
       } else {
@@ -1828,18 +1838,19 @@ export class AppointmentController {
 
       const dayKey = QueueService.jerusalemDateKey(new Date(appointment.date));
       const parts = QueueService.parseIsoDate(dayKey) || QueueService.parseIsoDate(QueueService.jerusalemTodayKey());
-      let queueTicketNumber = appointment.queueTicketNumber;
-      if (!queueTicketNumber && parts) {
-        queueTicketNumber = await QueueService.nextDailyTicket(prisma, appointment.businessId, parts.year, parts.month, parts.day);
-      }
-
-      const updated = await prisma.appointment.update({
-        where: { id: appointment.id },
-        data: {
-          calledAt: new Date(),
-          ...(queueTicketNumber ? { queueTicketNumber } : {}),
-        },
-      });
+      const updated = parts
+        ? await QueueService.assignMissingDailyTicket(
+            appointment.id,
+            appointment.businessId,
+            parts.year,
+            parts.month,
+            parts.day,
+            { calledAt: new Date() }
+          )
+        : await prisma.appointment.update({
+            where: { id: appointment.id },
+            data: { calledAt: new Date() },
+          });
 
       res.status(200).json({
         message: 'הלקוח נקרא לעמדת השירות.',

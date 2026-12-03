@@ -193,6 +193,7 @@ model Appointment {
   clientConfirmed Boolean           @default(false)
   confirmToken      String?           @unique @default(uuid())
   queueTicketNumber Int?
+  ticketDayKey      String? // YYYY-MM-DD לפי Asia/Jerusalem. מספר התור ייחודי לעסק וליום, כולל תורים שבוטלו
   calledAt          DateTime?
   arrivedAt         DateTime? // סימון הגעה מעמדת הכניסה, בלי להקדים את הקריאה
   isWalkIn          Boolean           @default(false)
@@ -201,6 +202,7 @@ model Appointment {
   clientPackageId Int?
 clientPackage   ClientPackage?    @relation(fields: [clientPackageId], references: [id], onDelete: SetNull)
 
+  @@unique([businessId, ticketDayKey, queueTicketNumber], map: "appointment_daily_ticket")
 }
 
 model Favorite {

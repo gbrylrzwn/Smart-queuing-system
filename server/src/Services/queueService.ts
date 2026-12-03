@@ -533,7 +533,7 @@ export class QueueService {
   /**
    * דקות מתחילת היום. כש-asEnd פעיל, 00:00 ו-24:00 הם חצות של סוף היום (1440) ולא תחילת היום.
    */
-  /** המספר היומי הבא לעסק. היום מתחיל ב-101. */
+  /** המספר היומי הבא לעסק. היום מתחיל ב-101 ומעולם לא ממחזר מספר, גם אחרי ביטול או אי-הגעה. */
   public static async nextDailyTicket(
     db: any,
     businessId: number,
@@ -541,18 +541,99 @@ export class QueueService {
     month: number,
     day: number
   ): Promise<number> {
+    const dayKey = QueueService.calendarKey(year, month, day);
     const window = QueueService.jerusalemQueryWindow(year, month, day);
-    const rows: Array<{ date: Date; queueTicketNumber: number | null }> = await db.appointment.findMany({
+    const rows: Array<{ date: Date; queueTicketNumber: number | null; ticketDayKey?: string | null }> = await db.appointment.findMany({
       where: {
         businessId,
-        date: window,
         queueTicketNumber: { not: null },
+        OR: [
+          { ticketDayKey: dayKey },
+          { date: window },
+        ],
       },
-      select: { date: true, queueTicketNumber: true },
+      select: { date: true, queueTicketNumber: true, ticketDayKey: true },
     });
-    const todays = QueueService.onJerusalemDay(rows, year, month, day);
+    const todays = rows.filter((row) =>
+      row.ticketDayKey === dayKey || QueueService.jerusalemDateKey(new Date(row.date)) === dayKey
+    );
     const highest = todays.reduce((max, row) => Math.max(max, Number(row.queueTicketNumber) || 0), 100);
-    return highest + 1;
+    return Math.max(highest, 100) + 1;
+  }
+
+  public static isDailyTicketConflict(error: unknown): boolean {
+    const err = error as { code?: string; meta?: { target?: unknown }; message?: string };
+    if (err?.code !== 'P2002') return false;
+    const target = err.meta?.target;
+    const text = `${Array.isArray(target) ? target.join(' ') : String(target || '')} ${err.message || ''}`;
+    return text.includes('queueTicketNumber') || text.includes('ticketDayKey') || text.includes('appointment_daily_ticket');
+  }
+
+  public static async withDailyTicketAttempts<T>(work: () => Promise<T>, attempts = 6): Promise<T> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      try {
+        return await work();
+      } catch (error) {
+        lastError = error;
+        if (!QueueService.isDailyTicketConflict(error) || attempt === attempts - 1) {
+          throw error;
+        }
+      }
+    }
+    throw lastError;
+  }
+
+  /** נועל את רצף המספרים של העסק והיום, ואז קורא את המקסימום. חובה לקרוא מתוך טרנזקציה. */
+  public static async claimNextDailyTicket(
+    db: any,
+    businessId: number,
+    year: number,
+    month: number,
+    day: number
+  ): Promise<{ queueTicketNumber: number; ticketDayKey: string }> {
+    const ticketDayKey = QueueService.calendarKey(year, month, day);
+    const lockDay = year * 10000 + month * 100 + day;
+    await db.$executeRawUnsafe(
+      'SELECT pg_advisory_xact_lock($1::int, $2::int)',
+      Math.trunc(Number(businessId)),
+      lockDay
+    );
+    const queueTicketNumber = await QueueService.nextDailyTicket(db, businessId, year, month, day);
+    return { queueTicketNumber, ticketDayKey };
+  }
+
+  /** מקצה מספר יומי חסר לתור קיים, או שומר על המספר שכבר הונפק. חוזר על עצמו אם שני תהליכים התנגשו. */
+  public static async assignMissingDailyTicket(
+    appointmentId: number,
+    businessId: number,
+    year: number,
+    month: number,
+    day: number,
+    extraData: Record<string, unknown> = {}
+  ): Promise<any> {
+    return QueueService.withDailyTicketAttempts(() => prisma.$transaction(async (tx) => {
+      const current = await tx.appointment.findUnique({ where: { id: appointmentId } });
+      if (!current) {
+        throw new Error('APPOINTMENT_NOT_FOUND');
+      }
+      if (current.queueTicketNumber) {
+        if (Object.keys(extraData).length === 0) return current;
+        return tx.appointment.update({
+          where: { id: appointmentId },
+          data: extraData as any,
+        });
+      }
+      const claimed = await QueueService.claimNextDailyTicket(tx, businessId, year, month, day);
+      return tx.appointment.update({
+        where: { id: appointmentId },
+        data: {
+          ...extraData,
+          queueTicketNumber: claimed.queueTicketNumber,
+          ticketDayKey: claimed.ticketDayKey,
+        } as any,
+      });
+    }, { timeout: 15000 }));
   }
 
   public static jerusalemClock(now: Date = new Date()): { key: string; hour: number; minute: number } {
@@ -661,8 +742,8 @@ export class QueueService {
       throw new Error('The requested time slot is no longer available.');
     }
 
-    // 3. טרנזקציה אטומית למניעת מרוץ כפילויות (Race Condition) באותה שנייה
-    return await prisma.$transaction(async (tx) => {
+    // 3. טרנזקציה אטומית למניעת מרוץ כפילויות (Race Condition) באותה שנייה, עם ניסיון חוזר אם מספר התור נתפס
+    return await QueueService.withDailyTicketAttempts(() => prisma.$transaction(async (tx) => {
       const allStaff = await tx.staff.findMany({
         where: { businessId },
         include: { services: { select: { id: true } } }
@@ -753,7 +834,7 @@ export class QueueService {
              validatedPackageId = pkg.id;
            }
      
-           const queueTicketNumber = await QueueService.nextDailyTicket(tx, businessId, year, month, day);
+           const claimedTicket = await QueueService.claimNextDailyTicket(tx, businessId, year, month, day);
 
            return await tx.appointment.create({
              data: {
@@ -768,7 +849,8 @@ export class QueueService {
                endTime: endTimeStr,
                status: 'CONFIRMED',
                confirmToken: crypto.randomUUID(),
-               queueTicketNumber,
+               queueTicketNumber: claimedTicket.queueTicketNumber,
+               ticketDayKey: claimedTicket.ticketDayKey,
              },
              include: {
                business: true,
@@ -777,7 +859,7 @@ export class QueueService {
              },
            });
      
-    });
+    }, { timeout: 15000 }));
   }
 
   /**
@@ -813,21 +895,25 @@ export class QueueService {
     });
 
     for (const row of due) {
-      await prisma.$transaction(async (tx) => {
+      await QueueService.withDailyTicketAttempts(() => prisma.$transaction(async (tx) => {
         const current = await tx.appointment.findUnique({ where: { id: row.id } });
         if (!current || current.calledAt || current.status !== 'CONFIRMED') return;
         let queueTicketNumber = current.queueTicketNumber;
+        let ticketDayKey: string | undefined;
         if (!queueTicketNumber) {
-          queueTicketNumber = await QueueService.nextDailyTicket(tx, businessId, parts.year, parts.month, parts.day);
+          const claimed = await QueueService.claimNextDailyTicket(tx, businessId, parts.year, parts.month, parts.day);
+          queueTicketNumber = claimed.queueTicketNumber;
+          ticketDayKey = claimed.ticketDayKey;
         }
         await tx.appointment.update({
           where: { id: current.id },
           data: {
             calledAt: new Date(),
             ...(queueTicketNumber ? { queueTicketNumber } : {}),
+            ...(ticketDayKey ? { ticketDayKey } : {}),
           },
         });
-      });
+      }, { timeout: 15000 }));
     }
   }
 
@@ -870,7 +956,7 @@ export class QueueService {
     const startMin = QueueService.clockToMinutes(startTime);
     const endMin = QueueService.clockToMinutes(endTime, true);
 
-    return prisma.$transaction(async (tx) => {
+    return QueueService.withDailyTicketAttempts(() => prisma.$transaction(async (tx) => {
       const allStaff = await tx.staff.findMany({
         where: { businessId: params.businessId },
         include: { services: { select: { id: true } } },
@@ -906,7 +992,7 @@ export class QueueService {
         if (clash) throw new Error('NO_SLOT');
       }
 
-      const queueTicketNumber = await QueueService.nextDailyTicket(tx, params.businessId, year, month, day);
+      const claimedTicket = await QueueService.claimNextDailyTicket(tx, params.businessId, year, month, day);
       const created = await tx.appointment.create({
         data: {
           clientId: params.clientId,
@@ -921,7 +1007,8 @@ export class QueueService {
           isWalkIn: true,
           walkInName: params.firstName,
           arrivedAt: new Date(),
-          queueTicketNumber,
+          queueTicketNumber: claimedTicket.queueTicketNumber,
+          ticketDayKey: claimedTicket.ticketDayKey,
           confirmToken: crypto.randomUUID(),
         },
       });
@@ -935,7 +1022,7 @@ export class QueueService {
         serviceName: service.name,
         firstName: params.firstName,
       };
-    });
+    }, { timeout: 15000 }));
   }
 
 }
