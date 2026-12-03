@@ -5,8 +5,6 @@ import prisma from '../Config/db';
 import { QueueService } from '../Services/queueService';
 import { NotificationService } from '../Services/notificationService';
 
-type DisplayUser = { userId: number; role: string };
-
 type BoardRow = {
   id: number;
   queueTicketNumber: number | null;
@@ -46,55 +44,126 @@ const phoneLookupValues = (local: string) => {
 
 const jwtSecret = () => process.env.JWT_SECRET || '';
 
-const readOptionalUser = (req: Request): DisplayUser | null => {
-  try {
-    const secret = jwtSecret();
-    const header = String(req.headers.authorization || '');
-    if (!secret || !header.startsWith('Bearer ')) return null;
-    const decoded: any = jwt.verify(header.slice(7), secret);
-    const userId = Number(decoded?.userId || decoded?.id);
-    if (!userId) return null;
-    return { userId, role: String(decoded?.role || '') };
-  } catch {
-    return null;
-  }
-};
+type DisplayScreen = 'waiting-room' | 'kiosk';
 
-const readDisplayToken = (req: Request, businessId: number): boolean => {
+const pinStamp = (pin: string) => crypto.createHash('sha256').update(`queue-display:${pin}`).digest('hex').slice(0, 24);
+
+const readDisplaySession = (req: Request, businessId: number, pin: string, screen: DisplayScreen): boolean => {
   try {
     const secret = jwtSecret();
     const token = String(req.headers['x-display-access'] || '');
-    if (!secret || !token) return false;
+    if (!secret || !token || !/^\d{4}$/.test(pin)) return false;
     const decoded: any = jwt.verify(token, secret);
-    return decoded?.purpose === 'queue-display' && Number(decoded.businessId) === businessId;
+    if (decoded?.purpose !== 'queue-display' || Number(decoded.businessId) !== businessId || decoded.screen !== screen) return false;
+    const expected = pinStamp(pin);
+    const presented = String(decoded.pinStamp || '');
+    if (presented.length !== expected.length) return false;
+    return crypto.timingSafeEqual(Buffer.from(presented), Buffer.from(expected));
   } catch {
     return false;
   }
 };
 
-const authorizeDisplay = async (
+const authorizeDisplay = (
   req: Request,
-  business: { id: number; ownerId: number }
-): Promise<boolean> => {
-  if (readDisplayToken(req, business.id)) return true;
-  const user = readOptionalUser(req);
-  if (!user) return false;
-  if (user.role === 'BUSINESS_OWNER' && user.userId === business.ownerId) return true;
-  if (user.role === 'STAFF') {
-    const staff = await prisma.staff.findUnique({
-      where: { userId: user.userId },
-      select: { businessId: true, business: { select: { subscriptionStatus: true } } },
-    });
-    if (staff?.business?.subscriptionStatus === 'SUSPENDED') return false;
-    return staff?.businessId === business.id;
-  }
-  return false;
+  business: { id: number; kioskDisplayPin?: string | null; displayAccessEnabled?: boolean },
+  screen: DisplayScreen
+): { ok: true } | { ok: false; code: 'DISPLAY_ACCESS_OFF' | 'DISPLAY_SESSION_INVALID' } => {
+  if (!business.displayAccessEnabled) return { ok: false, code: 'DISPLAY_ACCESS_OFF' };
+  if (readDisplaySession(req, business.id, String(business.kioskDisplayPin || ''), screen)) return { ok: true };
+  return { ok: false, code: 'DISPLAY_SESSION_INVALID' };
 };
 
-const signDisplayToken = (businessId: number) => {
+const denyDisplay = (
+  res: Response,
+  businessName: string,
+  code: 'DISPLAY_ACCESS_OFF' | 'DISPLAY_SESSION_INVALID'
+) => {
+  res.status(403).json({
+    locked: true,
+    enabled: true,
+    businessName,
+    code,
+    error: code === 'DISPLAY_ACCESS_OFF'
+      ? 'הגישה למסכים החיצוניים כבויה על ידי בעל העסק.'
+      : 'החיבור למסך נותק. יש להזין שוב את קוד הגישה.',
+  });
+};
+
+const signDisplayToken = (businessId: number, pin: string, screen: DisplayScreen) => {
   const secret = jwtSecret();
   if (!secret) return '';
-  return jwt.sign({ purpose: 'queue-display', businessId }, secret, { expiresIn: '18h' });
+  return jwt.sign(
+    { purpose: 'queue-display', businessId, screen, pinStamp: pinStamp(pin) },
+    secret,
+    { expiresIn: '18h' }
+  );
+};
+
+const resolveBusinessId = (raw: string): number | null => {
+  const text = String(raw || '').trim();
+  if (!text) return null;
+  const pathId = text.match(/\/(?:waiting-room|kiosk)\/(\d+)\b/);
+  if (pathId) return Number(pathId[1]);
+  const queryId = text.match(/[?&](?:businessId|id)=(\d+)\b/);
+  if (queryId) return Number(queryId[1]);
+  if (/^\d+$/.test(text)) {
+    const id = Number(text);
+    return id > 0 ? id : null;
+  }
+  return null;
+};
+
+const parseDisplayScreen = (value: unknown): DisplayScreen | null => {
+  if (value === 'waiting-room' || value === 'kiosk') return value;
+  return null;
+};
+
+const issueDisplayAccess = async (businessId: number, pin: string, screen: DisplayScreen | null) => {
+  if (!businessId || !screen || !/^\d{4}$/.test(pin)) {
+    return { status: 400, body: { error: 'יש להזין מזהה עסק, קוד בן 4 ספרות, ולבחור מסך.' } };
+  }
+  const business = await prisma.business.findUnique({
+    where: { id: businessId },
+    select: {
+      id: true,
+      name: true,
+      kioskDisplayPin: true,
+      displayAccessEnabled: true,
+      hasWaitingRoomAddon: true,
+      hasKioskAddon: true,
+      subscriptionStatus: true,
+    },
+  });
+  if (!business) return { status: 404, body: { error: 'העסק לא נמצא.' } };
+  if (!business.displayAccessEnabled) {
+    return {
+      status: 403,
+      body: {
+        locked: true,
+        code: 'DISPLAY_ACCESS_OFF',
+        businessName: business.name,
+        error: 'הגישה למסכים החיצוניים כבויה על ידי בעל העסק.',
+      },
+    };
+  }
+  if (screen === 'waiting-room' && !business.hasWaitingRoomAddon) {
+    return { status: 403, body: { error: 'מסך אולם ההמתנה אינו פעיל לעסק זה.' } };
+  }
+  if (screen === 'kiosk' && (!business.hasKioskAddon || business.subscriptionStatus === 'SUSPENDED')) {
+    return { status: 403, body: { error: 'עמדת הקיוסק אינה פעילה לעסק זה.' } };
+  }
+  const expected = String(business.kioskDisplayPin || '');
+  const matches = /^\d{4}$/.test(expected) && crypto.timingSafeEqual(Buffer.from(pin), Buffer.from(expected));
+  if (!matches) {
+    return { status: 403, body: { locked: true, businessName: business.name, error: 'קוד הגישה שגוי.' } };
+  }
+  const accessToken = signDisplayToken(business.id, expected, screen);
+  if (!accessToken) return { status: 500, body: { error: 'לא הצלחנו לפתוח את המסך.' } };
+  return {
+    status: 200,
+    body: { accessToken, businessId: business.id, businessName: business.name, screen },
+  };
 };
 
 const signCheckInToken = (payload: { businessId: number; phone: string; userId: number | null; firstName: string }) => {
@@ -181,6 +250,26 @@ const sendBusinessSms = async (businessId: number, phone: string, text: string):
 
 export class QueueAddonController {
   /**
+   * כניסת מסך חיצוני לפי מזהה עסק או קישור, קוד גישה, וסוג המסך.
+   * POST /api/queue/display-login
+   */
+  public static async loginDisplay(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const businessId = resolveBusinessId(String(req.body?.identifier || req.body?.businessId || ''));
+      const pin = String(req.body?.pin || '').trim();
+      const screen = parseDisplayScreen(req.body?.screen);
+      if (!businessId) {
+        res.status(400).json({ error: 'הזינו את מזהה העסק או קישור שמכיל אותו.' });
+        return;
+      }
+      const issued = await issueDisplayAccess(businessId, pin, screen);
+      res.status(issued.status).json(issued.body);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
    * אימות קוד בן 4 ספרות לטלוויזיה או לטאבלט.
    * POST /api/queue/display-unlock/:businessId
    */
@@ -188,35 +277,13 @@ export class QueueAddonController {
     try {
       const businessId = Number(req.params.businessId);
       const pin = String(req.body?.pin || '').trim();
-      if (!businessId || Number.isNaN(businessId) || !/^\d{4}$/.test(pin)) {
-        res.status(400).json({ error: 'יש להזין קוד בן 4 ספרות.' });
+      const screen = parseDisplayScreen(req.body?.screen);
+      if (!businessId || Number.isNaN(businessId)) {
+        res.status(400).json({ error: 'מזהה עסק לא תקין.' });
         return;
       }
-
-      const business = await prisma.business.findUnique({
-        where: { id: businessId },
-        select: { id: true, name: true, kioskDisplayPin: true, hasWaitingRoomAddon: true, hasKioskAddon: true },
-      });
-      if (!business) {
-        res.status(404).json({ error: 'העסק לא נמצא.' });
-        return;
-      }
-      if (!business.hasWaitingRoomAddon && !business.hasKioskAddon) {
-        res.status(403).json({ error: 'המסכים אינם פעילים לעסק זה.' });
-        return;
-      }
-      const expected = String(business.kioskDisplayPin || '');
-      const matches = /^\d{4}$/.test(expected) && crypto.timingSafeEqual(Buffer.from(pin), Buffer.from(expected));
-      if (!matches) {
-        res.status(403).json({ locked: true, businessName: business.name, error: 'קוד הגישה שגוי.' });
-        return;
-      }
-      const accessToken = signDisplayToken(business.id);
-      if (!accessToken) {
-        res.status(500).json({ error: 'לא הצלחנו לפתוח את המסך.' });
-        return;
-      }
-      res.status(200).json({ accessToken, businessName: business.name });
+      const issued = await issueDisplayAccess(businessId, pin, screen);
+      res.status(issued.status).json(issued.body);
     } catch (error) {
       next(error);
     }
@@ -236,7 +303,15 @@ export class QueueAddonController {
 
       const business = await prisma.business.findUnique({
         where: { id: businessId },
-        select: { id: true, name: true, ownerId: true, hasWaitingRoomAddon: true, hasKioskAddon: true },
+        select: {
+          id: true,
+          name: true,
+          ownerId: true,
+          hasWaitingRoomAddon: true,
+          hasKioskAddon: true,
+          kioskDisplayPin: true,
+          displayAccessEnabled: true,
+        },
       });
       if (!business) {
         res.status(404).json({ error: 'העסק לא נמצא.' });
@@ -253,13 +328,9 @@ export class QueueAddonController {
         });
         return;
       }
-      if (!(await authorizeDisplay(req, business))) {
-        res.status(403).json({
-          locked: true,
-          enabled: true,
-          businessName: business.name,
-          error: 'יש להזין קוד גישה בן 4 ספרות.',
-        });
+      const waitingAccess = authorizeDisplay(req, business, 'waiting-room');
+      if (!waitingAccess.ok) {
+        denyDisplay(res, business.name, waitingAccess.code);
         return;
       }
 
@@ -362,6 +433,8 @@ export class QueueAddonController {
           name: true,
           hasKioskAddon: true,
           subscriptionStatus: true,
+          kioskDisplayPin: true,
+          displayAccessEnabled: true,
           services: { select: { id: true, name: true, durationMinutes: true, price: true }, orderBy: { name: 'asc' } },
         },
       });
@@ -374,13 +447,9 @@ export class QueueAddonController {
         res.status(200).json({ enabled: false, locked: false, businessName: business.name, services: [] });
         return;
       }
-      if (!(await authorizeDisplay(req, business))) {
-        res.status(403).json({
-          locked: true,
-          enabled: true,
-          businessName: business.name,
-          error: 'יש להזין קוד גישה בן 4 ספרות.',
-        });
+      const kioskAccess = authorizeDisplay(req, business, 'kiosk');
+      if (!kioskAccess.ok) {
+        denyDisplay(res, business.name, kioskAccess.code);
         return;
       }
 
@@ -410,7 +479,15 @@ export class QueueAddonController {
 
       const business = await prisma.business.findUnique({
         where: { id: businessId },
-        select: { id: true, ownerId: true, name: true, hasKioskAddon: true, subscriptionStatus: true },
+        select: {
+          id: true,
+          ownerId: true,
+          name: true,
+          hasKioskAddon: true,
+          subscriptionStatus: true,
+          kioskDisplayPin: true,
+          displayAccessEnabled: true,
+        },
       });
       if (!business) {
         res.status(404).json({ error: 'העסק לא נמצא.' });
@@ -420,8 +497,9 @@ export class QueueAddonController {
         res.status(403).json({ error: 'עמדת הכניסה אינה פעילה לעסק זה.' });
         return;
       }
-      if (!(await authorizeDisplay(req, business))) {
-        res.status(403).json({ locked: true, error: 'יש להזין קוד גישה בן 4 ספרות.' });
+      const kioskAccess = authorizeDisplay(req, business, 'kiosk');
+      if (!kioskAccess.ok) {
+        denyDisplay(res, business.name, kioskAccess.code);
         return;
       }
 
@@ -471,7 +549,15 @@ export class QueueAddonController {
 
       const business = await prisma.business.findUnique({
         where: { id: businessId },
-        select: { id: true, ownerId: true, name: true, hasKioskAddon: true, subscriptionStatus: true },
+        select: {
+          id: true,
+          ownerId: true,
+          name: true,
+          hasKioskAddon: true,
+          subscriptionStatus: true,
+          kioskDisplayPin: true,
+          displayAccessEnabled: true,
+        },
       });
       if (!business) {
         res.status(404).json({ error: 'העסק לא נמצא.' });
@@ -481,8 +567,9 @@ export class QueueAddonController {
         res.status(403).json({ error: 'עמדת הכניסה אינה פעילה לעסק זה.' });
         return;
       }
-      if (!(await authorizeDisplay(req, business))) {
-        res.status(403).json({ locked: true, error: 'יש להזין קוד גישה בן 4 ספרות.' });
+      const kioskAccess = authorizeDisplay(req, business, 'kiosk');
+      if (!kioskAccess.ok) {
+        denyDisplay(res, business.name, kioskAccess.code);
         return;
       }
 
@@ -605,7 +692,15 @@ export class QueueAddonController {
 
       const business = await prisma.business.findUnique({
         where: { id: businessId },
-        select: { id: true, ownerId: true, name: true, hasKioskAddon: true, subscriptionStatus: true },
+        select: {
+          id: true,
+          ownerId: true,
+          name: true,
+          hasKioskAddon: true,
+          subscriptionStatus: true,
+          kioskDisplayPin: true,
+          displayAccessEnabled: true,
+        },
       });
       if (!business) {
         res.status(404).json({ error: 'העסק לא נמצא.' });
@@ -615,8 +710,9 @@ export class QueueAddonController {
         res.status(403).json({ error: 'עמדת הכניסה אינה פעילה לעסק זה.' });
         return;
       }
-      if (!(await authorizeDisplay(req, business))) {
-        res.status(403).json({ locked: true, error: 'יש להזין קוד גישה בן 4 ספרות.' });
+      const kioskAccess = authorizeDisplay(req, business, 'kiosk');
+      if (!kioskAccess.ok) {
+        denyDisplay(res, business.name, kioskAccess.code);
         return;
       }
 

@@ -1639,12 +1639,20 @@ export class BusinessController {
         return;
       }
 
-      const data: { hasWaitingRoomAddon?: boolean; hasKioskAddon?: boolean; kioskDisplayPin?: string } = {};
+      const data: {
+        hasWaitingRoomAddon?: boolean;
+        hasKioskAddon?: boolean;
+        kioskDisplayPin?: string;
+        displayAccessEnabled?: boolean;
+      } = {};
       if (typeof req.body?.hasWaitingRoomAddon === 'boolean') {
         data.hasWaitingRoomAddon = req.body.hasWaitingRoomAddon;
       }
       if (typeof req.body?.hasKioskAddon === 'boolean') {
         data.hasKioskAddon = req.body.hasKioskAddon;
+      }
+      if (typeof req.body?.displayAccessEnabled === 'boolean') {
+        data.displayAccessEnabled = req.body.displayAccessEnabled;
       }
       if (req.body?.kioskDisplayPin !== undefined) {
         const pin = String(req.body.kioskDisplayPin || '').trim();
@@ -1656,7 +1664,8 @@ export class BusinessController {
       }
       const waitingOn = data.hasWaitingRoomAddon ?? business.hasWaitingRoomAddon;
       const kioskOn = data.hasKioskAddon ?? business.hasKioskAddon;
-      if ((waitingOn || kioskOn) && !data.kioskDisplayPin && !/^\d{4}$/.test(String(business.kioskDisplayPin || ''))) {
+      const accessOn = data.displayAccessEnabled ?? business.displayAccessEnabled;
+      if ((waitingOn || kioskOn || accessOn) && !data.kioskDisplayPin && !/^\d{4}$/.test(String(business.kioskDisplayPin || ''))) {
         data.kioskDisplayPin = String(crypto.randomInt(0, 10000)).padStart(4, '0');
       }
       if (Object.keys(data).length === 0) {
@@ -1677,6 +1686,7 @@ export class BusinessController {
           hasWaitingRoomAddon: updated.hasWaitingRoomAddon,
           hasKioskAddon: updated.hasKioskAddon,
           kioskDisplayPin: updated.kioskDisplayPin,
+          displayAccessEnabled: updated.displayAccessEnabled,
           monthlyFee: updated.monthlyFee,
         },
         addonPrices: {

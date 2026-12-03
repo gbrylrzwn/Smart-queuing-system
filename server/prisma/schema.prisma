@@ -95,6 +95,7 @@ model Business {
   hasWaitingRoomAddon  Boolean           @default(false) // תוסף מסך המתנה הקולי
   hasKioskAddon        Boolean           @default(false) // תוסף עמדת הכניסה
   kioskDisplayPin      String? // קוד בן 4 ספרות לפתיחת מסך ההמתנה ועמדת הכניסה
+  displayAccessEnabled Boolean           @default(false) // מתג אב: בלי זה אף מסך חיצוני לא יכול להתחבר או להישאר מחובר
   clearingApiKey       String? // מפתח סליקה אישי של Meshulam / Grow, אם בעל העסק חיבר סליקה משלו
   clearingPageCode     String? // קוד עמוד הסליקה האישי
   clearingSandbox      Boolean           @default(true) // בדיקות מול סביבת ה-sandbox של הסליקה

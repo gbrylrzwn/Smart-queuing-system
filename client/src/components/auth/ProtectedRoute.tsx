@@ -19,6 +19,20 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, enforceCl
   const [checkingSubscription, setCheckingSubscription] = useState<boolean>(true);
 
   useEffect(() => {
+    let cancelled = false;
+
+    const checkStaffAccess = async (silent: boolean) => {
+      try {
+        if (!silent) setCheckingSubscription(true);
+        await axiosClient.get('/staff/my-dashboard?access=1');
+        if (!cancelled) setStaffSuspended(false);
+      } catch (err: any) {
+        if (!cancelled) setStaffSuspended(err?.response?.data?.code === 'BUSINESS_SUSPENDED');
+      } finally {
+        if (!silent && !cancelled) setCheckingSubscription(false);
+      }
+    };
+
     const checkBusinessSubscription = async () => {
       if (!user) {
         setIsSuspended(false);
@@ -28,15 +42,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, enforceCl
       }
 
       if (user.role === 'STAFF') {
-        try {
-          setCheckingSubscription(true);
-          await axiosClient.get('/staff/my-dashboard?access=1');
-          setStaffSuspended(false);
-        } catch (err: any) {
-          setStaffSuspended(err?.response?.data?.code === 'BUSINESS_SUSPENDED');
-        } finally {
-          setCheckingSubscription(false);
-        }
+        await checkStaffAccess(false);
         return;
       }
 
@@ -51,6 +57,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, enforceCl
       try {
         setCheckingSubscription(true);
         const res = await axiosClient.get('/business/my-business');
+        if (cancelled) return;
         const biz = res.data?.business;
         if (biz && biz.subscriptionStatus === 'SUSPENDED') {
           setIsSuspended(true);
@@ -59,13 +66,27 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, enforceCl
           setIsSuspended(false);
         }
       } catch {
-        setIsSuspended(false);
+        if (!cancelled) setIsSuspended(false);
       } finally {
-        setCheckingSubscription(false);
+        if (!cancelled) setCheckingSubscription(false);
       }
     };
 
     checkBusinessSubscription();
+    if (user?.role !== 'STAFF') {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const timerId = window.setInterval(() => {
+      checkStaffAccess(true);
+    }, 15000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timerId);
+    };
   }, [user]);
 
   if (loading || checkingSubscription) {

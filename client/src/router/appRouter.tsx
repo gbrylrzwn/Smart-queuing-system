@@ -29,6 +29,7 @@ import StaffDashboard from '../pages/StaffDashboard';
 import BusinessSubscription from '../pages/BusinessSubscription';
 import WaitingRoomDisplay from '../pages/WaitingRoomDisplay';
 import KioskCheckIn from '../pages/KioskCheckIn';
+import DisplayLogin from '../pages/DisplayLogin';
 
 
 const MaintenanceBanner: React.FC = () => (
@@ -109,7 +110,8 @@ const AppRouter: React.FC = () => {
     currentPath === '/login' ||
     currentPath === '/register' ||
     currentPath.startsWith('/waiting-room') ||
-    currentPath.startsWith('/kiosk');
+    currentPath.startsWith('/kiosk') ||
+    currentPath === '/display-login';
 
   if (launchFreezeMode && !isAllowedDuringLaunch) {
     return <LaunchFreezeBanner />;
@@ -127,6 +129,7 @@ const AppRouter: React.FC = () => {
 
 
         <Route path="/confirm-appointment/:token" element={<QuickConfirmAppointment />} />
+        <Route path="/display-login" element={<DisplayLogin />} />
         <Route path="/waiting-room/:businessId" element={<WaitingRoomDisplay />} />
         <Route path="/kiosk/:businessId" element={<KioskCheckIn />} />
 

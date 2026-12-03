@@ -10,7 +10,6 @@ import StaffAccessModal from '../components/business/StaffAccessModal';
 import { hebrewDayInfo, hebrewMonthHeading, loadCalendarSystem, saveCalendarSystem, CalendarSystem } from '../utils/hebrewCalendar';
 import HebrewDatePicker from '../components/common/HebrewDatePicker';
 import { hasAppointmentStartArrived, isLiveEntryWindow, useJerusalemClock } from '../utils/liveSlot';
-import QueueScreenLaunch from '../components/business/QueueScreenLaunch';
 
 const SCHEDULE_DAY_NAMES = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 
@@ -790,16 +789,6 @@ const Dashboard: React.FC = () => {
                             )}
                         </div>
                     </div>
-
-                    {myBusiness && (myBusiness.hasWaitingRoomAddon || myBusiness.hasKioskAddon) && (
-                        <QueueScreenLaunch
-                            businessId={myBusiness.id}
-                            waitingRoom={Boolean(myBusiness.hasWaitingRoomAddon)}
-                            kiosk={Boolean(myBusiness.hasKioskAddon)}
-                            pin={String(myBusiness.kioskDisplayPin || '')}
-                            onPinSaved={(kioskDisplayPin) => setMyBusiness({ ...myBusiness, kioskDisplayPin })}
-                        />
-                    )}
 
                     {myBusiness && (<>
                         <div className="mt-3 pt-3 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">

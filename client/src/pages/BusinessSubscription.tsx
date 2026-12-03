@@ -83,6 +83,7 @@ const BusinessSubscription: React.FC = () => {
           hasWaitingRoomAddon: Boolean(saved.hasWaitingRoomAddon),
           hasKioskAddon: Boolean(saved.hasKioskAddon),
           kioskDisplayPin: saved.kioskDisplayPin || current.kioskDisplayPin,
+          displayAccessEnabled: Boolean(saved.displayAccessEnabled),
         } : current));
       }
       if (res.data?.addonPrices) {
@@ -250,7 +251,13 @@ const BusinessSubscription: React.FC = () => {
                   waitingRoom={waitingOn}
                   kiosk={kioskOn}
                   pin={String(business.kioskDisplayPin || '')}
+                  displayAccessEnabled={Boolean(business.displayAccessEnabled)}
                   onPinSaved={(kioskDisplayPin) => setBusiness((current: any) => (current ? { ...current, kioskDisplayPin } : current))}
+                  onAccessSaved={(displayAccessEnabled, kioskDisplayPin) => setBusiness((current: any) => (
+                    current
+                      ? { ...current, displayAccessEnabled, ...(kioskDisplayPin ? { kioskDisplayPin } : {}) }
+                      : current
+                  ))}
                 />
               )}
             </section>

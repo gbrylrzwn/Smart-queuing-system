@@ -3,6 +3,7 @@ import { QueueAddonController } from '../Controllers/queueAddonController';
 
 const router = Router();
 
+router.post('/display-login', QueueAddonController.loginDisplay);
 router.post('/display-unlock/:businessId', QueueAddonController.unlockDisplay);
 router.get('/waiting-room/:businessId', QueueAddonController.getWaitingRoom);
 router.get('/kiosk/:businessId', QueueAddonController.getKiosk);

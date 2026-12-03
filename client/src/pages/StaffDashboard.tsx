@@ -234,6 +234,16 @@ const StaffDashboard: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (accessSuspended) return;
+    const timerId = window.setInterval(() => {
+      axiosClient.get('/staff/my-dashboard?access=1').catch((err: any) => {
+        if (err?.response?.data?.code === 'BUSINESS_SUSPENDED') setAccessSuspended(true);
+      });
+    }, 15000);
+    return () => window.clearInterval(timerId);
+  }, [accessSuspended]);
+
+  useEffect(() => {
     if (accessSuspended || (!staff?.business?.hasWaitingRoomAddon && !staff?.business?.hasKioskAddon)) return;
     const timerId = window.setInterval(() => {
       refreshAppointmentsQuietly();

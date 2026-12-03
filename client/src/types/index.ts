@@ -78,6 +78,7 @@ export interface Business {
   hasWaitingRoomAddon?: boolean;
   hasKioskAddon?: boolean;
   kioskDisplayPin?: string | null;
+  displayAccessEnabled?: boolean;
 }
 
 /**

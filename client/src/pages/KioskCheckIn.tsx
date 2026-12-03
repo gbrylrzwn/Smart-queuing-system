@@ -71,10 +71,12 @@ const KioskCheckIn: React.FC = () => {
       .catch((err) => {
         if (!active) return;
         if (err.response?.status === 403 && err.response?.data?.locked) {
+          sessionStorage.removeItem(accessKey(businessId));
           setBusinessName(err.response.data.businessName || '');
           setEnabled(true);
           setLocked(true);
           setStep('pin');
+          setError(err.response.data.error || 'החיבור למסך נותק.');
           return;
         }
         setError(err.response?.data?.error || 'לא הצלחנו לטעון את עמדת הכניסה.');
@@ -86,6 +88,45 @@ const KioskCheckIn: React.FC = () => {
       active = false;
     };
   }, [businessId]);
+
+  useEffect(() => {
+    if (!businessId || loading) return;
+    let active = true;
+    const timerId = window.setInterval(async () => {
+      if (!sessionStorage.getItem(accessKey(businessId))) return;
+      try {
+        const res = await axiosClient.get(`/queue/kiosk/${businessId}`, { headers: displayHeaders(businessId) });
+        if (!active) return;
+        setBusinessName(res.data?.businessName || '');
+        setEnabled(Boolean(res.data?.enabled));
+        setServices(res.data?.services || []);
+        if (res.data?.enabled === false) {
+          sessionStorage.removeItem(accessKey(businessId));
+          setLocked(false);
+          setStep('phone');
+        }
+      } catch (err: any) {
+        if (!active) return;
+        if (err.response?.status === 403 && err.response?.data?.locked) {
+          sessionStorage.removeItem(accessKey(businessId));
+          setBusinessName(err.response.data.businessName || '');
+          setEnabled(true);
+          setLocked(true);
+          setStep('pin');
+          setPhone('');
+          setDevicePin('');
+          setOtp('');
+          setCheckInToken('');
+          setTicket(null);
+          setError(err.response.data.error || 'החיבור למסך נותק.');
+        }
+      }
+    }, 3000);
+    return () => {
+      active = false;
+      window.clearInterval(timerId);
+    };
+  }, [businessId, loading]);
 
   useEffect(() => {
     if (!ticket) return;
@@ -105,7 +146,7 @@ const KioskCheckIn: React.FC = () => {
     try {
       setSending(true);
       setError('');
-      const res = await axiosClient.post(`/queue/display-unlock/${businessId}`, { pin: nextPin });
+      const res = await axiosClient.post(`/queue/display-unlock/${businessId}`, { pin: nextPin, screen: 'kiosk' });
       sessionStorage.setItem(accessKey(businessId), res.data?.accessToken || '');
       setDevicePin('');
       const board = await axiosClient.get(`/queue/kiosk/${businessId}`, { headers: displayHeaders(businessId) });
@@ -131,6 +172,15 @@ const KioskCheckIn: React.FC = () => {
       setOtp('');
       setStep('otp');
     } catch (err: any) {
+      if (err.response?.status === 403 && err.response?.data?.locked && businessId) {
+        sessionStorage.removeItem(accessKey(businessId));
+        setLocked(true);
+        setEnabled(true);
+        setStep('pin');
+        setPhone('');
+        setOtp('');
+        setCheckInToken('');
+      }
       setError(err.response?.data?.error || 'לא הצלחנו לשלוח קוד אימות.');
     } finally {
       setSending(false);
@@ -155,6 +205,15 @@ const KioskCheckIn: React.FC = () => {
       setCheckInToken(res.data?.checkInToken || '');
       setStep('service');
     } catch (err: any) {
+      if (err.response?.status === 403 && err.response?.data?.locked && businessId) {
+        sessionStorage.removeItem(accessKey(businessId));
+        setLocked(true);
+        setEnabled(true);
+        setStep('pin');
+        setPhone('');
+        setOtp('');
+        setCheckInToken('');
+      }
       setError(err.response?.data?.error || 'קוד האימות שגוי.');
       setOtp('');
     } finally {
@@ -175,6 +234,16 @@ const KioskCheckIn: React.FC = () => {
       setTicket(res.data?.ticket || null);
       setStep('ticket');
     } catch (err: any) {
+      if (err.response?.status === 403 && err.response?.data?.locked && businessId) {
+        sessionStorage.removeItem(accessKey(businessId));
+        setLocked(true);
+        setEnabled(true);
+        setStep('pin');
+        setPhone('');
+        setOtp('');
+        setCheckInToken('');
+        setTicket(null);
+      }
       setError(err.response?.data?.error || 'לא הצלחנו לקבוע תור.');
     } finally {
       setSending(false);

@@ -104,10 +104,12 @@ const WaitingRoomDisplay: React.FC = () => {
         if (err.response?.status === 403 && err.response?.data?.locked) {
           sessionStorage.removeItem(accessKey(businessId));
           setLocked(true);
+          setPinError(err.response.data.error || 'החיבור למסך נותק.');
           setBoard({
             enabled: true,
             locked: true,
             businessName: err.response.data.businessName || '',
+            error: err.response.data.error,
           });
           return;
         }
@@ -156,7 +158,7 @@ const WaitingRoomDisplay: React.FC = () => {
     try {
       setUnlocking(true);
       setPinError('');
-      const res = await axiosClient.post(`/queue/display-unlock/${businessId}`, { pin: nextPin });
+      const res = await axiosClient.post(`/queue/display-unlock/${businessId}`, { pin: nextPin, screen: 'waiting-room' });
       sessionStorage.setItem(accessKey(businessId), res.data?.accessToken || '');
       setLocked(false);
       setPin('');
@@ -193,7 +195,7 @@ const WaitingRoomDisplay: React.FC = () => {
         <div className="w-full max-w-md text-center">
           <p className="text-sm font-bold text-emerald-300">{board?.businessName || 'מסך המתנה'}</p>
           <h1 className="text-3xl font-black mt-2">הזינו קוד גישה</h1>
-          <p className="text-sm font-bold text-slate-400 mt-2">4 ספרות שקיבלתם מבעל העסק</p>
+          <p className="text-sm font-bold text-slate-400 mt-2">4 ספרות שקיבלתם מבעל העסק, או חיבור דרך עמוד הכניסה הייעודי</p>
           <p className="mt-6 text-5xl font-black tracking-[0.4em]" dir="ltr">{pin.padEnd(4, '•')}</p>
           {pinError && <p className="text-sm font-bold text-red-400 mt-3">{pinError}</p>}
           <div className="grid grid-cols-3 gap-3 mt-6">

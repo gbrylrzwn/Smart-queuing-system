@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import axiosClient from '../../api/axiosClient';
+import { useAuth } from '../../context/AuthContext';
 import { showToast } from '../common/GlobalAlertModal';
 
 type Props = {
@@ -7,7 +8,9 @@ type Props = {
   waitingRoom: boolean;
   kiosk: boolean;
   pin: string;
+  displayAccessEnabled: boolean;
   onPinSaved: (pin: string) => void;
+  onAccessSaved: (enabled: boolean, pin?: string) => void;
 };
 
 const copyText = async (value: string) => {
@@ -26,136 +29,208 @@ const copyText = async (value: string) => {
   document.body.removeChild(area);
 };
 
-const openScreen = (url: string, windowName: string) => {
-  const opened = window.open(url, windowName, 'popup=yes,width=1440,height=900');
-  if (!opened) {
-    showToast('הדפדפן חסם את החלון. אשרו חלונות קופצים או פתחו את הקישור ידנית.');
-  }
+const randomPin = () => {
+  const buffer = new Uint32Array(1);
+  crypto.getRandomValues(buffer);
+  return String(buffer[0] % 10000).padStart(4, '0');
 };
 
-const QueueScreenLaunch: React.FC<Props> = ({ businessId, waitingRoom, kiosk, pin, onPinSaved }) => {
+const QueueScreenLaunch: React.FC<Props> = ({
+  businessId,
+  waitingRoom,
+  kiosk,
+  pin,
+  displayAccessEnabled,
+  onPinSaved,
+  onAccessSaved,
+}) => {
+  const { user } = useAuth();
   const [draft, setDraft] = useState(pin);
-  const [saving, setSaving] = useState(false);
+  const [showPin, setShowPin] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [savingPin, setSavingPin] = useState(false);
+  const [savingAccess, setSavingAccess] = useState(false);
 
   useEffect(() => {
     setDraft(pin);
   }, [pin]);
 
-  if (!waitingRoom && !kiosk) return null;
+  if (user?.role !== 'BUSINESS_OWNER' || (!waitingRoom && !kiosk)) return null;
 
-  const origin = window.location.origin;
-  const waitingUrl = `${origin}/waiting-room/${businessId}`;
-  const kioskUrl = `${origin}/kiosk/${businessId}`;
+  const loginUrl = `${window.location.origin}/display-login`;
 
-  const savePin = async () => {
-    if (!/^\d{4}$/.test(draft)) {
+  const savePin = async (nextPin: string) => {
+    if (!/^\d{4}$/.test(nextPin)) {
       showToast('קוד הגישה חייב להיות 4 ספרות.');
       return;
     }
     try {
-      setSaving(true);
-      const res = await axiosClient.put('/business/addons', { kioskDisplayPin: draft });
-      const saved = String(res.data?.business?.kioskDisplayPin || draft);
+      setSavingPin(true);
+      const res = await axiosClient.put('/business/addons', { kioskDisplayPin: nextPin });
+      const saved = String(res.data?.business?.kioskDisplayPin || nextPin);
       onPinSaved(saved);
-      showToast('קוד הגישה נשמר.');
+      setDraft(saved);
+      setEditing(false);
+      showToast('קוד הגישה נשמר. מסכים שכבר היו מחוברים יתנתקו.');
     } catch (err: any) {
       showToast(err.response?.data?.error || 'לא הצלחנו לשמור את קוד הגישה.');
     } finally {
-      setSaving(false);
+      setSavingPin(false);
+    }
+  };
+
+  const toggleAccess = async () => {
+    const next = !displayAccessEnabled;
+    try {
+      setSavingAccess(true);
+      const res = await axiosClient.put('/business/addons', { displayAccessEnabled: next });
+      const saved = res.data?.business;
+      onAccessSaved(Boolean(saved?.displayAccessEnabled), saved?.kioskDisplayPin || undefined);
+      showToast(next ? 'הגישה למסכים החיצוניים הופעלה.' : 'המסכים החיצוניים נותקו.');
+    } catch (err: any) {
+      showToast(err.response?.data?.error || 'לא הצלחנו לעדכן את גישת המסכים.');
+    } finally {
+      setSavingAccess(false);
+    }
+  };
+
+  const shareAccess = async () => {
+    const text = `חיבור מסכי העסק\nקישור: ${loginUrl}\nמזהה העסק: ${businessId}\nקוד גישה: ${pin || draft}`;
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: 'חיבור מסכי עסק', text, url: loginUrl });
+        return;
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return;
+      }
+    }
+    try {
+      await copyText(text);
+      showToast('הקישור והקוד הועתקו.');
+    } catch {
+      showToast('לא הצלחנו לשתף את הקישור והקוד.');
     }
   };
 
   return (
-    <div className="rounded-2xl border border-emerald-100 bg-emerald-50/60 p-4 space-y-3">
+    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
       <div>
-        <p className="text-sm font-black text-emerald-900">מסכי המתנה ועמדת כניסה</p>
-        <p className="text-[11px] font-bold text-emerald-800/80 mt-0.5">
-          פתחו את המסך בחלון נפרד מהמחשב שלכם, או הזינו את קוד 4 הספרות בכל טלוויזיה או טאבלט.
+        <p className="text-sm font-black text-slate-900">חיבור מסכי עסק חיצוניים (טלוויזיה / טאבלט)</p>
+        <p className="text-[11px] font-bold text-slate-500 mt-0.5">
+          הקישור לא מופיע בתפריט הלקוחות. כשהמתג כבוי, אף מסך חיצוני לא יכול להתחבר או להישאר מחובר.
         </p>
       </div>
-      <div className="flex flex-wrap gap-2">
-        {waitingRoom && (
-          <button
-            type="button"
-            onClick={() => openScreen(waitingUrl, 'smartqueue-waiting-room')}
-            className="px-4 py-2 bg-emerald-600 text-white text-xs font-black rounded-xl cursor-pointer"
-          >
-            פתיחת מסך המתנה
-          </button>
-        )}
-        {kiosk && (
-          <button
-            type="button"
-            onClick={() => openScreen(kioskUrl, 'smartqueue-kiosk')}
-            className="px-4 py-2 bg-slate-900 text-white text-xs font-black rounded-xl cursor-pointer"
-          >
-            פתיחת עמדת הכניסה
-          </button>
-        )}
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white border border-slate-200 px-3 py-2.5">
+        <span className="text-xs font-black text-slate-800">אפשר גישה למסכים חיצוניים</span>
+        <button
+          type="button"
+          onClick={toggleAccess}
+          disabled={savingAccess}
+          className={`px-4 py-2 rounded-xl text-xs font-black cursor-pointer disabled:opacity-60 ${displayAccessEnabled ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-700'}`}
+        >
+          {savingAccess ? 'מעדכן...' : displayAccessEnabled ? 'פעיל' : 'כבוי'}
+        </button>
       </div>
+
       <div className="grid sm:grid-cols-2 gap-2">
-        {waitingRoom && (
-          <div className="rounded-xl bg-white border border-emerald-100 p-3">
-            <p className="text-[11px] font-black text-gray-500">קישור למסך ההמתנה</p>
-            <p className="text-[11px] font-bold text-gray-800 break-all mt-1" dir="ltr">{waitingUrl}</p>
-            <button
-              type="button"
-              onClick={async () => {
-                try {
-                  await copyText(waitingUrl);
-                  showToast('קישור מסך ההמתנה הועתק.');
-                } catch {
-                  showToast('לא הצלחנו להעתיק את הקישור.');
-                }
-              }}
-              className="mt-2 text-[11px] font-black text-emerald-700 cursor-pointer"
-            >
-              העתקת קישור
-            </button>
-          </div>
-        )}
-        {kiosk && (
-          <div className="rounded-xl bg-white border border-emerald-100 p-3">
-            <p className="text-[11px] font-black text-gray-500">קישור לעמדת הכניסה</p>
-            <p className="text-[11px] font-bold text-gray-800 break-all mt-1" dir="ltr">{kioskUrl}</p>
-            <button
-              type="button"
-              onClick={async () => {
-                try {
-                  await copyText(kioskUrl);
-                  showToast('קישור עמדת הכניסה הועתק.');
-                } catch {
-                  showToast('לא הצלחנו להעתיק את הקישור.');
-                }
-              }}
-              className="mt-2 text-[11px] font-black text-emerald-700 cursor-pointer"
-            >
-              העתקת קישור
-            </button>
-          </div>
-        )}
+        <div className="rounded-xl bg-white border border-slate-200 p-3">
+          <p className="text-[11px] font-black text-gray-500">מזהה העסק</p>
+          <p className="text-sm font-black text-gray-900 mt-1" dir="ltr">{businessId}</p>
+        </div>
+        <div className="rounded-xl bg-white border border-slate-200 p-3">
+          <p className="text-[11px] font-black text-gray-500">קישור כניסה למסכים</p>
+          <p className="text-[11px] font-bold text-gray-800 break-all mt-1" dir="ltr">{loginUrl}</p>
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                await copyText(loginUrl);
+                showToast('קישור הכניסה הועתק.');
+              } catch {
+                showToast('לא הצלחנו להעתיק את הקישור.');
+              }
+            }}
+            className="mt-2 text-[11px] font-black text-emerald-700 cursor-pointer"
+          >
+            העתקת קישור
+          </button>
+        </div>
       </div>
+
       <div className="flex flex-wrap items-end gap-2">
         <label className="block">
-          <span className="block text-[11px] font-black text-gray-700 mb-1">קוד גישה בן 4 ספרות</span>
-          <input
-            value={draft}
-            onChange={(event) => setDraft(event.target.value.replace(/\D/g, '').slice(0, 4))}
-            inputMode="numeric"
-            maxLength={4}
-            dir="ltr"
-            className="w-28 px-3 py-2 rounded-xl border border-emerald-200 bg-white text-lg font-black tracking-[0.3em] text-center"
-          />
+          <span className="block text-[11px] font-black text-gray-700 mb-1">קוד גישה</span>
+          <span className="flex items-center gap-1">
+            <input
+              value={draft}
+              onChange={(event) => setDraft(event.target.value.replace(/\D/g, '').slice(0, 4))}
+              readOnly={!editing}
+              type={showPin ? 'text' : 'password'}
+              inputMode="numeric"
+              maxLength={4}
+              autoComplete="off"
+              dir="ltr"
+              className="w-28 px-3 py-2 rounded-xl border border-slate-200 bg-white text-lg font-black tracking-[0.3em] text-center"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPin((current) => !current)}
+              className="px-2 py-2 text-[11px] font-black text-slate-600 cursor-pointer"
+            >
+              {showPin ? 'הסתר' : 'הצג'}
+            </button>
+          </span>
         </label>
         <button
           type="button"
-          onClick={savePin}
-          disabled={saving}
-          className="px-4 py-2 bg-white border border-emerald-200 text-emerald-800 text-xs font-black rounded-xl cursor-pointer disabled:opacity-60"
+          onClick={async () => {
+            try {
+              await copyText(editing ? draft : pin);
+              showToast('קוד הגישה הועתק.');
+            } catch {
+              showToast('לא הצלחנו להעתיק את הקוד.');
+            }
+          }}
+          className="px-3 py-2 bg-white border border-slate-200 text-slate-700 text-xs font-black rounded-xl cursor-pointer"
         >
-          {saving ? 'שומר...' : 'שמירת קוד'}
+          העתקה
+        </button>
+        {editing ? (
+          <button
+            type="button"
+            onClick={() => savePin(draft)}
+            disabled={savingPin}
+            className="px-3 py-2 bg-slate-900 text-white text-xs font-black rounded-xl cursor-pointer disabled:opacity-60"
+          >
+            {savingPin ? 'שומר...' : 'שמירה'}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setEditing(true)}
+            className="px-3 py-2 bg-white border border-slate-200 text-slate-800 text-xs font-black rounded-xl cursor-pointer"
+          >
+            עריכה
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => savePin(randomPin())}
+          disabled={savingPin}
+          className="px-3 py-2 bg-white border border-slate-200 text-slate-800 text-xs font-black rounded-xl cursor-pointer disabled:opacity-60"
+        >
+          קוד חדש
         </button>
       </div>
+
+      <button
+        type="button"
+        onClick={shareAccess}
+        className="px-4 py-2 bg-emerald-600 text-white text-xs font-black rounded-xl cursor-pointer"
+      >
+        שתף קישור וקוד אליי
+      </button>
     </div>
   );
 };
