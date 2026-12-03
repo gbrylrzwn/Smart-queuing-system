@@ -319,7 +319,20 @@ export class AdminController {
             req.body.managedGatewayMonthlyPrice !== undefined
               ? readPrice(req.body.managedGatewayMonthlyPrice, existing?.managedGatewayMonthlyPrice ?? 149)
               : (existing?.managedGatewayMonthlyPrice ?? 149);
-          if (ownGatewayMonthlyPrice === null || managedGatewayMonthlyPrice === null) {
+          const waitingRoomAddonPrice =
+            req.body.waitingRoomAddonPrice !== undefined
+              ? readPrice(req.body.waitingRoomAddonPrice, existing?.waitingRoomAddonPrice ?? 49)
+              : (existing?.waitingRoomAddonPrice ?? 49);
+          const kioskAddonPrice =
+            req.body.kioskAddonPrice !== undefined
+              ? readPrice(req.body.kioskAddonPrice, existing?.kioskAddonPrice ?? 39)
+              : (existing?.kioskAddonPrice ?? 39);
+          if (
+            ownGatewayMonthlyPrice === null ||
+            managedGatewayMonthlyPrice === null ||
+            waitingRoomAddonPrice === null ||
+            kioskAddonPrice === null
+          ) {
             res.status(400).json({ error: 'יש להזין תעריף חודשי תקין.' });
             return;
           }
@@ -334,6 +347,8 @@ export class AdminController {
               defaultTrialDays,
               ownGatewayMonthlyPrice,
               managedGatewayMonthlyPrice,
+              waitingRoomAddonPrice,
+              kioskAddonPrice,
             },
             create: {
               id: 1,
@@ -344,6 +359,8 @@ export class AdminController {
               defaultTrialDays,
               ownGatewayMonthlyPrice,
               managedGatewayMonthlyPrice,
+              waitingRoomAddonPrice,
+              kioskAddonPrice,
             },
           });
 

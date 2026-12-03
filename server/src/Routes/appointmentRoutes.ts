@@ -21,6 +21,13 @@ router.get(
   AppointmentController.getClientAppointments
 );
 
+router.get(
+  '/my-live',
+  authMiddleware,
+  roleMiddleware(['CLIENT']),
+  AppointmentController.getClientLiveStatus
+);
+
 router.delete(
   '/my-history',
   authMiddleware,
@@ -50,6 +57,13 @@ router.put(
   authMiddleware,
   roleMiddleware(['CLIENT', 'BUSINESS_OWNER']),
   AppointmentController.cancelAppointment
+);
+
+router.put(
+  '/:id/call',
+  authMiddleware,
+  roleMiddleware(['BUSINESS_OWNER', 'STAFF']),
+  AppointmentController.callClient
 );
 
 // נתיבי ניהול נעולים לבעל העסק בלבד

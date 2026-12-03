@@ -27,6 +27,8 @@ import SystemGuide from '../pages/SystemGuide';
 import StatusPage from '../pages/StatusPage';
 import StaffDashboard from '../pages/StaffDashboard';
 import BusinessSubscription from '../pages/BusinessSubscription';
+import WaitingRoomDisplay from '../pages/WaitingRoomDisplay';
+import KioskCheckIn from '../pages/KioskCheckIn';
 
 
 const MaintenanceBanner: React.FC = () => (
@@ -105,7 +107,9 @@ const AppRouter: React.FC = () => {
     user?.role === 'STAFF' ||
     currentPath === '/staff-dashboard' ||
     currentPath === '/login' ||
-    currentPath === '/register';
+    currentPath === '/register' ||
+    currentPath.startsWith('/waiting-room') ||
+    currentPath.startsWith('/kiosk');
 
   if (launchFreezeMode && !isAllowedDuringLaunch) {
     return <LaunchFreezeBanner />;
@@ -123,6 +127,8 @@ const AppRouter: React.FC = () => {
 
 
         <Route path="/confirm-appointment/:token" element={<QuickConfirmAppointment />} />
+        <Route path="/waiting-room/:businessId" element={<WaitingRoomDisplay />} />
+        <Route path="/kiosk/:businessId" element={<KioskCheckIn />} />
 
         <Route element={<ProtectedRoute allowedRoles={['CLIENT', 'BUSINESS_OWNER', 'SUPER_ADMIN']} />}>
           <Route path="/profile" element={<UserProfile />} />

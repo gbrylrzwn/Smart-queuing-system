@@ -158,6 +158,8 @@ export class StaffAuthController {
               address: true,
               category: true,
               workingHours: true,
+              hasWaitingRoomAddon: true,
+              hasKioskAddon: true,
             },
           },
           services: { select: { id: true, name: true, durationMinutes: true } },
@@ -176,7 +178,10 @@ export class StaffAuthController {
       const appointments = await prisma.appointment.findMany({
         where: {
           businessId: staffProfile.businessId,
-          staffId: staffProfile.id,
+          OR: [
+            { staffId: staffProfile.id },
+            { isWalkIn: true },
+          ],
         },
         select: {
           id: true,
@@ -185,6 +190,10 @@ export class StaffAuthController {
           endTime: true,
           status: true,
           clientConfirmed: true,
+          queueTicketNumber: true,
+          calledAt: true,
+          isWalkIn: true,
+          walkInName: true,
           client: { select: { id: true, name: true, phone: true } },
           service: { select: { id: true, name: true, durationMinutes: true } },
           clientPackage: { select: { id: true, title: true } },

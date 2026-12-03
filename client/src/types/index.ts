@@ -75,6 +75,8 @@ export interface Business {
   bookingOpenUntil?: string | null;
   waitlistCutoffMinutes?: number;
   smartBiEnabled?: boolean;
+  hasWaitingRoomAddon?: boolean;
+  hasKioskAddon?: boolean;
 }
 
 /**
@@ -89,6 +91,10 @@ export interface Appointment {
   startTime: string;  // פורמט HH:MM
   endTime: string;    // פורמט HH:MM
   status: AppointmentStatus;
+  queueTicketNumber?: number | null;
+  calledAt?: string | null;
+  isWalkIn?: boolean;
+  walkInName?: string | null;
   createdAt: string;
   updatedAt: string;
   // ישויות משולבות לצורך הצגה עשירה במסכי הלקוח והמנהל

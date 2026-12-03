@@ -1,0 +1,12 @@
+-- תוספי תור אופציונליים, מספרי תור יומיים ומצב קריאה למסך ההמתנה
+ALTER TABLE "Business" ADD COLUMN IF NOT EXISTS "hasWaitingRoomAddon" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "Business" ADD COLUMN IF NOT EXISTS "hasKioskAddon" BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "waitingRoomAddonPrice" DOUBLE PRECISION NOT NULL DEFAULT 49;
+ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "kioskAddonPrice" DOUBLE PRECISION NOT NULL DEFAULT 39;
+
+ALTER TABLE "Appointment" ADD COLUMN IF NOT EXISTS "queueTicketNumber" INTEGER;
+ALTER TABLE "Appointment" ADD COLUMN IF NOT EXISTS "calledAt" TIMESTAMP(3);
+ALTER TABLE "Appointment" ADD COLUMN IF NOT EXISTS "isWalkIn" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "Appointment" ADD COLUMN IF NOT EXISTS "walkInName" TEXT;
+ALTER TABLE "Appointment" ALTER COLUMN "clientId" DROP NOT NULL;

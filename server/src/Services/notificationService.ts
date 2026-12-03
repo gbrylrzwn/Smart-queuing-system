@@ -257,7 +257,7 @@ export class NotificationService {
         `${hour}:${String(minute).padStart(2, '0')}`,
       ];
       needles.push({
-        userIds: [app.clientId, app.business.ownerId],
+        userIds: [app.clientId, app.business.ownerId].filter((id): id is number => typeof id === 'number'),
         dates: [
           `${day}.${month}.${year}`,
           `${String(day).padStart(2, '0')}.${String(month).padStart(2, '0')}.${year}`,
@@ -354,7 +354,9 @@ export class NotificationService {
         business: { select: { id: true, name: true, workingHours: { select: hoursSelect } } },
       },
     });
-    for (const row of appointments) add(row.clientId, row.business, false);
+    for (const row of appointments) {
+      if (row.clientId) add(row.clientId, row.business, false);
+    }
 
     return map;
   }
@@ -514,6 +516,7 @@ export class NotificationService {
           const slackHours = 0.5;
           if (alreadySent || diffHours > leadHours + slackHours) continue;
 
+          if (!app.clientId) continue;
           const token = app.confirmToken || crypto.randomBytes(24).toString('hex');
           const confirmLink = `${clientBaseUrl}/confirm-appointment/${token}`;
           const leadText = leadHours === 1 ? 'לשעה הקרובה' : `לעוד כ-${leadHours} שעות`;

@@ -81,7 +81,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, enforceCl
             </div>
             <h1 className="text-2xl font-black text-gray-900">חשבון העסק מושעה זמנית</h1>
             <p className="text-sm text-gray-600 leading-relaxed">
-              הגישה למערכת הניהול עבור <span className="font-bold">{suspendedBusinessName || 'העסק שלך'}</span> הושהתה על ידי הנהלת המערכת.
+              הגישה לאזור ניהול העסק עבור <span className="font-bold">{suspendedBusinessName || 'העסק שלך'}</span> הושהתה על ידי הנהלת המערכת.
             </p>
             <p className="text-xs text-gray-400">
               לפרטים ולהסדרת המנוי אנא פנה לתמיכה הטכנית של המערכת.

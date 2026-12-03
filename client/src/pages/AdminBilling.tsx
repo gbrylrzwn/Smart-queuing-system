@@ -25,7 +25,10 @@ const AdminBilling: React.FC = () => {
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [ownPrice, setOwnPrice] = useState<string>('99');
   const [managedPrice, setManagedPrice] = useState<string>('149');
+  const [waitingRoomPrice, setWaitingRoomPrice] = useState<string>('49');
+  const [kioskPrice, setKioskPrice] = useState<string>('39');
   const [savingPrices, setSavingPrices] = useState<boolean>(false);
+  const [savingAddons, setSavingAddons] = useState<boolean>(false);
 
   const fetchBillingAndBusinesses = async () => {
     try {
@@ -47,6 +50,8 @@ const AdminBilling: React.FC = () => {
       if (settings) {
         setOwnPrice(String(settings.ownGatewayMonthlyPrice ?? 99));
         setManagedPrice(String(settings.managedGatewayMonthlyPrice ?? 149));
+        setWaitingRoomPrice(String(settings.waitingRoomAddonPrice ?? 49));
+        setKioskPrice(String(settings.kioskAddonPrice ?? 39));
       }
     } catch (err: any) {
       showToast(err.response?.data?.error || 'אין לך הרשאה לצפות בעמוד הגבייה.');
@@ -82,6 +87,25 @@ const AdminBilling: React.FC = () => {
       showToast(err.response?.data?.error || 'שמירת התעריפים נכשלה.');
     } finally {
       setSavingPrices(false);
+    }
+  };
+
+  const handleSaveAddonPrices = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const waitingRoomAddonPrice = Number(waitingRoomPrice);
+    const kioskAddonPrice = Number(kioskPrice);
+    if (!Number.isFinite(waitingRoomAddonPrice) || !Number.isFinite(kioskAddonPrice) || waitingRoomAddonPrice < 0 || kioskAddonPrice < 0) {
+      showToast('יש להזין מחירי תוספים תקינים.');
+      return;
+    }
+    try {
+      setSavingAddons(true);
+      const res = await axiosClient.put('/admin/settings', { waitingRoomAddonPrice, kioskAddonPrice });
+      showToast(res.data?.message || 'מחירי התוספים נשמרו.');
+    } catch (err: any) {
+      showToast(err.response?.data?.error || 'שמירת מחירי התוספים נכשלה.');
+    } finally {
+      setSavingAddons(false);
     }
   };
 
@@ -210,6 +234,27 @@ const AdminBilling: React.FC = () => {
             <div className="flex justify-end">
               <button type="submit" disabled={savingPrices} className="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-black rounded-xl cursor-pointer">
                 {savingPrices ? 'שומר...' : 'שמירת תעריפי סליקה'}
+              </button>
+            </div>
+          </form>
+          <form onSubmit={handleSaveAddonPrices} className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs space-y-4">
+            <div>
+              <h2 className="text-base font-black text-gray-900">מחירי תוספים חודשיים</h2>
+              <p className="text-xs text-gray-500 mt-1">בעל העסק מפעיל כל תוסף בנפרד. המחיר מתווסף לסיכום המנוי שלו.</p>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-[11px] font-black text-gray-700 mb-1">מסך המתנה קולי (₪ לחודש)</label>
+                <input type="number" min={0} value={waitingRoomPrice} onChange={(e) => setWaitingRoomPrice(e.target.value)} className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black text-gray-900" />
+              </div>
+              <div>
+                <label className="block text-[11px] font-black text-gray-700 mb-1">עמדת כניסה (₪ לחודש)</label>
+                <input type="number" min={0} value={kioskPrice} onChange={(e) => setKioskPrice(e.target.value)} className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black text-gray-900" />
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button type="submit" disabled={savingAddons} className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl cursor-pointer">
+                {savingAddons ? 'שומר...' : 'שמירת מחירי תוספים'}
               </button>
             </div>
           </form>

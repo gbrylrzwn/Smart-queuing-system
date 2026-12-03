@@ -922,7 +922,8 @@ export class AppointmentController {
             select: {
               name: true,
               address: true,
-              imageUrl: true
+              imageUrl: true,
+              hasWaitingRoomAddon: true,
             }
           },
           service: {
@@ -1710,6 +1711,117 @@ export class AppointmentController {
         res.status(409).json({ error: 'השעה נתפסה הרגע על ידי לקוח אחר. אנא בחר שעה אחרת.' });
         return;
       }
+      next(error);
+    }
+  }
+
+  /**
+   * סטטוס קריאה ומספר תור בלבד, לרענון שקט של מסך הלקוח.
+   * GET /api/appointments/my-live
+   */
+  public static async getClientLiveStatus(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const clientId = Number((req as any).user?.userId || (req as any).user?.id);
+      if (!clientId || Number.isNaN(clientId)) {
+        res.status(401).json({ error: 'משתמש לא מורשה במערכת.' });
+        return;
+      }
+
+      const appointments = await prisma.appointment.findMany({
+        where: {
+          clientId,
+          status: { in: ['CONFIRMED', 'PENDING'] },
+        },
+        select: {
+          id: true,
+          calledAt: true,
+          queueTicketNumber: true,
+          business: { select: { hasWaitingRoomAddon: true } },
+        },
+      });
+
+      res.status(200).json({
+        updates: appointments.map((appointment) => ({
+          id: appointment.id,
+          calledAt: appointment.calledAt,
+          queueTicketNumber: appointment.queueTicketNumber,
+          hasWaitingRoomAddon: Boolean(appointment.business?.hasWaitingRoomAddon),
+        })),
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * קריאה מיידית ללקוח לעמדת השירות. לא חוסם את שאר היומן.
+   * PUT /api/appointments/:id/call
+   */
+  public static async callClient(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = Number((req as any).user?.userId || (req as any).user?.id);
+      const role = String((req as any).user?.role || '');
+      const appointmentId = Number(req.params.id);
+      if (!userId || Number.isNaN(appointmentId)) {
+        res.status(400).json({ error: 'בקשה לא תקינה.' });
+        return;
+      }
+
+      const appointment = await prisma.appointment.findUnique({
+        where: { id: appointmentId },
+        include: {
+          business: { select: { id: true, ownerId: true, hasWaitingRoomAddon: true } },
+        },
+      });
+      if (!appointment) {
+        res.status(404).json({ error: 'התור לא נמצא.' });
+        return;
+      }
+      if (!appointment.business?.hasWaitingRoomAddon) {
+        res.status(403).json({ error: 'מסך ההמתנה אינו פעיל לעסק זה.' });
+        return;
+      }
+      if (appointment.status === 'CANCELED' || appointment.status === 'PAID') {
+        res.status(409).json({ error: 'אי אפשר לקרוא לתור שכבר הסתיים או בוטל.' });
+        return;
+      }
+
+      if (role === 'BUSINESS_OWNER') {
+        if (appointment.business.ownerId !== userId) {
+          res.status(403).json({ error: 'אין הרשאה לקרוא לתור זה.' });
+          return;
+        }
+      } else if (role === 'STAFF') {
+        const staffProfile = await prisma.staff.findUnique({ where: { userId } });
+        if (!staffProfile || staffProfile.businessId !== appointment.businessId) {
+          res.status(403).json({ error: 'אין הרשאה לקרוא לתור זה.' });
+          return;
+        }
+      } else {
+        res.status(403).json({ error: 'אין הרשאה לקרוא לתור זה.' });
+        return;
+      }
+
+      const dayKey = QueueService.jerusalemDateKey(new Date(appointment.date));
+      const parts = QueueService.parseIsoDate(dayKey) || QueueService.parseIsoDate(QueueService.jerusalemTodayKey());
+      let queueTicketNumber = appointment.queueTicketNumber;
+      if (!queueTicketNumber && parts) {
+        queueTicketNumber = await QueueService.nextDailyTicket(prisma, appointment.businessId, parts.year, parts.month, parts.day);
+      }
+
+      const updated = await prisma.appointment.update({
+        where: { id: appointment.id },
+        data: {
+          calledAt: new Date(),
+          ...(queueTicketNumber ? { queueTicketNumber } : {}),
+        },
+      });
+
+      res.status(200).json({
+        message: 'הלקוח נקרא לעמדת השירות.',
+        appointment: updated,
+      });
+    } catch (error) {
       next(error);
     }
   }

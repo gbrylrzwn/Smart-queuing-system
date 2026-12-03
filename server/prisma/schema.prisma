@@ -92,6 +92,8 @@ model Business {
   waitlistCutoffMinutes Int               @default(60) // דקות לפני התור שבהן רשימת המתנה שלא שובצה פוקעת
   googleRefreshToken   String?
   monthlyFee           Float             @default(99) // תעריף מנוי חודשי בש"ח (ברירת מחדל 99 ₪)
+  hasWaitingRoomAddon  Boolean           @default(false) // תוסף מסך המתנה הקולי
+  hasKioskAddon        Boolean           @default(false) // תוסף עמדת הכניסה
   clearingApiKey       String? // מפתח סליקה אישי של Meshulam / Grow, אם בעל העסק חיבר סליקה משלו
   clearingPageCode     String? // קוד עמוד הסליקה האישי
   clearingSandbox      Boolean           @default(true) // בדיקות מול סביבת ה-sandbox של הסליקה
@@ -170,8 +172,8 @@ clientPackages  ClientPackage[]
 // טבלת התורים במערכת - מעודכן עם שיוך לאיש צוות
 model Appointment {
   id              Int               @id @default(autoincrement())
-  clientId        Int
-  client          User              @relation(name: "ClientAppointments", fields: [clientId], references: [id])
+  clientId        Int?
+  client          User?             @relation(name: "ClientAppointments", fields: [clientId], references: [id])
   businessId      Int
   business        Business          @relation(fields: [businessId], references: [id], onDelete: Cascade)
   serviceId       Int
@@ -188,8 +190,12 @@ model Appointment {
   reminder24hSent Boolean           @default(false)
   reminder2hSent  Boolean           @default(false)
   clientConfirmed Boolean           @default(false)
-  confirmToken    String?           @unique @default(uuid())
-  review          Review?
+  confirmToken      String?           @unique @default(uuid())
+  queueTicketNumber Int?
+  calledAt          DateTime?
+  isWalkIn          Boolean           @default(false)
+  walkInName        String?
+  review            Review?
   clientPackageId Int?
 clientPackage   ClientPackage?    @relation(fields: [clientPackageId], references: [id], onDelete: SetNull)
 
@@ -260,6 +266,8 @@ model SystemSettings {
   defaultTrialDays      Int      @default(14)
   ownGatewayMonthlyPrice     Float @default(99) // תעריף כשבעל העסק מחבר סליקה משלו
   managedGatewayMonthlyPrice Float @default(149) // תעריף כשהסליקה מנוהלת על ידי הפלטפורמה
+  waitingRoomAddonPrice      Float @default(49) // תוסף מסך המתנה הקולי, ₪ לחודש
+  kioskAddonPrice            Float @default(39) // תוסף עמדת הכניסה, ₪ לחודש
   updatedAt             DateTime @updatedAt
 }
 

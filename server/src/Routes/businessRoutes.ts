@@ -62,6 +62,13 @@ router.put(
   BusinessController.updateClearingCredentials
 );
 
+router.put(
+  '/addons',
+  authMiddleware,
+  roleMiddleware(['BUSINESS_OWNER']),
+  BusinessController.updateAddons
+);
+
 router.delete(
   '/delete-my-business',
   authMiddleware,

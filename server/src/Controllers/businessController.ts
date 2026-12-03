@@ -169,7 +169,15 @@ export class BusinessController {
         return;
       }
 
-      res.status(200).json({ business: businessProfile, hasBusiness: true });
+      const settings = await prisma.systemSettings.findUnique({ where: { id: 1 } });
+      res.status(200).json({
+        business: businessProfile,
+        hasBusiness: true,
+        addonPrices: {
+          waitingRoomAddonPrice: settings?.waitingRoomAddonPrice ?? 49,
+          kioskAddonPrice: settings?.kioskAddonPrice ?? 39,
+        },
+      });
     } catch (error) {
       next(error);
     }
@@ -1191,6 +1199,7 @@ export class BusinessController {
 
     const reasonLine = reason ? ` סיבת הסגירה: ${reason}.` : '';
     for (const appointment of affected) {
+      if (!appointment.clientId) continue;
       const dateLabel = QueueService.formatJerusalemDotted(new Date(appointment.date));
       const serviceName = appointment.service?.name || 'טיפול';
       await NotificationService.notifyUser({
@@ -1594,6 +1603,60 @@ export class BusinessController {
           tier: ownClearing ? 'OWN' : 'MANAGED',
           feeSource: updated.feeSource,
           ...pricing,
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * הפעלה או כיבוי של תוסף בודד בלי לטעון מחדש את כל המנוי.
+   * PUT /api/business/addons
+   */
+  public static async updateAddons(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
+      if (!ownerId || isNaN(ownerId)) {
+        res.status(401).json({ error: 'יש להתחבר כדי לעדכן תוספים.' });
+        return;
+      }
+
+      const business = await prisma.business.findFirst({ where: { ownerId } });
+      if (!business) {
+        res.status(404).json({ error: 'לא נמצא עסק משויך לחשבון.' });
+        return;
+      }
+
+      const data: { hasWaitingRoomAddon?: boolean; hasKioskAddon?: boolean } = {};
+      if (typeof req.body?.hasWaitingRoomAddon === 'boolean') {
+        data.hasWaitingRoomAddon = req.body.hasWaitingRoomAddon;
+      }
+      if (typeof req.body?.hasKioskAddon === 'boolean') {
+        data.hasKioskAddon = req.body.hasKioskAddon;
+      }
+      if (Object.keys(data).length === 0) {
+        res.status(400).json({ error: 'לא נבחר תוסף לעדכון.' });
+        return;
+      }
+
+      const updated = await prisma.business.update({
+        where: { id: business.id },
+        data,
+      });
+      const settings = await prisma.systemSettings.findUnique({ where: { id: 1 } });
+
+      res.status(200).json({
+        message: 'התוסף עודכן.',
+        business: {
+          id: updated.id,
+          hasWaitingRoomAddon: updated.hasWaitingRoomAddon,
+          hasKioskAddon: updated.hasKioskAddon,
+          monthlyFee: updated.monthlyFee,
+        },
+        addonPrices: {
+          waitingRoomAddonPrice: settings?.waitingRoomAddonPrice ?? 49,
+          kioskAddonPrice: settings?.kioskAddonPrice ?? 39,
         },
       });
     } catch (error) {

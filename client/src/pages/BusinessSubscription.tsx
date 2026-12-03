@@ -17,6 +17,8 @@ const BusinessSubscription: React.FC = () => {
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
   const [savingClearing, setSavingClearing] = useState(false);
+  const [addonSaving, setAddonSaving] = useState<string | null>(null);
+  const [addonPrices, setAddonPrices] = useState({ waitingRoomAddonPrice: 49, kioskAddonPrice: 39 });
   const [clearing, setClearing] = useState({
     clearingApiKey: '',
     clearingPageCode: '',
@@ -33,6 +35,11 @@ const BusinessSubscription: React.FC = () => {
     ])
       .then(([businessRes, clearingRes]) => {
         setBusiness(businessRes.data?.business || null);
+        const prices = businessRes.data?.addonPrices || {};
+        setAddonPrices({
+          waitingRoomAddonPrice: Number(prices.waitingRoomAddonPrice ?? 49),
+          kioskAddonPrice: Number(prices.kioskAddonPrice ?? 39),
+        });
         const data = clearingRes.data || {};
         setClearing({
           clearingApiKey: data.clearingApiKey || '',
@@ -57,6 +64,34 @@ const BusinessSubscription: React.FC = () => {
 
   const hasOwnDraft = Boolean(clearing.clearingApiKey.trim() && clearing.clearingPageCode.trim());
   const livePrice = hasOwnDraft ? clearing.ownGatewayMonthlyPrice : clearing.managedGatewayMonthlyPrice;
+  const waitingOn = Boolean(business?.hasWaitingRoomAddon);
+  const kioskOn = Boolean(business?.hasKioskAddon);
+  const addonSum = (waitingOn ? addonPrices.waitingRoomAddonPrice : 0) + (kioskOn ? addonPrices.kioskAddonPrice : 0);
+  const monthlyTotal = livePrice + addonSum;
+
+  const toggleAddon = async (key: 'hasWaitingRoomAddon' | 'hasKioskAddon', next: boolean) => {
+    const previous = Boolean(business?.[key]);
+    setBusiness((current: any) => (current ? { ...current, [key]: next } : current));
+    try {
+      setAddonSaving(key);
+      const res = await axiosClient.put('/business/addons', { [key]: next });
+      const saved = res.data?.business;
+      if (saved) {
+        setBusiness((current: any) => (current ? { ...current, hasWaitingRoomAddon: Boolean(saved.hasWaitingRoomAddon), hasKioskAddon: Boolean(saved.hasKioskAddon) } : current));
+      }
+      if (res.data?.addonPrices) {
+        setAddonPrices({
+          waitingRoomAddonPrice: Number(res.data.addonPrices.waitingRoomAddonPrice ?? 49),
+          kioskAddonPrice: Number(res.data.addonPrices.kioskAddonPrice ?? 39),
+        });
+      }
+    } catch (err: any) {
+      setBusiness((current: any) => (current ? { ...current, [key]: previous } : current));
+      showToast(err.response?.data?.error || 'לא הצלחנו לעדכן את התוסף.');
+    } finally {
+      setAddonSaving(null);
+    }
+  };
 
   const saveClearing = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -155,6 +190,62 @@ const BusinessSubscription: React.FC = () => {
                   <p className="text-[11px] text-gray-500">
                     {business.subscriptionStatus === 'ACTIVE' ? 'המנוי פעיל' : 'לפי התאריך השמור במערכת'}
                   </p>
+                </div>
+              </div>
+              <div className="rounded-2xl bg-slate-900 text-white p-4 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[11px] font-bold text-slate-300">סה״כ מנוי חודשי</p>
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    בסיס ₪{livePrice}{addonSum > 0 ? ` + תוספים ₪${addonSum}` : ''}
+                  </p>
+                </div>
+                <p className="text-2xl font-black">₪{monthlyTotal}</p>
+              </div>
+            </section>
+
+            <section className="bg-white rounded-3xl border border-gray-100 shadow-sm p-6 space-y-4">
+              <div>
+                <h2 className="text-base font-black text-gray-900">תוספים לעסקים גדולים</h2>
+                <p className="text-xs text-gray-500 mt-1">כל תוסף מופעל בנפרד. עסק שלא הפעיל תוסף לא יראה אותו בשאר המסכים.</p>
+              </div>
+              <div className="space-y-3">
+                <div className="rounded-2xl border border-gray-100 p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-black text-gray-900">מסך המתנה קולי</p>
+                    <p className="text-[11px] text-gray-500 mt-1">₪{addonPrices.waitingRoomAddonPrice} לחודש • קריאה למסך ולטלפון של הלקוח</p>
+                    {waitingOn && business?.id && (
+                      <a href={`/waiting-room/${business.id}`} target="_blank" rel="noreferrer" className="inline-block mt-2 text-[11px] font-black text-emerald-700">
+                        פתיחת מסך ההמתנה
+                      </a>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleAddon('hasWaitingRoomAddon', !waitingOn)}
+                    disabled={addonSaving === 'hasWaitingRoomAddon'}
+                    className={`px-4 py-2 rounded-xl text-xs font-black cursor-pointer ${waitingOn ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-700'}`}
+                  >
+                    {addonSaving === 'hasWaitingRoomAddon' ? 'מעדכן...' : waitingOn ? 'פעיל' : 'כבוי'}
+                  </button>
+                </div>
+                <div className="rounded-2xl border border-gray-100 p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-black text-gray-900">עמדת כניסה</p>
+                    <p className="text-[11px] text-gray-500 mt-1">₪{addonPrices.kioskAddonPrice} לחודש • מספר תור מיידי לאורחים</p>
+                    {kioskOn && business?.id && (
+                      <a href={`/kiosk/${business.id}`} target="_blank" rel="noreferrer" className="inline-block mt-2 text-[11px] font-black text-emerald-700">
+                        פתיחת עמדת הכניסה
+                      </a>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleAddon('hasKioskAddon', !kioskOn)}
+                    disabled={addonSaving === 'hasKioskAddon'}
+                    className={`px-4 py-2 rounded-xl text-xs font-black cursor-pointer ${kioskOn ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-700'}`}
+                  >
+                    {addonSaving === 'hasKioskAddon' ? 'מעדכן...' : kioskOn ? 'פעיל' : 'כבוי'}
+                  </button>
                 </div>
               </div>
             </section>

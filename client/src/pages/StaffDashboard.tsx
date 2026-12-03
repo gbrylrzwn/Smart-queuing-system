@@ -3,6 +3,7 @@ import axiosClient from '../api/axiosClient';
 import Navbar from '../components/layout/Navbar';
 import { hebrewDayInfo, hebrewMonthHeading, loadCalendarSystem, saveCalendarSystem, CalendarSystem } from '../utils/hebrewCalendar';
 import { showToast } from '../components/common/GlobalAlertModal';
+import { isLiveEntryWindow, useJerusalemClock } from '../utils/liveSlot';
 
 const DAY_LABELS = ['יום ראשון', 'יום שני', 'יום שלישי', 'יום רביעי', 'יום חמישי', 'יום שישי', 'שבת'];
 const SCHEDULE_DAY_NAMES = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
@@ -139,6 +140,8 @@ const StaffDashboard: React.FC = () => {
   const [staffHours, setStaffHours] = useState<any[]>([]);
   const [staffBreaks, setStaffBreaks] = useState<any[]>([]);
   const [savingSchedule, setSavingSchedule] = useState<boolean>(false);
+  const [callingId, setCallingId] = useState<number | null>(null);
+  const slotNow = useJerusalemClock(15000);
 
   const loadDashboard = async () => {
     try {
@@ -178,9 +181,49 @@ const StaffDashboard: React.FC = () => {
     }
   };
 
+  const refreshAppointmentsQuietly = async () => {
+    try {
+      const res = await axiosClient.get('/staff/my-dashboard');
+      const nextAppointments = res.data.appointments || [];
+      setAppointments(nextAppointments);
+      setSelectedAppointment((current: any) => {
+        if (!current) return null;
+        return nextAppointments.find((app: any) => app.id === current.id) || current;
+      });
+      if (res.data.staff?.business) {
+        setStaff((current: any) => current ? { ...current, business: { ...current.business, ...res.data.staff.business } } : current);
+      }
+    } catch {
+      // רענון שקט של התורים בלי לאפס את טופס המשמרות
+    }
+  };
+
+  const callStaffClient = async (app: any) => {
+    try {
+      setCallingId(app.id);
+      const res = await axiosClient.put(`/appointments/${app.id}/call`);
+      const updated = res.data?.appointment || {};
+      setAppointments((prev) => prev.map((item) => item.id === app.id ? { ...item, ...updated } : item));
+      setSelectedAppointment((current: any) => current?.id === app.id ? { ...current, ...updated } : current);
+      showToast('הלקוח נקרא לעמדת השירות.');
+    } catch (err: any) {
+      showToast(err.response?.data?.error || 'לא הצלחנו לקרוא ללקוח.');
+    } finally {
+      setCallingId(null);
+    }
+  };
+
   useEffect(() => {
     loadDashboard();
   }, []);
+
+  useEffect(() => {
+    if (!staff?.business?.hasWaitingRoomAddon && !staff?.business?.hasKioskAddon) return;
+    const timerId = window.setInterval(() => {
+      refreshAppointmentsQuietly();
+    }, 3000);
+    return () => window.clearInterval(timerId);
+  }, [staff?.business?.hasWaitingRoomAddon, staff?.business?.hasKioskAddon]);
 
   const handleSaveSchedule = async () => {
     const openDays = new Set(staffHours.filter((hours) => hours.isOpen).map((hours) => hours.day));
@@ -253,6 +296,16 @@ const StaffDashboard: React.FC = () => {
               <p className="text-xs text-slate-500 mt-0.5">
                 היומן מציג רק את התורים, פרטי הלקוחות והמשמרות שלך.
               </p>
+              {(staff.business?.hasWaitingRoomAddon || staff.business?.hasKioskAddon) && (
+                <div className="flex flex-wrap gap-2 mt-3">
+                  {staff.business?.hasWaitingRoomAddon && (
+                    <a href={`/waiting-room/${staff.business.id}`} target="_blank" rel="noreferrer" className="px-3 py-2 bg-emerald-600 text-white text-[11px] font-black rounded-xl">מסך המתנה</a>
+                  )}
+                  {staff.business?.hasKioskAddon && (
+                    <a href={`/kiosk/${staff.business.id}`} target="_blank" rel="noreferrer" className="px-3 py-2 bg-slate-900 text-white text-[11px] font-black rounded-xl">עמדת כניסה</a>
+                  )}
+                </div>
+              )}
             </div>
 
             <section className="bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-4">
@@ -310,21 +363,42 @@ const StaffDashboard: React.FC = () => {
                 ) : dayAppointments.map((app) => {
                   const isCanceled = app.status === 'CANCELED';
                   const isCompleted = app.status === 'COMPLETED' || app.status === 'PAID';
+                  const isLiveNow = isLiveEntryWindow(app, slotNow);
+                  const showTicket = Boolean((staff?.business?.hasWaitingRoomAddon || staff?.business?.hasKioskAddon) && app.queueTicketNumber);
                   return (
-                    <button
+                    <div
                       key={app.id}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       onClick={() => setSelectedAppointment(app)}
-                      className={`w-full text-right p-4 rounded-2xl border cursor-pointer ${selectedAppointment?.id === app.id ? 'border-indigo-400 bg-indigo-50/60' : isCanceled ? 'border-red-100 bg-red-50/40' : 'border-slate-200 bg-slate-50/70'}`}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') setSelectedAppointment(app);
+                      }}
+                      className={`w-full text-right p-4 rounded-2xl border cursor-pointer ${isLiveNow ? 'border-emerald-400 bg-emerald-50 ring-2 ring-emerald-300 shadow-lg shadow-emerald-200' : selectedAppointment?.id === app.id ? 'border-indigo-400 bg-indigo-50/60' : isCanceled ? 'border-red-100 bg-red-50/40' : 'border-slate-200 bg-slate-50/70'}`}
                     >
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="px-2.5 py-1 bg-indigo-600 text-white text-xs font-black rounded-lg">{displayClock(app.startTime)} - {displayClock(app.endTime)}</span>
-                        <span className="text-sm font-black text-slate-900">{app.client?.name || 'לקוח/ה'}</span>
+                        <span className="text-sm font-black text-slate-900">{app.client?.name || app.walkInName || 'לקוח/ה'}</span>
+                        {isLiveNow && <span className="px-2 py-0.5 text-[10px] font-black rounded-full bg-emerald-500 text-white animate-pulse">הגיע זמן התור כעת!</span>}
+                        {showTicket && <span className="px-2 py-0.5 text-[10px] font-black rounded-full bg-slate-900 text-white">מס׳ {app.queueTicketNumber}</span>}
                       </div>
-                      <p className="text-xs text-slate-600 font-bold mt-1">{app.service?.name} • {app.client?.phone || 'ללא טלפון'}</p>
+                      <p className="text-xs text-slate-600 font-bold mt-1">{app.service?.name} • {app.client?.phone || (app.isWalkIn ? 'אורח מהעמדה' : 'ללא טלפון')}</p>
                       {isCompleted && <span className="text-[11px] font-black text-emerald-700">הטיפול הושלם</span>}
                       {isCanceled && <span className="text-[11px] font-black text-red-600">בוטל</span>}
-                    </button>
+                      {staff?.business?.hasWaitingRoomAddon && !isCanceled && !isCompleted && (
+                        <button
+                          type="button"
+                          disabled={callingId === app.id}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            callStaffClient(app);
+                          }}
+                          className="mt-2 px-3 py-1.5 bg-emerald-600 text-white text-[11px] font-black rounded-xl cursor-pointer disabled:opacity-60"
+                        >
+                          {callingId === app.id ? 'קורא...' : 'קרא ללקוח'}
+                        </button>
+                      )}
+                    </div>
                   );
                 })}
               </div>

@@ -279,6 +279,7 @@ export class QueueService {
       where: {
         businessId,
         date: window,
+        isWalkIn: false,
         NOT: { status: 'CANCELED' },
         ...(staffId ? { OR: [{ staffId }, { staffId: null }] } : {}),
       },
@@ -533,6 +534,48 @@ export class QueueService {
   /**
    * דקות מתחילת היום. כש-asEnd פעיל, 00:00 ו-24:00 הם חצות של סוף היום (1440) ולא תחילת היום.
    */
+  /** המספר היומי הבא לעסק. היום מתחיל ב-101. */
+  public static async nextDailyTicket(
+    db: any,
+    businessId: number,
+    year: number,
+    month: number,
+    day: number
+  ): Promise<number> {
+    const window = QueueService.jerusalemQueryWindow(year, month, day);
+    const rows: Array<{ date: Date; queueTicketNumber: number | null }> = await db.appointment.findMany({
+      where: {
+        businessId,
+        date: window,
+        queueTicketNumber: { not: null },
+      },
+      select: { date: true, queueTicketNumber: true },
+    });
+    const todays = QueueService.onJerusalemDay(rows, year, month, day);
+    const highest = todays.reduce((max, row) => Math.max(max, Number(row.queueTicketNumber) || 0), 100);
+    return highest + 1;
+  }
+
+  public static jerusalemClock(now: Date = new Date()): { key: string; hour: number; minute: number } {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Jerusalem',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(now);
+    const pick = (type: string) => parts.find((part) => part.type === type)?.value || '';
+    let hour = Number(pick('hour'));
+    if (hour === 24) hour = 0;
+    return {
+      key: `${pick('year')}-${pick('month')}-${pick('day')}`,
+      hour,
+      minute: Number(pick('minute')),
+    };
+  }
+
   public static clockToMinutes(timeStr: string, asEnd = false): number {
     const cleaned = String(timeStr || '').trim().replace(/[\u200e\u200f]/g, '');
     const match = cleaned.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
@@ -711,6 +754,8 @@ export class QueueService {
              validatedPackageId = pkg.id;
            }
      
+           const queueTicketNumber = await QueueService.nextDailyTicket(tx, businessId, year, month, day);
+
            return await tx.appointment.create({
              data: {
                clientId: userId,
@@ -724,6 +769,7 @@ export class QueueService {
                endTime: endTimeStr,
                status: 'CONFIRMED',
                confirmToken: crypto.randomUUID(),
+               queueTicketNumber,
              },
              include: {
                business: true,
