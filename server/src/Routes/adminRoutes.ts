@@ -7,6 +7,10 @@ const router = Router();
 
 router.get('/overview', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.getSystemOverview);
 router.put('/businesses/:id/subscription', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.updateBusinessSubscription);
+router.put('/businesses/:id', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.updateBusinessDetails);
+router.get('/businesses/:id/packages', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.getBusinessPackages);
+router.put('/packages/:id', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.updatePackageStatus);
+router.put('/support/read', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.markSupportRead);
 router.get('/financial-report', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.getFinancialReport);
 router.get('/settings', AdminController.getSystemSettings);
 

@@ -622,6 +622,10 @@ const Navbar: React.FC = () => {
                                             }}
                                             className="w-full text-right px-4 py-3 text-sm font-bold text-amber-800 bg-amber-50/70 hover:bg-amber-100/70 rounded-xl transition-all flex items-center gap-3 group cursor-pointer"
                                         >
+                                            <svg className="w-4 h-4 text-amber-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                                <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5l3.2-8.2L10 12l2-7 2 7 3.8-3.7L21 16.5" />
+                                                <path strokeLinecap="round" d="M4 19.5h16" />
+                                            </svg>
                                             <span>מנוי, מכסות ותמיכה</span>
                                         </button>
 

@@ -48,6 +48,20 @@ router.post(
   BusinessController.contactPlatformAdmin
 );
 
+router.get(
+  '/clearing-settings',
+  authMiddleware,
+  roleMiddleware(['BUSINESS_OWNER']),
+  BusinessController.getClearingSettings
+);
+
+router.put(
+  '/clearing-credentials',
+  authMiddleware,
+  roleMiddleware(['BUSINESS_OWNER']),
+  BusinessController.updateClearingCredentials
+);
+
 router.delete(
   '/delete-my-business',
   authMiddleware,

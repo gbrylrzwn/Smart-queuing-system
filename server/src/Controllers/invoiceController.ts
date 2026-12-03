@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import prisma from '../Config/db';
+import { createClearingPaymentLink } from '../Services/paymentGatewayService';
 
 const VAT_RATE = 0.18;
 
@@ -161,11 +162,39 @@ export class InvoiceController {
         });
       });
 
-      const securedInvoice = enrichInvoiceSecurity(created);
+      const wantsPaymentLink = req.body.requestPaymentLink === true || String(paymentMethod).includes('אשראי');
+      let invoiceRecord = created;
+      let paymentLink: any = null;
+      if (wantsPaymentLink) {
+        paymentLink = await createClearingPaymentLink(business, {
+          invoiceId: created.id,
+          amount: Number(created.amount),
+          description: `${serviceName} — ${clientName}`,
+          clientName,
+          clientPhone,
+          clientEmail,
+        });
+        invoiceRecord = await prisma.invoice.update({
+          where: { id: created.id },
+          data: {
+            paymentUrl: paymentLink.paymentUrl,
+            paymentStatus: paymentLink.paymentStatus,
+            gatewayProcessId: paymentLink.gatewayProcessId,
+            gatewayReference: paymentLink.gatewayReference,
+            clearingMode: paymentLink.clearingMode,
+          },
+        });
+      }
+
+      const securedInvoice = enrichInvoiceSecurity(invoiceRecord);
 
       res.status(201).json({
-        message: `אישור תשלום / מסמך עסקה מספר ${securedInvoice.invoiceNumber} הופק ונחתם בהצלחה!`,
+        message: paymentLink
+          ? `המסמך ${securedInvoice.invoiceNumber} הופק וקישור התשלום מוכן.`
+          : `אישור תשלום / מסמך עסקה מספר ${securedInvoice.invoiceNumber} הופק ונחתם בהצלחה!`,
         invoice: securedInvoice,
+        paymentUrl: paymentLink?.paymentUrl || null,
+        clearingMode: paymentLink?.clearingMode || null,
       });
     } catch (error: any) {
       if (error?.message === 'FORBIDDEN_APPOINTMENT') {
@@ -177,6 +206,116 @@ export class InvoiceController {
         res.status(409).json({ error: `כבר הופק מסמך (${existingNum}) עבור תור זה.` });
         return;
       }
+      next(error);
+    }
+  }
+
+  public static async createPaymentLink(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const business = await getOwnerBusiness(req);
+      if (!business) {
+        res.status(404).json({ error: 'לא נמצא עסק המשויך לחשבון זה.' });
+        return;
+      }
+
+      const invoiceId = Number(req.params.id);
+      const invoice = await prisma.invoice.findFirst({ where: { id: invoiceId, businessId: business.id } });
+      if (!invoice) {
+        res.status(404).json({ error: 'המסמך לא נמצא.' });
+        return;
+      }
+
+      const paymentLink = await createClearingPaymentLink(business, {
+        invoiceId: invoice.id,
+        amount: Number(invoice.amount),
+        description: `${invoice.serviceName} — ${invoice.clientName}`,
+        clientName: invoice.clientName,
+        clientPhone: invoice.clientPhone,
+        clientEmail: invoice.clientEmail,
+      });
+      const updated = await prisma.invoice.update({
+        where: { id: invoice.id },
+        data: {
+          paymentUrl: paymentLink.paymentUrl,
+          paymentStatus: paymentLink.paymentStatus,
+          gatewayProcessId: paymentLink.gatewayProcessId,
+          gatewayReference: paymentLink.gatewayReference,
+          clearingMode: paymentLink.clearingMode,
+        },
+      });
+
+      res.status(200).json({
+        message: 'קישור התשלום נוצר.',
+        invoice: enrichInvoiceSecurity(updated),
+        paymentUrl: paymentLink.paymentUrl,
+        clearingMode: paymentLink.clearingMode,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async confirmSandboxPayment(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const business = await getOwnerBusiness(req);
+      if (!business) {
+        res.status(404).json({ error: 'לא נמצא עסק המשויך לחשבון זה.' });
+        return;
+      }
+
+      const invoiceId = Number(req.params.id);
+      const invoice = await prisma.invoice.findFirst({ where: { id: invoiceId, businessId: business.id } });
+      if (!invoice) {
+        res.status(404).json({ error: 'המסמך לא נמצא.' });
+        return;
+      }
+      if (invoice.clearingMode !== 'SANDBOX') {
+        res.status(400).json({ error: 'אישור בדיקה זמין רק לקישור סליקה במצב sandbox.' });
+        return;
+      }
+      const token = String(req.body?.token || '');
+      if (!invoice.gatewayReference || token !== invoice.gatewayReference) {
+        res.status(403).json({ error: 'אסימון הבדיקה אינו תואם לקישור התשלום.' });
+        return;
+      }
+
+      const updated = await prisma.invoice.update({
+        where: { id: invoice.id },
+        data: { paymentStatus: 'PAID', paymentMethod: invoice.paymentMethod || 'אשראי (Meshulam / Grow) — בדיקה' },
+      });
+      res.status(200).json({
+        message: 'תשלום הבדיקה אושר והקבלה עודכנה.',
+        invoice: enrichInvoiceSecurity(updated),
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async gatewayNotify(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const body = req.body || {};
+      const data = body.data || {};
+      const processId = String(body.processId || data.processId || body['data[processId]'] || '');
+      const statusCode = String(body.statusCode || data.statusCode || body.status || data.status || '');
+      if (!processId) {
+        res.status(400).json({ error: 'חסר מזהה עסקה.' });
+        return;
+      }
+
+      const invoice = await prisma.invoice.findFirst({ where: { gatewayProcessId: processId } });
+      if (!invoice) {
+        res.status(404).json({ error: 'לא נמצא מסמך לעסקה זו.' });
+        return;
+      }
+
+      const paid = statusCode === '2' || statusCode === '1' || statusCode.toLowerCase() === 'paid';
+      await prisma.invoice.update({
+        where: { id: invoice.id },
+        data: { paymentStatus: paid ? 'PAID' : 'FAILED' },
+      });
+      res.status(200).json({ ok: true });
+    } catch (error) {
       next(error);
     }
   }

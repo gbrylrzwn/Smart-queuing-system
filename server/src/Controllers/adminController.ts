@@ -1,5 +1,16 @@
 import { Request, Response, NextFunction } from 'express';
 import prisma from '../Config/db';
+import { syncTierPrices } from '../Services/paymentGatewayService';
+
+const BUSINESS_CATEGORIES = ['HAIR_SALON', 'CLINIC', 'BEAUTY_SALON', 'SPA', 'FITNESS_STUDIO'];
+
+const withoutClearingSecrets = (business: any) => {
+  const { clearingApiKey, clearingPageCode, ...rest } = business;
+  return {
+    ...rest,
+    clearingConfigured: Boolean(clearingApiKey && clearingPageCode),
+  };
+};
 
 const SMS_UNIT_COST = 0.12; // עלות ממוצעת של הודעת תזכורת יוצאת בש"ח (ניתן להתאים לפי הספק)
 
@@ -43,16 +54,17 @@ export class AdminController {
         })
       ]);
 
+      const safeBusinesses = businesses.map(withoutClearingSecrets);
       res.status(200).json({
         stats: {
-          totalBusinesses: businesses.length,
-          activeBusinesses: businesses.filter(b => b.subscriptionStatus === 'ACTIVE').length,
-          trialBusinesses: businesses.filter(b => b.subscriptionStatus === 'TRIAL').length,
-          suspendedBusinesses: businesses.filter(b => b.subscriptionStatus === 'SUSPENDED').length,
+          totalBusinesses: safeBusinesses.length,
+          activeBusinesses: safeBusinesses.filter(b => b.subscriptionStatus === 'ACTIVE').length,
+          trialBusinesses: safeBusinesses.filter(b => b.subscriptionStatus === 'TRIAL').length,
+          suspendedBusinesses: safeBusinesses.filter(b => b.subscriptionStatus === 'SUSPENDED').length,
           totalClients,
           totalAppointments
         },
-        businesses,
+        businesses: safeBusinesses,
         supportMessages
       });
     } catch (error) {
@@ -70,6 +82,14 @@ export class AdminController {
 
       const businessId = Number(req.params.id);
       const { subscriptionStatus, smsQuota, resetSmsCounter, monthlyFee, trialEndsAt } = req.body;
+      if (!businessId || Number.isNaN(businessId)) {
+        res.status(400).json({ error: 'מזהה עסק לא תקין.' });
+        return;
+      }
+      if (subscriptionStatus && !['ACTIVE', 'TRIAL', 'SUSPENDED'].includes(subscriptionStatus)) {
+        res.status(400).json({ error: 'סטטוס מנוי לא חוקי.' });
+        return;
+      }
 
       const dataToUpdate: any = {};
       if (subscriptionStatus) {
@@ -85,15 +105,28 @@ export class AdminController {
       }
       if (typeof smsQuota === 'number' && smsQuota >= 0) dataToUpdate.smsQuota = smsQuota;
       if (resetSmsCounter === true) dataToUpdate.smsUsedThisMonth = 0;
-      if (typeof monthlyFee === 'number' && monthlyFee >= 0) dataToUpdate.monthlyFee = monthlyFee;
-
+      if (typeof monthlyFee === 'number' && monthlyFee >= 0) {
+        dataToUpdate.monthlyFee = monthlyFee;
+        dataToUpdate.feeSource = 'ADMIN';
+      }
+      if (Object.keys(dataToUpdate).length === 0) {
+        res.status(400).json({ error: 'לא נשלחו שדות לעדכון.' });
+        return;
+      }
 
       const updated = await prisma.business.update({
         where: { id: businessId },
-        data: dataToUpdate
+        data: dataToUpdate,
+        include: {
+          owner: { select: { id: true, name: true, email: true, phone: true } },
+          _count: { select: { appointments: true, staff: true, services: true } },
+        },
       });
 
-      res.status(200).json({ message: 'הגדרות המנוי והתעריף עודכנו בהצלחה.', business: updated });
+      res.status(200).json({
+        message: 'הגדרות המנוי והתעריף עודכנו בהצלחה.',
+        business: withoutClearingSecrets(updated),
+      });
     } catch (error) {
       next(error);
     }
@@ -145,33 +178,52 @@ export class AdminController {
         (totalMonthlyRevenue - totalMonthlySmsCost).toFixed(2)
       );
 
-      // 2. פילוח לפי 6 החודשים האחרונים (לפי תאריך הצטרפות העסקים הפעילים וקיזוז עלויות הודעות)
       const now = new Date();
       const monthlyHistory = [];
       const monthNames = [
         'ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני',
         'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'
       ];
+      const monthKeys: string[] = [];
+      for (let i = 5; i >= 0; i--) {
+        const targetDate = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        monthKeys.push(`${targetDate.getFullYear()}-${String(targetDate.getMonth() + 1).padStart(2, '0')}`);
+      }
+      const historyStart = new Date(now.getFullYear(), now.getMonth() - 5, 1);
+      const [paidPayments, reminders] = await Promise.all([
+        prisma.platformPayment.findMany({
+          where: {
+            status: 'PAID',
+            OR: [{ billingMonth: { in: monthKeys } }, { createdAt: { gte: historyStart } }],
+          },
+          select: { amount: true, billingMonth: true, createdAt: true },
+        }),
+        prisma.notification.findMany({
+          where: { type: 'REMINDER', createdAt: { gte: historyStart } },
+          select: { createdAt: true },
+        }),
+      ]);
 
       for (let i = 5; i >= 0; i--) {
         const targetDate = new Date(now.getFullYear(), now.getMonth() - i, 1);
         const endOfMonth = new Date(now.getFullYear(), now.getMonth() - i + 1, 0, 23, 59, 59);
-        const isCurrentMonth = i === 0;
+        const monthKey = `${targetDate.getFullYear()}-${String(targetDate.getMonth() + 1).padStart(2, '0')}`;
 
         const activeInThatMonth = businesses.filter(
           (b) => b.subscriptionStatus === 'ACTIVE' && new Date(b.createdAt) <= endOfMonth
         );
-
         const monthRevenue = Number(
-          activeInThatMonth.reduce((sum, b) => sum + (b.monthlyFee ?? 99), 0).toFixed(2)
+          paidPayments
+            .filter((payment) => (payment.billingMonth || payment.createdAt.toISOString().slice(0, 7)) === monthKey)
+            .reduce((sum, payment) => sum + payment.amount, 0)
+            .toFixed(2)
         );
-        const monthSmsCost = isCurrentMonth
-          ? totalMonthlySmsCost
-          : Number((activeInThatMonth.length * 18 * SMS_UNIT_COST).toFixed(2));
+        const reminderCount = reminders.filter((row) => row.createdAt.toISOString().slice(0, 7) === monthKey).length;
+        const monthSmsCost = Number((reminderCount * SMS_UNIT_COST).toFixed(2));
         const monthNetProfit = Number((monthRevenue - monthSmsCost).toFixed(2));
 
         monthlyHistory.push({
-          monthKey: `${targetDate.getFullYear()}-${String(targetDate.getMonth() + 1).padStart(2, '0')}`,
+          monthKey,
           monthLabel: `${monthNames[targetDate.getMonth()]} ${targetDate.getFullYear()}`,
           activeCount: activeInThatMonth.length,
           revenue: monthRevenue,
@@ -253,6 +305,24 @@ export class AdminController {
             req.body.defaultTrialDays !== undefined && Number(req.body.defaultTrialDays) >= 1
               ? Number(req.body.defaultTrialDays)
               : (existing?.defaultTrialDays ?? 14);
+
+          const readPrice = (value: unknown, fallback: number) => {
+            const parsed = Number(value);
+            if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100000) return null;
+            return parsed;
+          };
+          const ownGatewayMonthlyPrice =
+            req.body.ownGatewayMonthlyPrice !== undefined
+              ? readPrice(req.body.ownGatewayMonthlyPrice, existing?.ownGatewayMonthlyPrice ?? 99)
+              : (existing?.ownGatewayMonthlyPrice ?? 99);
+          const managedGatewayMonthlyPrice =
+            req.body.managedGatewayMonthlyPrice !== undefined
+              ? readPrice(req.body.managedGatewayMonthlyPrice, existing?.managedGatewayMonthlyPrice ?? 149)
+              : (existing?.managedGatewayMonthlyPrice ?? 149);
+          if (ownGatewayMonthlyPrice === null || managedGatewayMonthlyPrice === null) {
+            res.status(400).json({ error: 'יש להזין תעריף חודשי תקין.' });
+            return;
+          }
     
           const settings = await prisma.systemSettings.upsert({
             where: { id: 1 },
@@ -262,6 +332,8 @@ export class AdminController {
               launchFreezeMode,
               defaultBusinessStatus,
               defaultTrialDays,
+              ownGatewayMonthlyPrice,
+              managedGatewayMonthlyPrice,
             },
             create: {
               id: 1,
@@ -270,12 +342,20 @@ export class AdminController {
               launchFreezeMode,
               defaultBusinessStatus,
               defaultTrialDays,
+              ownGatewayMonthlyPrice,
+              managedGatewayMonthlyPrice,
             },
           });
+
+          let syncedBusinesses = 0;
+          if (req.body.ownGatewayMonthlyPrice !== undefined || req.body.managedGatewayMonthlyPrice !== undefined) {
+            syncedBusinesses = await syncTierPrices({ ownGatewayMonthlyPrice, managedGatewayMonthlyPrice });
+          }
     
           res.status(200).json({
             message: 'הגדרות המערכת עודכנו בהצלחה.',
             settings,
+            syncedBusinesses,
           });
         } catch (error) {
           next(error);
@@ -408,6 +488,88 @@ export class AdminController {
         message: status === 'PAID' ? 'התשלום סומן כנפרע ומנוי העסק פעיל!' : 'סטטוס החיוב עודכן.',
         payment: updatedPayment,
       });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async updateBusinessDetails(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const businessId = Number(req.params.id);
+      const name = String(req.body?.name || '').trim();
+      const address = String(req.body?.address || '').trim();
+      const contactPhone = String(req.body?.contactPhone || '').trim() || null;
+      const category = String(req.body?.category || '');
+      if (!businessId || Number.isNaN(businessId) || !name || !address || !BUSINESS_CATEGORIES.includes(category)) {
+        res.status(400).json({ error: 'יש להזין שם, כתובת וקטגוריה תקינים.' });
+        return;
+      }
+
+      const updated = await prisma.business.update({
+        where: { id: businessId },
+        data: { name, address, contactPhone, category: category as any },
+        include: {
+          owner: { select: { id: true, name: true, email: true, phone: true } },
+          _count: { select: { appointments: true, staff: true, services: true } },
+        },
+      });
+      res.status(200).json({
+        message: 'פרטי העסק נשמרו.',
+        business: withoutClearingSecrets(updated),
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async getBusinessPackages(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const businessId = Number(req.params.id);
+      const packages = await prisma.servicePackage.findMany({
+        where: { businessId },
+        include: { service: { select: { id: true, name: true } } },
+        orderBy: { createdAt: 'desc' },
+      });
+      res.status(200).json({ packages });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async updatePackageStatus(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const packageId = Number(req.params.id);
+      if (typeof req.body?.isActive !== 'boolean') {
+        res.status(400).json({ error: 'יש לציין אם הכרטיסייה פעילה.' });
+        return;
+      }
+      const updated = await prisma.servicePackage.update({
+        where: { id: packageId },
+        data: { isActive: req.body.isActive },
+      });
+      res.status(200).json({ message: updated.isActive ? 'הכרטיסייה הופעלה.' : 'הכרטיסייה הושבתה.', package: updated });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async markSupportRead(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const adminId = Number((req as any).user?.userId || (req as any).user?.id);
+      const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(Number).filter((id: number) => id > 0) : [];
+      await prisma.notification.updateMany({
+        where: {
+          userId: adminId,
+          type: 'SUPPORT',
+          ...(ids.length > 0 ? { id: { in: ids } } : {}),
+        },
+        data: { isRead: true },
+      });
+      res.status(200).json({ message: 'הפניות סומנו כנקראו.' });
     } catch (error) {
       next(error);
     }

@@ -1,6 +1,7 @@
 // server/src/Controllers/businessController.ts — חלק 1 מתוך 2
 import { Request, Response, NextFunction } from 'express';
 import prisma from '../Config/db';
+import { getGatewayPricing, hasOwnClearing, tierMonthlyPrice } from '../Services/paymentGatewayService';
 import { CloudinaryService } from '../Services/cloudinaryService';
 import { NotificationService } from '../Services/notificationService';
 import { AvailabilityCache } from '../Services/availabilityCache';
@@ -116,7 +117,10 @@ export class BusinessController {
         contactPhone = String(owner?.phone || '').trim();
       }
 
-      res.status(200).json({ business: { ...businessProfile, contactPhone: contactPhone || null } });
+      const publicBusiness = { ...businessProfile, contactPhone: contactPhone || null } as any;
+      delete publicBusiness.clearingApiKey;
+      delete publicBusiness.clearingPageCode;
+      res.status(200).json({ business: publicBusiness });
     } catch (error) {
       next(error); // העברה בטוחה ל-Middleware המרכזי
     }
@@ -1495,6 +1499,103 @@ export class BusinessController {
       );
 
       res.status(200).json({ message: 'הפנייה נשלחה למנהל המערכת.' });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * פרטי סליקה ותעריף המנוי לפי חיבור Meshulam / Grow.
+   * GET /api/business/clearing-settings
+   */
+  public static async getClearingSettings(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
+      if (!ownerId || isNaN(ownerId)) {
+        res.status(401).json({ error: 'יש להתחבר כדי לצפות בפרטי הסליקה.' });
+        return;
+      }
+
+      const business = await prisma.business.findFirst({ where: { ownerId } });
+      if (!business) {
+        res.status(404).json({ error: 'לא נמצא עסק משויך לחשבון.' });
+        return;
+      }
+
+      const pricing = await getGatewayPricing();
+      const ownClearing = hasOwnClearing(business);
+      res.status(200).json({
+        clearingApiKey: business.clearingApiKey || '',
+        clearingPageCode: business.clearingPageCode || '',
+        clearingSandbox: business.clearingSandbox !== false,
+        hasOwnClearing: ownClearing,
+        monthlyFee: business.monthlyFee,
+        feeSource: business.feeSource,
+        tier: ownClearing ? 'OWN' : 'MANAGED',
+        ...pricing,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * שמירת סליקה אישית ועדכון אוטומטי של תעריף המנוי.
+   * PUT /api/business/clearing-credentials
+   */
+  public static async updateClearingCredentials(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
+      if (!ownerId || isNaN(ownerId)) {
+        res.status(401).json({ error: 'יש להתחבר כדי לעדכן את פרטי הסליקה.' });
+        return;
+      }
+
+      const business = await prisma.business.findFirst({ where: { ownerId } });
+      if (!business) {
+        res.status(404).json({ error: 'לא נמצא עסק משויך לחשבון.' });
+        return;
+      }
+
+      const clearingApiKey = String(req.body?.clearingApiKey || '').trim() || null;
+      const clearingPageCode = String(req.body?.clearingPageCode || '').trim() || null;
+      const clearingSandbox = req.body?.clearingSandbox !== false;
+      if ((clearingApiKey && !clearingPageCode) || (!clearingApiKey && clearingPageCode)) {
+        res.status(400).json({ error: 'יש להזין גם מפתח סליקה וגם קוד עמוד, או להשאיר את שניהם ריקים.' });
+        return;
+      }
+
+      const pricing = await getGatewayPricing();
+      const ownClearing = Boolean(clearingApiKey && clearingPageCode);
+      const monthlyFee = tierMonthlyPrice(ownClearing, pricing);
+
+      const updated = await prisma.business.update({
+        where: { id: business.id },
+        data: {
+          clearingApiKey,
+          clearingPageCode,
+          clearingSandbox,
+          monthlyFee,
+          feeSource: 'TIER',
+        },
+      });
+
+      res.status(200).json({
+        message: ownClearing
+          ? 'פרטי הסליקה נשמרו והתעריף עודכן למסלול הסליקה העצמית.'
+          : 'הסליקה האישית הוסרה והתעריף עודכן למסלול הסליקה המנוהלת.',
+        business: {
+          id: updated.id,
+          monthlyFee: updated.monthlyFee,
+          clearingApiKey: updated.clearingApiKey || '',
+          clearingPageCode: updated.clearingPageCode || '',
+          clearingSandbox: updated.clearingSandbox,
+          hasOwnClearing: ownClearing,
+          tier: ownClearing ? 'OWN' : 'MANAGED',
+          feeSource: updated.feeSource,
+          ...pricing,
+        },
+      });
     } catch (error) {
       next(error);
     }

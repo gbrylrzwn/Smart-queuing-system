@@ -7,7 +7,8 @@ import { showConfirm, showToast } from '../components/common/GlobalAlertModal';
 import ClientProfileModal from '../components/business/ClientProfileModal';
 import SmartBiPanel from '../components/business/SmartBiPanel';
 import StaffAccessModal from '../components/business/StaffAccessModal';
-import { hebrewDayInfo, hebrewDayLabel, hebrewDateParts, hebrewMonthHeading, hebrewMonthsOfYear, hebrewYearLabel, hebrewYearsAround, isoFromHebrewDate, loadCalendarSystem, saveCalendarSystem, CalendarSystem } from '../utils/hebrewCalendar';
+import { hebrewDayInfo, hebrewMonthHeading, loadCalendarSystem, saveCalendarSystem, CalendarSystem } from '../utils/hebrewCalendar';
+import HebrewDatePicker from '../components/common/HebrewDatePicker';
 
 const SCHEDULE_DAY_NAMES = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 
@@ -163,67 +164,6 @@ const seedStaffSchedule = (member: any, bizHours: any[]) => {
         };
     });
     return clampStaffSchedule(initialHours, member?.breaks ? [...member.breaks] : [], bizHours);
-};
-
-const HebrewClosureDateField: React.FC<{ value: string; onChange: (isoDate: string) => void }> = ({ value, onChange }) => {
-    const parts = hebrewDateParts(value);
-    const months = parts ? hebrewMonthsOfYear(parts.year) : [];
-    const month = parts ? months.find((item) => item.key === parts.monthKey) : undefined;
-    if (!parts || !month) {
-        return (
-            <div className="w-full px-3 py-2 border rounded-xl bg-gray-50 font-bold text-right text-gray-400">
-                בחרו תאריך בלוח
-            </div>
-        );
-    }
-
-    const commit = (year: number, monthKey: string, day: number) => {
-        const iso = isoFromHebrewDate(year, monthKey, day);
-        if (iso) onChange(iso);
-    };
-
-    return (
-        <div className="space-y-1">
-            <div className="w-full px-2 py-2 border rounded-xl bg-white font-black text-right text-[11px] leading-tight text-gray-900">
-                {parts.label}
-            </div>
-            <div className="grid grid-cols-3 gap-1">
-                <select
-                    aria-label="יום"
-                    required
-                    value={parts.day}
-                    onChange={(e) => commit(parts.year, parts.monthKey, Number(e.target.value))}
-                    className="w-full px-1 py-1.5 border rounded-lg bg-white font-bold text-[10px] text-right cursor-pointer"
-                >
-                    {Array.from({ length: month.days }, (_, index) => index + 1).map((day) => (
-                        <option key={day} value={day}>{hebrewDayLabel(day)}</option>
-                    ))}
-                </select>
-                <select
-                    aria-label="חודש"
-                    required
-                    value={parts.monthKey}
-                    onChange={(e) => commit(parts.year, e.target.value, parts.day)}
-                    className="w-full px-1 py-1.5 border rounded-lg bg-white font-bold text-[10px] text-right cursor-pointer"
-                >
-                    {months.map((item) => (
-                        <option key={item.key} value={item.key}>{item.name}</option>
-                    ))}
-                </select>
-                <select
-                    aria-label="שנה"
-                    required
-                    value={parts.year}
-                    onChange={(e) => commit(Number(e.target.value), parts.monthKey, parts.day)}
-                    className="w-full px-1 py-1.5 border rounded-lg bg-white font-bold text-[10px] text-right cursor-pointer"
-                >
-                    {hebrewYearsAround(parts.year).map((year) => (
-                        <option key={year} value={year}>{hebrewYearLabel(year)}</option>
-                    ))}
-                </select>
-            </div>
-        </div>
-    );
 };
 
 const appointmentHasStarted = (app: { date: string | Date; startTime?: string }, nowMs: number) => {
@@ -771,8 +711,8 @@ const Dashboard: React.FC = () => {
                             <div className="flex items-center gap-2 bg-gray-50 px-3 py-1.5 rounded-xl border border-gray-200">
                                 <span className="text-xs font-bold text-gray-600">הצג תאריך:</span>
                                 {calendarSystem === 'hebrew' ? (
-                                    <div className="min-w-[15rem]">
-                                        <HebrewClosureDateField value={selectedDate} onChange={setSelectedDate} />
+                                    <div className="min-w-[12rem]">
+                                        <HebrewDatePicker value={selectedDate} onChange={setSelectedDate} className="bg-gray-50" />
                                     </div>
                                 ) : (
                                     <input
@@ -943,7 +883,7 @@ const Dashboard: React.FC = () => {
                                         }
                                     };
                                     return calendarSystem === 'hebrew' ? (
-                                        <HebrewClosureDateField value={bookingOpenUntilValue} onChange={saveBookingOpenUntil} />
+                                        <HebrewDatePicker value={bookingOpenUntilValue} onChange={saveBookingOpenUntil} min={jerusalemTodayKey()} className="bg-gray-50" />
                                     ) : (
                                         <input
                                             type="date"
@@ -1948,7 +1888,7 @@ const Dashboard: React.FC = () => {
                                 <div>
                                     <label className="block font-bold text-gray-700 mb-1">מתאריך</label>
                                     {calendarSystem === 'hebrew' ? (
-                                        <HebrewClosureDateField
+                                        <HebrewDatePicker
                                             value={closureStart}
                                             onChange={(iso) => {
                                                 setClosureStart(iso);
@@ -1964,7 +1904,7 @@ const Dashboard: React.FC = () => {
                                 <div>
                                     <label className="block font-bold text-gray-700 mb-1">עד תאריך</label>
                                     {calendarSystem === 'hebrew' ? (
-                                        <HebrewClosureDateField
+                                        <HebrewDatePicker
                                             value={closureEnd}
                                             onChange={(iso) => {
                                                 setClosureEnd(iso);

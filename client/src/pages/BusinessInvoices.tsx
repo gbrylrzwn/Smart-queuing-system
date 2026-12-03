@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import Navbar from '../components/layout/Navbar';
 import axiosClient from '../api/axiosClient';
 import { SmartQueueLogo } from '../components/common/SmartQueueLogo';
@@ -20,10 +21,15 @@ interface InvoiceItem {
   beforeVat?: number;
   vatAmount?: number;
   digitalSeal?: string;
+  paymentUrl?: string | null;
+  paymentStatus?: string;
+  clearingMode?: string | null;
+  gatewayReference?: string | null;
 
 }
 
 const BusinessInvoices: React.FC = () => {
+  const [searchParams] = useSearchParams();
   const [business, setBusiness] = useState<any>(null);
   const [invoices, setInvoices] = useState<InvoiceItem[]>([]);
   const [paidAppointments, setPaidAppointments] = useState<any[]>([]);
@@ -41,6 +47,7 @@ const BusinessInvoices: React.FC = () => {
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [previewInvoice, setPreviewInvoice] = useState<InvoiceItem | null>(null);
+  const [paymentNotice, setPaymentNotice] = useState<{ url: string; mode: string | null } | null>(null);
   const fetchInvoicesData = async () => {
     try {
       setLoading(true);
@@ -58,6 +65,13 @@ const BusinessInvoices: React.FC = () => {
   useEffect(() => {
     fetchInvoicesData();
   }, []);
+
+  useEffect(() => {
+    const sandboxId = searchParams.get('sandboxInvoice');
+    if (!sandboxId || invoices.length === 0) return;
+    const found = invoices.find((inv) => String(inv.id) === sandboxId);
+    if (found) setPreviewInvoice(found);
+  }, [searchParams, invoices]);
 
   const handleSelectAppointment = (appIdStr: string) => {
     setSelectedAppId(appIdStr);
@@ -84,6 +98,7 @@ const BusinessInvoices: React.FC = () => {
         amount: Number(amount),
         paymentMethod,
         notes,
+        requestPaymentLink: paymentMethod.includes('אשראי'),
       });
       setSelectedAppId('');
       setClientName('');
@@ -96,12 +111,45 @@ const BusinessInvoices: React.FC = () => {
       if (res.data?.invoice) {
         setPreviewInvoice(res.data.invoice);
       }
+      if (res.data?.paymentUrl) {
+        setPaymentNotice({ url: res.data.paymentUrl, mode: res.data.clearingMode || null });
+        showToast(res.data.clearingMode === 'SANDBOX' ? 'קישור בדיקה מוכן. אפשר לאשר את התשלום מהקבלה.' : 'קישור התשלום מוכן.');
+      }
     } catch (err: any) {
       showToast(err.response?.data?.error || 'נכשלנו בהפקת החשבונית.');
     } finally {
       setSubmitting(false);
     }
   };
+  const openPaymentLink = async (invoiceId: number) => {
+    try {
+      const res = await axiosClient.post(`/invoices/${invoiceId}/payment-link`);
+      if (res.data?.invoice) {
+        setInvoices((current) => current.map((item) => (item.id === invoiceId ? { ...item, ...res.data.invoice } : item)));
+        setPreviewInvoice(res.data.invoice);
+      }
+      if (res.data?.paymentUrl) {
+        setPaymentNotice({ url: res.data.paymentUrl, mode: res.data.clearingMode || null });
+        if (res.data.clearingMode !== 'SANDBOX') window.open(res.data.paymentUrl, '_blank', 'noopener,noreferrer');
+      }
+    } catch (err: any) {
+      showToast(err.response?.data?.error || 'לא הצלחנו ליצור קישור תשלום.');
+    }
+  };
+
+  const confirmSandbox = async (invoice: InvoiceItem) => {
+    try {
+      const res = await axiosClient.post(`/invoices/${invoice.id}/sandbox-confirm`, { token: invoice.gatewayReference });
+      if (res.data?.invoice) {
+        setInvoices((current) => current.map((item) => (item.id === invoice.id ? { ...item, ...res.data.invoice } : item)));
+        setPreviewInvoice(res.data.invoice);
+      }
+      showToast(res.data?.message || 'תשלום הבדיקה אושר.');
+    } catch (err: any) {
+      showToast(err.response?.data?.error || 'אישור תשלום הבדיקה נכשל.');
+    }
+  };
+
   const filteredInvoices = invoices.filter((inv) => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return true;
@@ -236,6 +284,7 @@ const BusinessInvoices: React.FC = () => {
                   <option value="העברה בנקאית">העברה בנקאית</option>
                   <option value="Bit / PayBox">Bit / PayBox</option>
                   <option value="אחר">אחר</option>
+                  <option value="אשראי (Meshulam / Grow)">אשראי (Meshulam / Grow)</option>
                 </select>
               </div>
             </div>
@@ -245,8 +294,23 @@ const BusinessInvoices: React.FC = () => {
               disabled={submitting}
               className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl shadow-md transition-all cursor-pointer"
             >
-              {submitting ? 'מפיק מסמך מאובטח...' : 'הפק חשבונית / קבלה דיגיטלית'}
+              {submitting ? 'מפיק מסמך מאובטח...' : paymentMethod.includes('אשראי') ? 'הפק מסמך וקישור תשלום' : 'הפק חשבונית / קבלה דיגיטלית'}
             </button>
+            {paymentNotice && (
+              <div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-3 space-y-2">
+                <p className="text-[11px] font-black text-emerald-800">
+                  {paymentNotice.mode === 'SANDBOX' ? 'קישור בדיקה (Sandbox)' : 'קישור תשלום Meshulam / Grow'}
+                </p>
+                <p className="text-[11px] text-emerald-900 break-all" dir="ltr">{paymentNotice.url}</p>
+                <button
+                  type="button"
+                  onClick={() => window.open(paymentNotice.url, '_blank', 'noopener,noreferrer')}
+                  className="px-3 py-1.5 bg-emerald-700 text-white text-[11px] font-black rounded-lg cursor-pointer"
+                >
+                  פתיחת קישור התשלום
+                </button>
+              </div>
+            )}
           </form>
           <div className="lg:col-span-7 bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-3">
@@ -312,6 +376,13 @@ const BusinessInvoices: React.FC = () => {
                     </div>
                     <div className="flex items-center gap-3">
                       <span className="text-sm font-black text-emerald-700">₪{inv.amount}</span>
+                      <button
+                        type="button"
+                        onClick={() => openPaymentLink(inv.id)}
+                        className="px-3 py-1.5 bg-emerald-50 text-emerald-800 border border-emerald-100 text-[11px] font-bold rounded-xl cursor-pointer"
+                      >
+                        {inv.paymentStatus === 'PAID' ? 'שולם' : 'קישור תשלום'}
+                      </button>
                       <button
                         type="button"
                         onClick={() => setPreviewInvoice(inv)}
@@ -420,6 +491,15 @@ const BusinessInvoices: React.FC = () => {
               >
                 סגור
               </button>
+              {previewInvoice.clearingMode === 'SANDBOX' && previewInvoice.paymentStatus === 'PENDING' && (
+                <button
+                  type="button"
+                  onClick={() => confirmSandbox(previewInvoice)}
+                  className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl cursor-pointer"
+                >
+                  אשר תשלום בדיקה
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => window.print()}

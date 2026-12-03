@@ -16,11 +16,33 @@ const BusinessSubscription: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
+  const [savingClearing, setSavingClearing] = useState(false);
+  const [clearing, setClearing] = useState({
+    clearingApiKey: '',
+    clearingPageCode: '',
+    clearingSandbox: true,
+    ownGatewayMonthlyPrice: 99,
+    managedGatewayMonthlyPrice: 149,
+    feeSource: 'TIER',
+  });
 
   useEffect(() => {
-    axiosClient
-      .get('/business/my-business')
-      .then((res) => setBusiness(res.data?.business || null))
+    Promise.all([
+      axiosClient.get('/business/my-business'),
+      axiosClient.get('/business/clearing-settings'),
+    ])
+      .then(([businessRes, clearingRes]) => {
+        setBusiness(businessRes.data?.business || null);
+        const data = clearingRes.data || {};
+        setClearing({
+          clearingApiKey: data.clearingApiKey || '',
+          clearingPageCode: data.clearingPageCode || '',
+          clearingSandbox: data.clearingSandbox !== false,
+          ownGatewayMonthlyPrice: Number(data.ownGatewayMonthlyPrice ?? 99),
+          managedGatewayMonthlyPrice: Number(data.managedGatewayMonthlyPrice ?? 149),
+          feeSource: data.feeSource || 'TIER',
+        });
+      })
       .catch(() => setBusiness(null))
       .finally(() => setLoading(false));
   }, []);
@@ -32,6 +54,37 @@ const BusinessSubscription: React.FC = () => {
   const trialLabel = trialEnd && !Number.isNaN(trialEnd.getTime())
     ? trialEnd.toLocaleDateString('he-IL')
     : 'לא הוגדר תאריך סיום';
+
+  const hasOwnDraft = Boolean(clearing.clearingApiKey.trim() && clearing.clearingPageCode.trim());
+  const livePrice = hasOwnDraft ? clearing.ownGatewayMonthlyPrice : clearing.managedGatewayMonthlyPrice;
+
+  const saveClearing = async (event: React.FormEvent) => {
+    event.preventDefault();
+    try {
+      setSavingClearing(true);
+      const res = await axiosClient.put('/business/clearing-credentials', {
+        clearingApiKey: clearing.clearingApiKey.trim(),
+        clearingPageCode: clearing.clearingPageCode.trim(),
+        clearingSandbox: clearing.clearingSandbox,
+      });
+      const saved = res.data?.business || {};
+      setBusiness((current: any) => (current ? { ...current, monthlyFee: saved.monthlyFee } : current));
+      setClearing((current) => ({
+        ...current,
+        clearingApiKey: saved.clearingApiKey || '',
+        clearingPageCode: saved.clearingPageCode || '',
+        clearingSandbox: saved.clearingSandbox !== false,
+        ownGatewayMonthlyPrice: Number(saved.ownGatewayMonthlyPrice ?? current.ownGatewayMonthlyPrice),
+        managedGatewayMonthlyPrice: Number(saved.managedGatewayMonthlyPrice ?? current.managedGatewayMonthlyPrice),
+        feeSource: saved.feeSource || current.feeSource,
+      }));
+      showToast(res.data?.message || 'פרטי הסליקה נשמרו.');
+    } catch (err: any) {
+      showToast(err.response?.data?.error || 'לא הצלחנו לשמור את פרטי הסליקה.');
+    } finally {
+      setSavingClearing(false);
+    }
+  };
 
   const sendToAdmin = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -84,10 +137,12 @@ const BusinessSubscription: React.FC = () => {
                 </span>
               </div>
               <div className="grid sm:grid-cols-3 gap-3">
-                <div className="rounded-2xl bg-gray-50 border border-gray-100 p-4">
+                <div className={`rounded-2xl border p-4 ${hasOwnDraft ? 'bg-emerald-50 border-emerald-100' : 'bg-amber-50 border-amber-100'}`}>
                   <p className="text-[11px] font-bold text-gray-400">תעריף מנוי</p>
-                  <p className="text-lg font-black text-gray-900 mt-1">₪{business.monthlyFee ?? 99}</p>
-                  <p className="text-[11px] text-gray-500">לחודש</p>
+                  <p className="text-lg font-black text-gray-900 mt-1">₪{livePrice}</p>
+                  <p className="text-[11px] text-gray-500">
+                    {hasOwnDraft ? 'סליקה עצמית לחודש' : 'סליקה מנוהלת לחודש'}
+                  </p>
                 </div>
                 <div className="rounded-2xl bg-gray-50 border border-gray-100 p-4">
                   <p className="text-[11px] font-bold text-gray-400">תזכורות שנשלחו החודש</p>
@@ -102,6 +157,69 @@ const BusinessSubscription: React.FC = () => {
                   </p>
                 </div>
               </div>
+            </section>
+
+            <section className="bg-white rounded-3xl border border-gray-100 shadow-sm p-6 space-y-4">
+              <div>
+                <h2 className="text-base font-black text-gray-900">סליקת אשראי Meshulam / Grow</h2>
+                <p className="text-xs text-gray-500 mt-1">
+                  חיבור סליקה של העסק מוריד את המנוי ל-₪{clearing.ownGatewayMonthlyPrice} לחודש. בלי מפתח אישי הסליקה מנוהלת ב-₪{clearing.managedGatewayMonthlyPrice} לחודש.
+                </p>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div className={`rounded-2xl border p-4 ${hasOwnDraft ? 'border-emerald-300 bg-emerald-50' : 'border-gray-100 bg-gray-50'}`}>
+                  <p className="text-[11px] font-bold text-emerald-700">סליקה עצמית</p>
+                  <p className="text-xl font-black text-gray-900 mt-1">₪{clearing.ownGatewayMonthlyPrice}</p>
+                  <p className="text-[11px] text-gray-500">כשמפתח וקוד העמוד שמורים</p>
+                </div>
+                <div className={`rounded-2xl border p-4 ${hasOwnDraft ? 'border-gray-100 bg-gray-50' : 'border-amber-300 bg-amber-50'}`}>
+                  <p className="text-[11px] font-bold text-amber-700">סליקה מנוהלת</p>
+                  <p className="text-xl font-black text-gray-900 mt-1">₪{clearing.managedGatewayMonthlyPrice}</p>
+                  <p className="text-[11px] text-gray-500">כשמשתמשים בסליקה של הפלטפורמה</p>
+                </div>
+              </div>
+              <form onSubmit={saveClearing} className="space-y-3">
+                <div>
+                  <label className="block text-[11px] font-black text-gray-700 mb-1">מפתח סליקה (API Key)</label>
+                  <input
+                    type="password"
+                    value={clearing.clearingApiKey}
+                    onChange={(e) => setClearing((current) => ({ ...current, clearingApiKey: e.target.value }))}
+                    placeholder="השאירו ריק כדי להשתמש בסליקה המנוהלת"
+                    className="w-full px-4 py-3 border border-gray-200 rounded-2xl text-sm font-semibold text-gray-800 bg-gray-50 focus:outline-none focus:border-blue-500"
+                    dir="ltr"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-black text-gray-700 mb-1">קוד עמוד סליקה (Page Code)</label>
+                  <input
+                    type="text"
+                    value={clearing.clearingPageCode}
+                    onChange={(e) => setClearing((current) => ({ ...current, clearingPageCode: e.target.value }))}
+                    placeholder="קוד העמוד מ-Meshulam / Grow"
+                    className="w-full px-4 py-3 border border-gray-200 rounded-2xl text-sm font-semibold text-gray-800 bg-gray-50 focus:outline-none focus:border-blue-500"
+                    dir="ltr"
+                  />
+                </div>
+                <label className="flex items-center gap-2 text-xs font-bold text-gray-700">
+                  <input
+                    type="checkbox"
+                    checked={clearing.clearingSandbox}
+                    onChange={(e) => setClearing((current) => ({ ...current, clearingSandbox: e.target.checked }))}
+                  />
+                  מצב בדיקה (Sandbox) — החיוב לא יורד בכרטיס אמיתי
+                </label>
+                <p className="text-[11px] font-bold text-gray-500">
+                  התעריף שיוצג אחרי השמירה: ₪{livePrice} לחודש
+                </p>
+                <button
+                  type="submit"
+                  disabled={savingClearing}
+                  className="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 disabled:bg-gray-300 text-white text-xs font-black rounded-xl cursor-pointer"
+                >
+                  {savingClearing ? 'שומר...' : 'שמירת פרטי סליקה'}
+                </button>
+              </form>
             </section>
 
             <section className="bg-white rounded-3xl border border-gray-100 shadow-sm p-6">

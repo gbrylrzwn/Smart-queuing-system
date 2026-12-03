@@ -92,6 +92,10 @@ model Business {
   waitlistCutoffMinutes Int               @default(60) // דקות לפני התור שבהן רשימת המתנה שלא שובצה פוקעת
   googleRefreshToken   String?
   monthlyFee           Float             @default(99) // תעריף מנוי חודשי בש"ח (ברירת מחדל 99 ₪)
+  clearingApiKey       String? // מפתח סליקה אישי של Meshulam / Grow, אם בעל העסק חיבר סליקה משלו
+  clearingPageCode     String? // קוד עמוד הסליקה האישי
+  clearingSandbox      Boolean           @default(true) // בדיקות מול סביבת ה-sandbox של הסליקה
+  feeSource            String            @default("TIER") // TIER = תעריף אוטומטי לפי סליקה, ADMIN = תעריף שקבע המנהל
   platformPayments     PlatformPayment[]
   clientNotes          ClientNote[]
   signedForms          SignedForm[]
@@ -254,6 +258,8 @@ model SystemSettings {
   launchFreezeMode      Boolean  @default(false)
   defaultBusinessStatus String   @default("TRIAL")
   defaultTrialDays      Int      @default(14)
+  ownGatewayMonthlyPrice     Float @default(99) // תעריף כשבעל העסק מחבר סליקה משלו
+  managedGatewayMonthlyPrice Float @default(149) // תעריף כשהסליקה מנוהלת על ידי הפלטפורמה
   updatedAt             DateTime @updatedAt
 }
 
@@ -337,8 +343,14 @@ model Invoice {
   paymentMethod String   @default("אשראי / העברה")
   notes         String?
   issuedAt      DateTime @default(now())
+  paymentUrl        String?
+  paymentStatus     String   @default("NONE") // NONE, PENDING, PAID, FAILED
+  gatewayProcessId  String?
+  gatewayReference  String?
+  clearingMode      String? // OWN, MANAGED, SANDBOX
 
   @@unique([businessId, invoiceNumber])
+  @@index([gatewayProcessId])
 }
 model ServicePackage {
   id             Int             @id @default(autoincrement())

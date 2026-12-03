@@ -23,13 +23,17 @@ const AdminBilling: React.FC = () => {
   const [payNotes, setPayNotes] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [ownPrice, setOwnPrice] = useState<string>('99');
+  const [managedPrice, setManagedPrice] = useState<string>('149');
+  const [savingPrices, setSavingPrices] = useState<boolean>(false);
 
   const fetchBillingAndBusinesses = async () => {
     try {
       setLoading(true);
-      const [overviewRes, billingRes] = await Promise.all([
+      const [overviewRes, billingRes, settingsRes] = await Promise.all([
         axiosClient.get('/admin/overview'),
         axiosClient.get('/admin/billing'),
+        axiosClient.get('/admin/settings'),
       ]);
       const bizList = overviewRes.data.businesses || [];
       setBusinesses(bizList);
@@ -38,6 +42,11 @@ const AdminBilling: React.FC = () => {
       if (bizList.length > 0 && !selectedBizId) {
         setSelectedBizId(String(bizList[0].id));
         setPayAmount(String(bizList[0].monthlyFee ?? 99));
+      }
+      const settings = settingsRes.data?.settings;
+      if (settings) {
+        setOwnPrice(String(settings.ownGatewayMonthlyPrice ?? 99));
+        setManagedPrice(String(settings.managedGatewayMonthlyPrice ?? 149));
       }
     } catch (err: any) {
       showToast(err.response?.data?.error || 'אין לך הרשאה לצפות בעמוד הגבייה.');
@@ -55,6 +64,26 @@ const AdminBilling: React.FC = () => {
     }
     fetchBillingAndBusinesses();
   }, [user?.id, user?.role]);
+
+  const handleSaveGatewayPrices = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const ownGatewayMonthlyPrice = Number(ownPrice);
+    const managedGatewayMonthlyPrice = Number(managedPrice);
+    if (!Number.isFinite(ownGatewayMonthlyPrice) || !Number.isFinite(managedGatewayMonthlyPrice) || ownGatewayMonthlyPrice < 0 || managedGatewayMonthlyPrice < 0) {
+      showToast('יש להזין שני תעריפים תקינים.');
+      return;
+    }
+    try {
+      setSavingPrices(true);
+      const res = await axiosClient.put('/admin/settings', { ownGatewayMonthlyPrice, managedGatewayMonthlyPrice });
+      showToast(res.data?.message || 'תעריפי הסליקה נשמרו.');
+      await fetchBillingAndBusinesses();
+    } catch (err: any) {
+      showToast(err.response?.data?.error || 'שמירת התעריפים נכשלה.');
+    } finally {
+      setSavingPrices(false);
+    }
+  };
 
   const handleCreatePayment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -161,6 +190,29 @@ const AdminBilling: React.FC = () => {
               <p className="text-[11px] text-gray-500 mt-1">דורשים הסדרה מול בעל העסק</p>
             </div>
           </div>
+          <form onSubmit={handleSaveGatewayPrices} className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs space-y-4">
+            <div>
+              <h2 className="text-base font-black text-gray-900">תמחור סליקה כפול</h2>
+              <p className="text-xs text-gray-500 mt-1">
+                עסק שחיבר מפתח Meshulam / Grow משלו משלם את תעריף הסליקה העצמית. עסק בלי מפתח משלם את תעריף הסליקה המנוהלת. שמירה מעדכנת עסקים שנמצאים במסלול האוטומטי.
+              </p>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-[11px] font-black text-gray-700 mb-1">סליקה עצמית (₪ לחודש)</label>
+                <input type="number" min={0} value={ownPrice} onChange={(e) => setOwnPrice(e.target.value)} className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black text-gray-900" />
+              </div>
+              <div>
+                <label className="block text-[11px] font-black text-gray-700 mb-1">סליקה מנוהלת (₪ לחודש)</label>
+                <input type="number" min={0} value={managedPrice} onChange={(e) => setManagedPrice(e.target.value)} className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black text-gray-900" />
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button type="submit" disabled={savingPrices} className="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-black rounded-xl cursor-pointer">
+                {savingPrices ? 'שומר...' : 'שמירת תעריפי סליקה'}
+              </button>
+            </div>
+          </form>
           <form
             onSubmit={handleCreatePayment}
             className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs space-y-4"

@@ -4,6 +4,7 @@ import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
 import { showToast } from '../components/common/GlobalAlertModal';
+import OnboardingTour from '../components/common/OnboardingTour';
 
 const AdminDashboard: React.FC = () => {
     const { user } = useAuth();
@@ -31,7 +32,10 @@ const AdminDashboard: React.FC = () => {
 
     const [loading, setLoading] = useState<boolean>(true);
     const [supportMessages, setSupportMessages] = useState<any[]>([]);
+    const [showReadSupport, setShowReadSupport] = useState<boolean>(false);
     const [updatingId, setUpdatingId] = useState<number | null>(null);
+    const [bizPackages, setBizPackages] = useState<any[]>([]);
+    const [detailDraft, setDetailDraft] = useState({ name: '', category: 'HAIR_SALON', address: '', contactPhone: '' });
 
     const fetchAllAdminData = async () => {
         try {
@@ -95,6 +99,31 @@ const AdminDashboard: React.FC = () => {
         fetchAllAdminData();
     }, [user?.id, user?.role]);
 
+    const applyBusinessUpdate = (updated: any) => {
+        setBusinesses((prev) => {
+            const next = prev.map((biz) => (
+                biz.id === updated.id
+                    ? { ...biz, ...updated, owner: updated.owner || biz.owner, _count: updated._count || biz._count }
+                    : biz
+            ));
+            setStats((current: any) => current ? {
+                ...current,
+                totalBusinesses: next.length,
+                activeBusinesses: next.filter((biz) => biz.subscriptionStatus === 'ACTIVE').length,
+                trialBusinesses: next.filter((biz) => biz.subscriptionStatus === 'TRIAL').length,
+                suspendedBusinesses: next.filter((biz) => biz.subscriptionStatus === 'SUSPENDED').length,
+            } : current);
+            return next;
+        });
+        setFeeEdits((prev) => ({ ...prev, [updated.id]: String(updated.monthlyFee ?? prev[updated.id] ?? 99) }));
+        setQuotaEdits((prev) => ({ ...prev, [updated.id]: String(updated.smsQuota ?? prev[updated.id] ?? 150) }));
+        setSelectedSubBiz((prev: any) => (
+            prev && prev.id === updated.id
+                ? { ...prev, ...updated, owner: updated.owner || prev.owner, _count: updated._count || prev._count }
+                : prev
+        ));
+    };
+
     const handleUpdateSubscription = async (businessId: number, payload: any) => {
         try {
             setUpdatingId(businessId);
@@ -104,15 +133,58 @@ const AdminDashboard: React.FC = () => {
                 payload,
                 token ? { headers: { Authorization: `Bearer ${token}` } } : undefined
             );
-            await fetchAllAdminData();
-            if (selectedSubBiz && selectedSubBiz.id === businessId && res.data?.business) {
-                setSelectedSubBiz(res.data.business);
-            }
-            showToast('הגדרות המנוי והתעריף עודכנו בהצלחה.');
+            if (res.data?.business) applyBusinessUpdate(res.data.business);
+            showToast(res.data?.message || 'הגדרות המנוי והתעריף עודכנו בהצלחה.');
         } catch (err: any) {
             showToast(err.response?.data?.error || 'נכשלנו בעדכון הגדרות המנוי.');
         } finally {
             setUpdatingId(null);
+        }
+    };
+
+    const openBusinessDetails = (biz: any) => {
+        setSelectedSubBiz(biz);
+        setDetailDraft({
+            name: biz.name || '',
+            category: biz.category || 'HAIR_SALON',
+            address: biz.address || '',
+            contactPhone: biz.contactPhone || '',
+        });
+        axiosClient.get(`/admin/businesses/${biz.id}/packages`)
+            .then((res) => setBizPackages(res.data.packages || []))
+            .catch(() => setBizPackages([]));
+    };
+
+    const saveBusinessDetails = async () => {
+        if (!selectedSubBiz) return;
+        try {
+            setUpdatingId(selectedSubBiz.id);
+            const res = await axiosClient.put(`/admin/businesses/${selectedSubBiz.id}`, detailDraft);
+            if (res.data?.business) applyBusinessUpdate(res.data.business);
+            showToast(res.data?.message || 'פרטי העסק נשמרו.');
+        } catch (err: any) {
+            showToast(err.response?.data?.error || 'שמירת פרטי העסק נכשלה.');
+        } finally {
+            setUpdatingId(null);
+        }
+    };
+
+    const togglePackage = async (pkg: any) => {
+        try {
+            const res = await axiosClient.put(`/admin/packages/${pkg.id}`, { isActive: !pkg.isActive });
+            setBizPackages((prev) => prev.map((item) => item.id === pkg.id ? { ...item, isActive: res.data?.package?.isActive ?? !pkg.isActive } : item));
+            showToast(res.data?.message || 'סטטוס הכרטיסייה עודכן.');
+        } catch (err: any) {
+            showToast(err.response?.data?.error || 'עדכון הכרטיסייה נכשל.');
+        }
+    };
+
+    const markSupportRead = async (ids: number[]) => {
+        try {
+            await axiosClient.put('/admin/support/read', { ids });
+            setSupportMessages((prev) => prev.map((item) => ids.includes(item.id) ? { ...item, isRead: true } : item));
+        } catch (err: any) {
+            showToast(err.response?.data?.error || 'סימון הפניות נכשל.');
         }
     };
 
@@ -271,6 +343,7 @@ const AdminDashboard: React.FC = () => {
                                 💳 גבייה ותשלומים
                             </button>
 
+                            <OnboardingTour role="ADMIN" />
                             <button
                                 type="button"
                                 onClick={fetchAllAdminData}
@@ -288,14 +361,41 @@ const AdminDashboard: React.FC = () => {
                         {supportMessages.length === 0 ? (
                             <p className="text-xs text-gray-400">אין פניות חדשות.</p>
                         ) : (
-                            <div className="space-y-2 max-h-64 overflow-y-auto">
-                                {supportMessages.map((item) => (
-                                    <div key={item.id} className="rounded-2xl bg-gray-50 border border-gray-100 p-3 text-right">
-                                        <p className="text-xs font-black text-gray-900">{item.title}</p>
-                                        <p className="text-[11px] text-gray-600 mt-1 whitespace-pre-line leading-relaxed">{item.message}</p>
-                                        <p className="text-[10px] text-gray-400 mt-1">{new Date(item.createdAt).toLocaleString('he-IL')}</p>
-                                    </div>
-                                ))}
+                            <div className="space-y-2">
+                                <div className="flex items-center justify-between">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowReadSupport((current) => !current)}
+                                        className="text-[11px] font-black text-indigo-700 cursor-pointer"
+                                    >
+                                        {showReadSupport ? 'הסתר פניות שנקראו' : 'הצג גם פניות שנקראו'}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => markSupportRead(supportMessages.filter((item) => !item.isRead).map((item) => item.id))}
+                                        className="text-[11px] font-black text-gray-500 cursor-pointer"
+                                    >
+                                        סמן הכל כנקרא
+                                    </button>
+                                </div>
+                                <div className="space-y-2 max-h-64 overflow-y-auto">
+                                    {supportMessages
+                                        .filter((item) => showReadSupport || !item.isRead)
+                                        .map((item) => (
+                                            <div key={item.id} className={`rounded-2xl border p-3 text-right ${item.isRead ? 'bg-white border-gray-100' : 'bg-amber-50 border-amber-100'}`}>
+                                                <div className="flex items-start justify-between gap-2">
+                                                    <p className="text-xs font-black text-gray-900">{item.title}</p>
+                                                    {!item.isRead && (
+                                                        <button type="button" onClick={() => markSupportRead([item.id])} className="text-[10px] font-black text-indigo-700 cursor-pointer shrink-0">
+                                                            סמן כנקרא
+                                                        </button>
+                                                    )}
+                                                </div>
+                                                <p className="text-[11px] text-gray-600 mt-1 whitespace-pre-line leading-relaxed line-clamp-4">{item.message}</p>
+                                                <p className="text-[10px] text-gray-400 mt-1">{new Date(item.createdAt).toLocaleString('he-IL')}</p>
+                                            </div>
+                                        ))}
+                                </div>
                             </div>
                         )}
                     </div>
@@ -502,8 +602,6 @@ const AdminDashboard: React.FC = () => {
                                                 <th className="py-3.5 px-4">בעל העסק וטלפון</th>
                                                 <th className="py-3.5 px-4">סטטוס מנוי</th>
                                                 <th className="py-3.5 px-4">תעריף מנוי חודשי (₪)</th>
-                                                <th className="py-3.5 px-4">ניצולת SMS החודש</th>
-                                                <th className="py-3.5 px-4">פעילות</th>
                                                 <th className="py-3.5 px-4">פעולות ניהול</th>
                                             </tr>
                                         </thead>
@@ -562,49 +660,16 @@ const AdminDashboard: React.FC = () => {
                                                                 </button>
                                                             </div>
                                                         </td>
-                                                        <td className="py-4 px-4">
-                                                            <div className="flex items-center gap-1.5">
-                                                                <span className="font-black text-gray-800">{biz.smsUsedThisMonth} /</span>
-                                                                <input
-                                                                    type="number"
-                                                                    min={0}
-                                                                    step={50}
-                                                                    value={quotaEdits[biz.id] ?? biz.smsQuota ?? 150}
-                                                                    onChange={(e) =>
-                                                                        setQuotaEdits((prev) => ({ ...prev, [biz.id]: e.target.value }))
-                                                                    }
-                                                                    className="w-16 px-2 py-1 border border-gray-200 rounded-lg text-xs font-black text-gray-900 text-center focus:outline-none focus:border-indigo-500"
-                                                                />
-                                                                <button
-                                                                    type="button"
-                                                                    disabled={updatingId === biz.id}
-                                                                    onClick={() =>
-                                                                        handleUpdateSubscription(biz.id, {
-                                                                            smsQuota: Number(quotaEdits[biz.id] ?? biz.smsQuota),
-                                                                        })
-                                                                    }
-                                                                    className="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg font-black text-[10px] cursor-pointer"
-                                                                >
-                                                                    עדכן
-                                                                </button>
-                                                                <button
-                                                                    type="button"
-                                                                    disabled={updatingId === biz.id}
-                                                                    onClick={() =>
-                                                                        handleUpdateSubscription(biz.id, { resetSmsCounter: true })
-                                                                    }
-                                                                    className="px-2 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg font-black text-[10px] cursor-pointer"
-                                                                >
-                                                                    איפוס
-                                                                </button>
-                                                            </div>
-                                                        </td>
 
-                                                        <td className="py-4 px-4 text-gray-600 font-bold">
-                                                            {biz._count?.appointments || 0} תורים • {biz._count?.staff || 0} עובדים
-                                                        </td>
                                                         <td className="py-4 px-4">
                                                             <div className="flex items-center gap-2">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => openBusinessDetails(biz)}
+                                                                    className="px-3 py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl font-black text-[11px] cursor-pointer"
+                                                                >
+                                                                    פרטי עסק
+                                                                </button>
                                                                 {!isActive && (
                                                                     <button
                                                                         type="button"
@@ -663,7 +728,7 @@ const AdminDashboard: React.FC = () => {
                                         onClick={() => setSelectedSubBiz(null)}
                                     >
                                         <div
-                                            className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-5 text-right"
+                                            className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-100 space-y-5 text-right max-h-[90vh] overflow-y-auto"
                                             onClick={(e) => e.stopPropagation()}
                                         >
                                             <div className="flex items-start justify-between border-b border-slate-100 pb-4">
@@ -683,6 +748,52 @@ const AdminDashboard: React.FC = () => {
                                                 >
                                                     ✕
                                                 </button>
+                                            </div>
+
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                <input value={detailDraft.name} onChange={(e) => setDetailDraft((prev) => ({ ...prev, name: e.target.value }))} className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold" placeholder="שם העסק" />
+                                                <select value={detailDraft.category} onChange={(e) => setDetailDraft((prev) => ({ ...prev, category: e.target.value }))} className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold bg-white">
+                                                    <option value="HAIR_SALON">מספרה / עיצוב שיער</option>
+                                                    <option value="CLINIC">קליניקה</option>
+                                                    <option value="BEAUTY_SALON">מכון יופי וקוסמטיקה</option>
+                                                    <option value="SPA">ספא</option>
+                                                    <option value="FITNESS_STUDIO">סטודיו לכושר / אימונים</option>
+                                                </select>
+                                                <input value={detailDraft.address} onChange={(e) => setDetailDraft((prev) => ({ ...prev, address: e.target.value }))} className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold" placeholder="כתובת" />
+                                                <input value={detailDraft.contactPhone} onChange={(e) => setDetailDraft((prev) => ({ ...prev, contactPhone: e.target.value }))} className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold" placeholder="טלפון העסק" dir="ltr" />
+                                            </div>
+                                            <button type="button" disabled={updatingId === selectedSubBiz.id} onClick={saveBusinessDetails} className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl cursor-pointer">
+                                                {updatingId === selectedSubBiz.id ? 'שומר...' : 'שמירת פרטי העסק'}
+                                            </button>
+
+                                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                                                <span className="font-black text-slate-700">מכסת הודעות: {selectedSubBiz.smsUsedThisMonth ?? 0} /</span>
+                                                <input
+                                                    type="number"
+                                                    min={0}
+                                                    value={quotaEdits[selectedSubBiz.id] ?? selectedSubBiz.smsQuota ?? 150}
+                                                    onChange={(e) => setQuotaEdits((prev) => ({ ...prev, [selectedSubBiz.id]: e.target.value }))}
+                                                    className="w-20 px-2 py-1.5 border border-slate-200 rounded-lg font-black text-center"
+                                                />
+                                                <button type="button" disabled={updatingId === selectedSubBiz.id} onClick={() => handleUpdateSubscription(selectedSubBiz.id, { smsQuota: Number(quotaEdits[selectedSubBiz.id] ?? selectedSubBiz.smsQuota) })} className="px-2.5 py-1.5 bg-blue-50 text-blue-700 border border-blue-200 rounded-lg font-black text-[11px] cursor-pointer">עדכון מכסה</button>
+                                                <button type="button" disabled={updatingId === selectedSubBiz.id} onClick={() => handleUpdateSubscription(selectedSubBiz.id, { resetSmsCounter: true })} className="px-2.5 py-1.5 bg-slate-100 text-slate-700 rounded-lg font-black text-[11px] cursor-pointer">איפוס מונה</button>
+                                            </div>
+
+                                            <div className="space-y-2">
+                                                <p className="text-[11px] font-black text-slate-500">כרטיסיות העסק</p>
+                                                {bizPackages.length === 0 ? (
+                                                    <p className="text-[11px] text-slate-400">אין כרטיסיות לעסק הזה.</p>
+                                                ) : bizPackages.map((pkg) => (
+                                                    <div key={pkg.id} className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 px-3 py-2">
+                                                        <div>
+                                                            <p className="text-xs font-black text-slate-900">{pkg.name}</p>
+                                                            <p className="text-[10px] text-slate-500">{pkg.totalSessions} מפגשים • ₪{pkg.price} • {pkg.isActive ? 'פעילה' : 'כבויה'}</p>
+                                                        </div>
+                                                        <button type="button" onClick={() => togglePackage(pkg)} className={`px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer ${pkg.isActive ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>
+                                                            {pkg.isActive ? 'השבת' : 'הפעל'}
+                                                        </button>
+                                                    </div>
+                                                ))}
                                             </div>
 
                                             <div className="grid grid-cols-2 gap-3 text-xs">
@@ -754,7 +865,6 @@ const AdminDashboard: React.FC = () => {
                                                                     subscriptionStatus: 'TRIAL',
                                                                     trialEndsAt: nextTrialEnd,
                                                                 });
-                                                                setSelectedSubBiz(null);
                                                             }}
                                                             className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-[11px] font-black cursor-pointer"
                                                         >
@@ -768,7 +878,6 @@ const AdminDashboard: React.FC = () => {
                                                             await handleUpdateSubscription(selectedSubBiz.id, {
                                                                 subscriptionStatus: 'ACTIVE',
                                                             });
-                                                            setSelectedSubBiz(null);
                                                         }}
                                                         className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[11px] font-black cursor-pointer"
                                                     >
@@ -833,7 +942,7 @@ const AdminDashboard: React.FC = () => {
                                             📊 מגמת הכנסות ורווח נקי (6 חודשים אחרונים)
                                         </h2>
                                         <p className="text-xs text-gray-500 mt-0.5">
-                                            השוואה בין הכנסות ממנויים פעילים לרווח נקי לאחר קיזוז עלות הודעות
+                                            הכנסות שנגבו בפועל מול עלות תזכורות שנשמרו במערכת
                                         </p>
                                     </div>
 
