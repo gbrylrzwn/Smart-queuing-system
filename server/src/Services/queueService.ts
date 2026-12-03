@@ -279,7 +279,6 @@ export class QueueService {
       where: {
         businessId,
         date: window,
-        isWalkIn: false,
         NOT: { status: 'CANCELED' },
         ...(staffId ? { OR: [{ staffId }, { staffId: null }] } : {}),
       },
@@ -781,11 +780,163 @@ export class QueueService {
     });
   }
 
-  
+  /**
+   * קריאה אוטומטית ברגע ששעת התור מגיעה לפי אסיה/ירושלים.
+   * רק תור מאושר שעדיין בתוך חלון הזמן שלו, כדי לא לקרוא רטרואקטיבית לכל הבוקר.
+   */
+  public static async autoCallDueAppointments(businessId: number): Promise<void> {
+    const business = await prisma.business.findUnique({
+      where: { id: businessId },
+      select: { hasWaitingRoomAddon: true },
+    });
+    if (!business?.hasWaitingRoomAddon) return;
 
+    const clock = QueueService.jerusalemClock();
+    const parts = QueueService.parseIsoDate(clock.key);
+    if (!parts) return;
+    const nowMinutes = clock.hour * 60 + clock.minute;
+    const window = QueueService.jerusalemQueryWindow(parts.year, parts.month, parts.day);
+    const rows = await prisma.appointment.findMany({
+      where: {
+        businessId,
+        date: window,
+        status: 'CONFIRMED',
+        calledAt: null,
+      },
+    });
+    const due = QueueService.onJerusalemDay(rows, parts.year, parts.month, parts.day).filter((row) => {
+      const startMin = QueueService.clockToMinutes(row.startTime);
+      const endMin = QueueService.clockToMinutes(row.endTime, true);
+      if (Number.isNaN(startMin) || startMin > nowMinutes) return false;
+      const until = Number.isNaN(endMin) ? startMin + 1 : Math.max(endMin, startMin + 1);
+      return nowMinutes < until;
+    });
 
+    for (const row of due) {
+      await prisma.$transaction(async (tx) => {
+        const current = await tx.appointment.findUnique({ where: { id: row.id } });
+        if (!current || current.calledAt || current.status !== 'CONFIRMED') return;
+        let queueTicketNumber = current.queueTicketNumber;
+        if (!queueTicketNumber) {
+          queueTicketNumber = await QueueService.nextDailyTicket(tx, businessId, parts.year, parts.month, parts.day);
+        }
+        await tx.appointment.update({
+          where: { id: current.id },
+          data: {
+            calledAt: new Date(),
+            ...(queueTicketNumber ? { queueTicketNumber } : {}),
+          },
+        });
+      });
+    }
+  }
 
-   
-  
+  /** משבצת פנויה מוקדמת להיום לאורח שכבר אומת בעמדה. התור תופס מקום ביומן. */
+  public static async bookEarliestWalkIn(params: {
+    businessId: number;
+    serviceId: number;
+    clientId: number | null;
+    firstName: string;
+  }): Promise<{
+    id: number;
+    queueTicketNumber: number | null;
+    startTime: string;
+    endTime: string;
+    date: Date;
+    serviceName: string;
+    firstName: string;
+  }> {
+    const service = await prisma.service.findFirst({
+      where: { id: params.serviceId, businessId: params.businessId },
+    });
+    if (!service) throw new Error('SERVICE_NOT_FOUND');
+
+    const today = QueueService.jerusalemTodayKey();
+    const parts = QueueService.parseIsoDate(today);
+    if (!parts) throw new Error('BAD_DATE');
+    const { year, month, day } = parts;
+
+    const slots = await QueueService.getAvailableSlots(params.businessId, [service.id], today);
+    const startTime = slots.find((slot) => !QueueService.isPastSlot(today, slot));
+    if (!startTime) throw new Error('NO_SLOT');
+
+    const [hours, minutes] = startTime.split(':').map(Number);
+    const endTotal = hours * 60 + minutes + Math.max(1, service.durationMinutes || 15);
+    const endTime = endTotal >= 1440
+      ? '23:59'
+      : `${String(Math.floor(endTotal / 60)).padStart(2, '0')}:${String(endTotal % 60).padStart(2, '0')}`;
+    const date = new Date(year, month - 1, day);
+    date.setHours(0, 0, 0, 0);
+    const startMin = QueueService.clockToMinutes(startTime);
+    const endMin = QueueService.clockToMinutes(endTime, true);
+
+    return prisma.$transaction(async (tx) => {
+      const allStaff = await tx.staff.findMany({
+        where: { businessId: params.businessId },
+        include: { services: { select: { id: true } } },
+      });
+      let assignedStaffId: number | null = null;
+      let assignedStaffName: string | null = null;
+
+      if (allStaff.length > 0) {
+        for (const member of allStaff) {
+          const memberSlots = await QueueService.getAvailableSlots(params.businessId, [service.id], today, member.id);
+          if (!memberSlots.includes(startTime)) continue;
+          const memberApps = await QueueService.appointmentsForCalendarDay(tx, params.businessId, year, month, day, member.id);
+          const clash = memberApps.some((app) => {
+            const aStart = QueueService.clockToMinutes(app.startTime);
+            const aEnd = QueueService.clockToMinutes(app.endTime, true);
+            if (Number.isNaN(aStart) || Number.isNaN(aEnd)) return false;
+            return startMin < aEnd && endMin > aStart;
+          });
+          if (clash) continue;
+          assignedStaffId = member.id;
+          assignedStaffName = member.name;
+          break;
+        }
+        if (!assignedStaffId) throw new Error('NO_SLOT');
+      } else {
+        const businessApps = await QueueService.appointmentsForCalendarDay(tx, params.businessId, year, month, day);
+        const clash = businessApps.some((app) => {
+          const aStart = QueueService.clockToMinutes(app.startTime);
+          const aEnd = QueueService.clockToMinutes(app.endTime, true);
+          if (Number.isNaN(aStart) || Number.isNaN(aEnd)) return false;
+          return startMin < aEnd && endMin > aStart;
+        });
+        if (clash) throw new Error('NO_SLOT');
+      }
+
+      const queueTicketNumber = await QueueService.nextDailyTicket(tx, params.businessId, year, month, day);
+      const created = await tx.appointment.create({
+        data: {
+          clientId: params.clientId,
+          businessId: params.businessId,
+          serviceId: service.id,
+          staffId: assignedStaffId,
+          staffName: assignedStaffName,
+          date,
+          startTime,
+          endTime,
+          status: 'CONFIRMED',
+          isWalkIn: true,
+          walkInName: params.firstName,
+          arrivedAt: new Date(),
+          queueTicketNumber,
+          confirmToken: crypto.randomUUID(),
+        },
+      });
+
+      return {
+        id: created.id,
+        queueTicketNumber: created.queueTicketNumber,
+        startTime: created.startTime,
+        endTime: created.endTime,
+        date: created.date,
+        serviceName: service.name,
+        firstName: params.firstName,
+      };
+    });
+  }
+
 }
 

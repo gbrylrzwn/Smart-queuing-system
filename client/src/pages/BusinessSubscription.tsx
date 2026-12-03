@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import Navbar from '../components/layout/Navbar';
 import { showToast } from '../components/common/GlobalAlertModal';
+import QueueScreenLaunch from '../components/business/QueueScreenLaunch';
 
 const statusLabel = (status?: string) => {
   if (status === 'ACTIVE') return 'מנוי פעיל';
@@ -77,7 +78,12 @@ const BusinessSubscription: React.FC = () => {
       const res = await axiosClient.put('/business/addons', { [key]: next });
       const saved = res.data?.business;
       if (saved) {
-        setBusiness((current: any) => (current ? { ...current, hasWaitingRoomAddon: Boolean(saved.hasWaitingRoomAddon), hasKioskAddon: Boolean(saved.hasKioskAddon) } : current));
+        setBusiness((current: any) => (current ? {
+          ...current,
+          hasWaitingRoomAddon: Boolean(saved.hasWaitingRoomAddon),
+          hasKioskAddon: Boolean(saved.hasKioskAddon),
+          kioskDisplayPin: saved.kioskDisplayPin || current.kioskDisplayPin,
+        } : current));
       }
       if (res.data?.addonPrices) {
         setAddonPrices({
@@ -213,11 +219,6 @@ const BusinessSubscription: React.FC = () => {
                   <div>
                     <p className="text-sm font-black text-gray-900">מסך המתנה קולי</p>
                     <p className="text-[11px] text-gray-500 mt-1">₪{addonPrices.waitingRoomAddonPrice} לחודש • קריאה למסך ולטלפון של הלקוח</p>
-                    {waitingOn && business?.id && (
-                      <a href={`/waiting-room/${business.id}`} target="_blank" rel="noreferrer" className="inline-block mt-2 text-[11px] font-black text-emerald-700">
-                        פתיחת מסך ההמתנה
-                      </a>
-                    )}
                   </div>
                   <button
                     type="button"
@@ -232,11 +233,6 @@ const BusinessSubscription: React.FC = () => {
                   <div>
                     <p className="text-sm font-black text-gray-900">עמדת כניסה</p>
                     <p className="text-[11px] text-gray-500 mt-1">₪{addonPrices.kioskAddonPrice} לחודש • מספר תור מיידי לאורחים</p>
-                    {kioskOn && business?.id && (
-                      <a href={`/kiosk/${business.id}`} target="_blank" rel="noreferrer" className="inline-block mt-2 text-[11px] font-black text-emerald-700">
-                        פתיחת עמדת הכניסה
-                      </a>
-                    )}
                   </div>
                   <button
                     type="button"
@@ -248,6 +244,15 @@ const BusinessSubscription: React.FC = () => {
                   </button>
                 </div>
               </div>
+              {(waitingOn || kioskOn) && business?.id && (
+                <QueueScreenLaunch
+                  businessId={business.id}
+                  waitingRoom={waitingOn}
+                  kiosk={kioskOn}
+                  pin={String(business.kioskDisplayPin || '')}
+                  onPinSaved={(kioskDisplayPin) => setBusiness((current: any) => (current ? { ...current, kioskDisplayPin } : current))}
+                />
+              )}
             </section>
 
             <section className="bg-white rounded-3xl border border-gray-100 shadow-sm p-6 space-y-4">

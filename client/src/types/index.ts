@@ -77,6 +77,7 @@ export interface Business {
   smartBiEnabled?: boolean;
   hasWaitingRoomAddon?: boolean;
   hasKioskAddon?: boolean;
+  kioskDisplayPin?: string | null;
 }
 
 /**

@@ -841,6 +841,13 @@ export class AppointmentController {
         return;
       }
       await AppointmentController.autoCompletePastAppointments(business.id);
+      if (business.hasWaitingRoomAddon) {
+        try {
+          await QueueService.autoCallDueAppointments(business.id);
+        } catch (callError) {
+          console.error('Dashboard auto-call error:', callError);
+        }
+      }
 
       const rangeStart = new Date(startDateStr || dateStr!);
       rangeStart.setHours(0, 0, 0, 0);
@@ -1800,6 +1807,23 @@ export class AppointmentController {
       } else {
         res.status(403).json({ error: 'אין הרשאה לקרוא לתור זה.' });
         return;
+      }
+
+      const appointmentDay = QueueService.jerusalemDateKey(new Date(appointment.date));
+      const appointmentParts = QueueService.parseIsoDate(appointmentDay);
+      const [startHour, startMinute] = String(appointment.startTime || '').split(':').map(Number);
+      if (appointmentParts && Number.isInteger(startHour) && Number.isInteger(startMinute)) {
+        const startAt = QueueService.zonedWallTime(
+          appointmentParts.year,
+          appointmentParts.month,
+          appointmentParts.day,
+          startHour,
+          startMinute
+        );
+        if (startAt.getTime() > Date.now()) {
+          res.status(409).json({ error: 'אפשר לקרוא ללקוח רק כשמגיעה שעת התור. הקריאה מתבצעת אוטומטית בזמן.' });
+          return;
+        }
       }
 
       const dayKey = QueueService.jerusalemDateKey(new Date(appointment.date));

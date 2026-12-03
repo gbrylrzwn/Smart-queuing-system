@@ -1,4 +1,5 @@
 // server/src/Controllers/businessController.ts — חלק 1 מתוך 2
+import crypto from 'crypto';
 import { Request, Response, NextFunction } from 'express';
 import prisma from '../Config/db';
 import { getGatewayPricing, hasOwnClearing, tierMonthlyPrice } from '../Services/paymentGatewayService';
@@ -167,6 +168,16 @@ export class BusinessController {
       if (!businessProfile) {
         res.status(404).json({ error: 'No business found for this user.', hasBusiness: false });
         return;
+      }
+
+      const addonOn = Boolean(businessProfile.hasWaitingRoomAddon || businessProfile.hasKioskAddon);
+      if (addonOn && !/^\d{4}$/.test(String(businessProfile.kioskDisplayPin || ''))) {
+        const kioskDisplayPin = String(crypto.randomInt(0, 10000)).padStart(4, '0');
+        await prisma.business.update({
+          where: { id: businessProfile.id },
+          data: { kioskDisplayPin },
+        });
+        businessProfile.kioskDisplayPin = kioskDisplayPin;
       }
 
       const settings = await prisma.systemSettings.findUnique({ where: { id: 1 } });
@@ -1628,12 +1639,25 @@ export class BusinessController {
         return;
       }
 
-      const data: { hasWaitingRoomAddon?: boolean; hasKioskAddon?: boolean } = {};
+      const data: { hasWaitingRoomAddon?: boolean; hasKioskAddon?: boolean; kioskDisplayPin?: string } = {};
       if (typeof req.body?.hasWaitingRoomAddon === 'boolean') {
         data.hasWaitingRoomAddon = req.body.hasWaitingRoomAddon;
       }
       if (typeof req.body?.hasKioskAddon === 'boolean') {
         data.hasKioskAddon = req.body.hasKioskAddon;
+      }
+      if (req.body?.kioskDisplayPin !== undefined) {
+        const pin = String(req.body.kioskDisplayPin || '').trim();
+        if (!/^\d{4}$/.test(pin)) {
+          res.status(400).json({ error: 'קוד הגישה חייב להיות 4 ספרות.' });
+          return;
+        }
+        data.kioskDisplayPin = pin;
+      }
+      const waitingOn = data.hasWaitingRoomAddon ?? business.hasWaitingRoomAddon;
+      const kioskOn = data.hasKioskAddon ?? business.hasKioskAddon;
+      if ((waitingOn || kioskOn) && !data.kioskDisplayPin && !/^\d{4}$/.test(String(business.kioskDisplayPin || ''))) {
+        data.kioskDisplayPin = String(crypto.randomInt(0, 10000)).padStart(4, '0');
       }
       if (Object.keys(data).length === 0) {
         res.status(400).json({ error: 'לא נבחר תוסף לעדכון.' });
@@ -1652,6 +1676,7 @@ export class BusinessController {
           id: updated.id,
           hasWaitingRoomAddon: updated.hasWaitingRoomAddon,
           hasKioskAddon: updated.hasKioskAddon,
+          kioskDisplayPin: updated.kioskDisplayPin,
           monthlyFee: updated.monthlyFee,
         },
         addonPrices: {

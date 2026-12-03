@@ -94,6 +94,7 @@ model Business {
   monthlyFee           Float             @default(99) // תעריף מנוי חודשי בש"ח (ברירת מחדל 99 ₪)
   hasWaitingRoomAddon  Boolean           @default(false) // תוסף מסך המתנה הקולי
   hasKioskAddon        Boolean           @default(false) // תוסף עמדת הכניסה
+  kioskDisplayPin      String? // קוד בן 4 ספרות לפתיחת מסך ההמתנה ועמדת הכניסה
   clearingApiKey       String? // מפתח סליקה אישי של Meshulam / Grow, אם בעל העסק חיבר סליקה משלו
   clearingPageCode     String? // קוד עמוד הסליקה האישי
   clearingSandbox      Boolean           @default(true) // בדיקות מול סביבת ה-sandbox של הסליקה
@@ -193,6 +194,7 @@ model Appointment {
   confirmToken      String?           @unique @default(uuid())
   queueTicketNumber Int?
   calledAt          DateTime?
+  arrivedAt         DateTime? // סימון הגעה מעמדת הכניסה, בלי להקדים את הקריאה
   isWalkIn          Boolean           @default(false)
   walkInName        String?
   review            Review?

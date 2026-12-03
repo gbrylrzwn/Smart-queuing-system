@@ -3,7 +3,7 @@ import axiosClient from '../api/axiosClient';
 import Navbar from '../components/layout/Navbar';
 import { hebrewDayInfo, hebrewMonthHeading, loadCalendarSystem, saveCalendarSystem, CalendarSystem } from '../utils/hebrewCalendar';
 import { showToast } from '../components/common/GlobalAlertModal';
-import { isLiveEntryWindow, useJerusalemClock } from '../utils/liveSlot';
+import { hasAppointmentStartArrived, isLiveEntryWindow, useJerusalemClock } from '../utils/liveSlot';
 
 const DAY_LABELS = ['יום ראשון', 'יום שני', 'יום שלישי', 'יום רביעי', 'יום חמישי', 'יום שישי', 'שבת'];
 const SCHEDULE_DAY_NAMES = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
@@ -385,19 +385,24 @@ const StaffDashboard: React.FC = () => {
                       <p className="text-xs text-slate-600 font-bold mt-1">{app.service?.name} • {app.client?.phone || (app.isWalkIn ? 'אורח מהעמדה' : 'ללא טלפון')}</p>
                       {isCompleted && <span className="text-[11px] font-black text-emerald-700">הטיפול הושלם</span>}
                       {isCanceled && <span className="text-[11px] font-black text-red-600">בוטל</span>}
-                      {staff?.business?.hasWaitingRoomAddon && !isCanceled && !isCompleted && (
+                      {staff?.business?.hasWaitingRoomAddon && !isCanceled && !isCompleted && (() => {
+                        const canCall = hasAppointmentStartArrived(app, slotNow);
+                        return (
                         <button
                           type="button"
-                          disabled={callingId === app.id}
+                          disabled={!canCall || callingId === app.id}
+                          title={canCall ? undefined : 'הקריאה מתבצעת אוטומטית בשעת התור'}
                           onClick={(event) => {
                             event.stopPropagation();
+                            if (!canCall) return;
                             callStaffClient(app);
                           }}
-                          className="mt-2 px-3 py-1.5 bg-emerald-600 text-white text-[11px] font-black rounded-xl cursor-pointer disabled:opacity-60"
+                          className={`mt-2 px-3 py-1.5 text-white text-[11px] font-black rounded-xl disabled:opacity-60 ${canCall ? 'bg-emerald-600 cursor-pointer' : 'bg-slate-300 cursor-not-allowed'}`}
                         >
-                          {callingId === app.id ? 'קורא...' : 'קרא ללקוח'}
+                          {callingId === app.id ? 'קורא...' : !canCall ? 'ממתין לשעת התור' : app.calledAt ? 'קרא שוב' : 'קרא ללקוח'}
                         </button>
-                      )}
+                        );
+                      })()}
                     </div>
                   );
                 })}

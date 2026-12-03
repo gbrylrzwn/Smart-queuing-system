@@ -174,6 +174,13 @@ export class StaffAuthController {
       }
 
       await AppointmentController.autoCompletePastAppointments(staffProfile.businessId);
+      if (staffProfile.business?.hasWaitingRoomAddon) {
+        try {
+          await QueueService.autoCallDueAppointments(staffProfile.businessId);
+        } catch (callError) {
+          console.error('Staff auto-call error:', callError);
+        }
+      }
 
       const appointments = await prisma.appointment.findMany({
         where: {

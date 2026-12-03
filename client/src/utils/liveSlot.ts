@@ -33,6 +33,21 @@ export const appointmentDayKeyInJerusalem = (value: string | Date) => {
   }).format(parsed);
 };
 
+/** שעת ההתחלה של התור כבר הגיעה לפי שעון ירושלים. */
+export const hasAppointmentStartArrived = (
+  app: { date: string | Date; startTime?: string },
+  now: Date = new Date()
+) => {
+  const [hour, minute] = String(app.startTime || '').split(':').map(Number);
+  if (!Number.isInteger(hour) || !Number.isInteger(minute)) return false;
+  const wall = jerusalemNowParts(now);
+  const dayKey = appointmentDayKeyInJerusalem(app.date);
+  if (!dayKey) return false;
+  if (dayKey < wall.key) return true;
+  if (dayKey > wall.key) return false;
+  return wall.minutes >= hour * 60 + minute;
+};
+
 /** חמש הדקות הראשונות מתחילת תור מאושר, לפי שעון ירושלים. */
 export const isLiveEntryWindow = (
   app: { date: string | Date; startTime?: string; status?: string },

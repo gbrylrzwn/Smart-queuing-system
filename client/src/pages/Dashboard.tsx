@@ -9,7 +9,8 @@ import SmartBiPanel from '../components/business/SmartBiPanel';
 import StaffAccessModal from '../components/business/StaffAccessModal';
 import { hebrewDayInfo, hebrewMonthHeading, loadCalendarSystem, saveCalendarSystem, CalendarSystem } from '../utils/hebrewCalendar';
 import HebrewDatePicker from '../components/common/HebrewDatePicker';
-import { isLiveEntryWindow, useJerusalemClock } from '../utils/liveSlot';
+import { hasAppointmentStartArrived, isLiveEntryWindow, useJerusalemClock } from '../utils/liveSlot';
+import QueueScreenLaunch from '../components/business/QueueScreenLaunch';
 
 const SCHEDULE_DAY_NAMES = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 
@@ -790,6 +791,15 @@ const Dashboard: React.FC = () => {
                         </div>
                     </div>
 
+                    {myBusiness && (myBusiness.hasWaitingRoomAddon || myBusiness.hasKioskAddon) && (
+                        <QueueScreenLaunch
+                            businessId={myBusiness.id}
+                            waitingRoom={Boolean(myBusiness.hasWaitingRoomAddon)}
+                            kiosk={Boolean(myBusiness.hasKioskAddon)}
+                            pin={String(myBusiness.kioskDisplayPin || '')}
+                            onPinSaved={(kioskDisplayPin) => setMyBusiness({ ...myBusiness, kioskDisplayPin })}
+                        />
+                    )}
 
                     {myBusiness && (<>
                         <div className="mt-3 pt-3 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
@@ -965,16 +975,6 @@ const Dashboard: React.FC = () => {
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-8" dir="rtl">
 
                         <div className="lg:col-span-2 space-y-6 text-right" dir="rtl">
-                            {(myBusiness.hasWaitingRoomAddon || myBusiness.hasKioskAddon) && (
-                                <div className="flex flex-wrap gap-2">
-                                    {myBusiness.hasWaitingRoomAddon && (
-                                        <a href={`/waiting-room/${myBusiness.id}`} target="_blank" rel="noreferrer" className="px-3 py-2 bg-emerald-600 text-white text-[11px] font-black rounded-xl">מסך המתנה</a>
-                                    )}
-                                    {myBusiness.hasKioskAddon && (
-                                        <a href={`/kiosk/${myBusiness.id}`} target="_blank" rel="noreferrer" className="px-3 py-2 bg-slate-900 text-white text-[11px] font-black rounded-xl">עמדת כניסה</a>
-                                    )}
-                                </div>
-                            )}
                             <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden text-right" dir="rtl">
                                 <div className="px-6 py-4 border-b border-gray-100 bg-gray-50/50 flex justify-between items-center w-full" dir="rtl">
                                     <div className="flex flex-wrap items-center gap-3">
@@ -1225,16 +1225,20 @@ const Dashboard: React.FC = () => {
                                                                         ) : (
                                                                             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-green-50 text-green-700 border border-green-100">מאושר</span>
                                                                         )}
-                                                                        {myBusiness?.hasWaitingRoomAddon && app.status !== 'PAID' && (
+                                                                        {myBusiness?.hasWaitingRoomAddon && app.status !== 'PAID' && (() => {
+                                                                            const canCall = hasAppointmentStartArrived(app, slotNow);
+                                                                            return (
                                                                             <button
                                                                                 type="button"
-                                                                                disabled={callingId === app.id}
+                                                                                disabled={!canCall || callingId === app.id}
+                                                                                title={canCall ? undefined : 'הקריאה מתבצעת אוטומטית בשעת התור'}
                                                                                 onClick={() => callOwnerClient(app)}
-                                                                                className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-600 text-white cursor-pointer disabled:opacity-60"
+                                                                                className={`px-2.5 py-0.5 rounded-full text-[10px] font-black text-white ${canCall ? 'bg-emerald-600 cursor-pointer' : 'bg-gray-300 cursor-not-allowed'} disabled:opacity-60`}
                                                                             >
-                                                                                {callingId === app.id ? 'קורא...' : 'קרא ללקוח'}
+                                                                                {callingId === app.id ? 'קורא...' : !canCall ? 'ממתין לשעת התור' : app.calledAt ? 'קרא שוב' : 'קרא ללקוח'}
                                                                             </button>
-                                                                        )}
+                                                                            );
+                                                                        })()}
                                                                         {app.clientConfirmed && app.status !== 'PAID' && (
                                                                             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200">
                                                                                 ✅ אישר הגעה

@@ -45,7 +45,8 @@ axiosClient.interceptors.response.use(
     }
 
     // אם האסימון פג תוקף או לא תקין (ולא מדובר בניסיון התחברות כושל) — ננקה את הזיכרון ונעביר למסך ההתחברות
-    if (status === 401 && !requestUrl.includes('/auth/login') && !requestUrl.includes('/auth/verify-otp')) {
+    const isPublicQueue = requestUrl.includes('/queue/');
+    if (status === 401 && !requestUrl.includes('/auth/login') && !requestUrl.includes('/auth/verify-otp') && !isPublicQueue) {
       localStorage.removeItem('token');
       localStorage.removeItem('user');
       if (window.location.pathname !== '/login') {
