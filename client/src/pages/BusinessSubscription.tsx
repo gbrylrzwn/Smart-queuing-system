@@ -3,8 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import Navbar from '../components/layout/Navbar';
 import { showToast } from '../components/common/GlobalAlertModal';
-import QueueScreenLaunch from '../components/business/QueueScreenLaunch';
-
 const statusLabel = (status?: string) => {
   if (status === 'ACTIVE') return 'מנוי פעיל';
   if (status === 'SUSPENDED') return 'מנוי מושעה';
@@ -245,21 +243,19 @@ const BusinessSubscription: React.FC = () => {
                   </button>
                 </div>
               </div>
-              {(waitingOn || kioskOn) && business?.id && (
-                <QueueScreenLaunch
-                  businessId={business.id}
-                  waitingRoom={waitingOn}
-                  kiosk={kioskOn}
-                  pin={String(business.kioskDisplayPin || '')}
-                  displayAccessEnabled={Boolean(business.displayAccessEnabled)}
-                  onPinSaved={(kioskDisplayPin) => setBusiness((current: any) => (current ? { ...current, kioskDisplayPin } : current))}
-                  onAccessSaved={(displayAccessEnabled, kioskDisplayPin) => setBusiness((current: any) => (
-                    current
-                      ? { ...current, displayAccessEnabled, ...(kioskDisplayPin ? { kioskDisplayPin } : {}) }
-                      : current
-                  ))}
-                />
-              )}
+              <div className="rounded-2xl border border-blue-100 bg-blue-50/70 p-4 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs font-bold text-slate-700 leading-relaxed">
+                  ניהול חיבור המסך החיצוני וקוד הגישה נמצא ב
+                  <span className="font-black text-slate-900"> הגדרות חשבון -&gt; פרופיל העסק וחיבורים</span>
+                </p>
+                <button
+                  type="button"
+                  onClick={() => navigate('/profile?tab=connections')}
+                  className="px-4 py-2 rounded-xl bg-white border border-blue-200 text-blue-700 text-xs font-black cursor-pointer whitespace-nowrap"
+                >
+                  להגדרות החשבון
+                </button>
+              </div>
             </section>
 
             <section className="bg-white rounded-3xl border border-gray-100 shadow-sm p-6 space-y-4">

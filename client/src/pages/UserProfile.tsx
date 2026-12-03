@@ -1,13 +1,19 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
 import { showToast } from '../components/common/GlobalAlertModal';
+import QueueScreenLaunch from '../components/business/QueueScreenLaunch';
+import { registerBiometricPasskey, getBiometricCapability, BiometricCapability } from '../utils/passkeyHelper';
+
+type OwnerTab = 'personal' | 'business';
 
 const UserProfile: React.FC = () => {
   const { user, updateUser, logout } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const isOwner = user?.role === 'BUSINESS_OWNER';
 
   const [name, setName] = useState<string>('');
   const [phone, setPhone] = useState<string>('');
@@ -27,6 +33,16 @@ const UserProfile: React.FC = () => {
   const [confirmCancelBusiness, setConfirmCancelBusiness] = useState<boolean>(false);
   const [cancelingBusiness, setCancelingBusiness] = useState<boolean>(false);
   const [myBusiness, setMyBusiness] = useState<any>(null);
+  const [businessLoading, setBusinessLoading] = useState<boolean>(false);
+  const [ownerTab, setOwnerTab] = useState<OwnerTab>('personal');
+
+  const [currentPassword, setCurrentPassword] = useState<string>('');
+  const [newPassword, setNewPassword] = useState<string>('');
+  const [confirmPassword, setConfirmPassword] = useState<string>('');
+  const [passwordSaving, setPasswordSaving] = useState<boolean>(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [biometricCap, setBiometricCap] = useState<BiometricCapability>({ supported: false, label: '' });
+  const [biometricBusy, setBiometricBusy] = useState<boolean>(false);
 
   const handleCancelBusiness = async () => {
     try {
@@ -51,11 +67,35 @@ const UserProfile: React.FC = () => {
 
   useEffect(() => {
     if (user?.role !== 'BUSINESS_OWNER') return;
+    if (searchParams.get('tab') === 'connections') {
+      setOwnerTab('business');
+    }
+  }, [user?.role, searchParams]);
+
+  useEffect(() => {
+    if (user?.role !== 'BUSINESS_OWNER') return;
+    let active = true;
+    setBusinessLoading(true);
     axiosClient
       .get('/business/my-business')
-      .then((res) => setMyBusiness(res.data?.business || null))
-      .catch(() => setMyBusiness(null));
+      .then((res) => {
+        if (active) setMyBusiness(res.data?.business || null);
+      })
+      .catch(() => {
+        if (active) setMyBusiness(null);
+      })
+      .finally(() => {
+        if (active) setBusinessLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [user?.role]);
+
+  useEffect(() => {
+    if (!isOwner) return;
+    getBiometricCapability().then(setBiometricCap);
+  }, [isOwner]);
 
   const saveBusinessPhoto = async (imageUrl: string) => {
     if (!myBusiness) return;
@@ -81,6 +121,54 @@ const UserProfile: React.FC = () => {
       setErrorMessage(err.response?.data?.error || 'נכשלנו בעדכון הפרטים. אנא נסה שנית.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleUpdatePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordError(null);
+    if (newPassword.length < 6) {
+      setPasswordError('הסיסמה החדשה חייבת להכיל לפחות 6 תווים.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError('הסיסמה החדשה ואימות הסיסמה אינם תואמים.');
+      return;
+    }
+    try {
+      setPasswordSaving(true);
+      const response = await axiosClient.put('/auth/update-password', { currentPassword, newPassword });
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      showToast(response.data?.message || 'הסיסמה עודכנה בהצלחה.');
+    } catch (err: any) {
+      setPasswordError(err.response?.data?.error || 'עדכון הסיסמה נכשל. אנא נסה שנית.');
+    } finally {
+      setPasswordSaving(false);
+    }
+  };
+
+  const connectGoogleCalendar = async () => {
+    try {
+      const res = await axiosClient.get('/google-calendar/auth-url');
+      if (res.data?.url) {
+        window.location.href = res.data.url;
+      }
+    } catch {
+      showToast('שגיאה בפתיחת חלון ההתחברות ליומן Google. אנא ודא שהשרת פועל.');
+    }
+  };
+
+  const enableBiometric = async () => {
+    try {
+      setBiometricBusy(true);
+      const msg = await registerBiometricPasskey();
+      showToast(msg);
+    } catch (err: any) {
+      showToast(err?.message || 'לא ניתן היה להגדיר זיהוי ביומטרי במכשיר זה.');
+    } finally {
+      setBiometricBusy(false);
     }
   };
 
@@ -128,11 +216,18 @@ const UserProfile: React.FC = () => {
       setDeletingAccount(false);
     }
   };
+
+  const waitingOn = Boolean(myBusiness?.hasWaitingRoomAddon);
+  const kioskOn = Boolean(myBusiness?.hasKioskAddon);
+  const googleConnected = Boolean(myBusiness?.googleRefreshToken);
+  const showPersonal = !isOwner || ownerTab === 'personal';
+  const showBusiness = isOwner && ownerTab === 'business';
+
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col font-sans relative" dir="rtl">
       <Navbar />
 
-      <main className="flex-1 max-w-xl w-full mx-auto px-4 py-12 flex flex-col items-center z-10 space-y-6">
+      <main className={`flex-1 w-full mx-auto px-4 py-12 flex flex-col items-center z-10 space-y-6 ${isOwner ? 'max-w-2xl' : 'max-w-xl'}`}>
       <div className="w-full bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden text-right p-8 relative" dir="rtl">
   <button
     type="button"
@@ -151,62 +246,35 @@ const UserProfile: React.FC = () => {
             <p className="text-xs text-gray-400 font-bold mt-1 text-center">עריכת פרטים אישיים וניהול החשבון</p>
           </div>
 
-          {user?.role === 'BUSINESS_OWNER' && myBusiness && (
-            <div className="mb-8 pb-6 border-b border-gray-50 text-right" dir="rtl">
-              <p className="text-xs font-bold text-gray-500 mb-3">תמונת הפרופיל של העסק</p>
-              <div className="flex items-center gap-4">
-                <div className="w-16 h-16 rounded-full overflow-hidden border-2 border-white shadow-md bg-slate-100 shrink-0">
-                  {myBusiness.imageUrl ? (
-                    <img src={myBusiness.imageUrl} alt="תמונת העסק" className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-slate-400 text-xl">📷</div>
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="cursor-pointer px-3 py-1.5 rounded-full bg-slate-900 text-white text-[11px] font-black hover:bg-slate-800">
-                    {myBusiness.imageUrl ? 'החלפת תמונה' : 'העלאת תמונה'}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        const reader = new FileReader();
-                        reader.onloadend = async () => {
-                          try {
-                            await saveBusinessPhoto(String(reader.result || ''));
-                            showToast('תמונת העסק עודכנה בהצלחה!');
-                          } catch {
-                            showToast('נכשלנו בשמירת התמונה בשרת.');
-                          }
-                        };
-                        reader.readAsDataURL(file);
-                        e.target.value = '';
-                      }}
-                    />
-                  </label>
-                  {myBusiness.imageUrl && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await saveBusinessPhoto('');
-                          showToast('תמונת העסק נמחקה בהצלחה!');
-                        } catch {
-                          showToast('נכשלנו במחיקת התמונה מהשרת.');
-                        }
-                      }}
-                      className="px-3 py-1.5 rounded-full bg-white text-red-600 border border-red-200 text-[11px] font-black cursor-pointer"
-                    >
-                      הסרה
-                    </button>
-                  )}
-                </div>
-              </div>
+          {isOwner && (
+            <div className="grid grid-cols-2 gap-1 p-1 mb-8 bg-gray-100 rounded-2xl" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={ownerTab === 'personal'}
+                onClick={() => setOwnerTab('personal')}
+                className={`px-3 py-2.5 rounded-xl text-[11px] sm:text-xs font-black leading-tight text-center cursor-pointer transition-all ${
+                  ownerTab === 'personal' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-800'
+                }`}
+              >
+                פרטים אישיים ואבטחה
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={ownerTab === 'business'}
+                onClick={() => setOwnerTab('business')}
+                className={`px-3 py-2.5 rounded-xl text-[11px] sm:text-xs font-black leading-tight text-center cursor-pointer transition-all ${
+                  ownerTab === 'business' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-800'
+                }`}
+              >
+                פרופיל העסק וחיבורים
+              </button>
             </div>
           )}
 
+          {showPersonal && (
+            <>
           {errorMessage && (
             <div className="mb-6 p-4 rounded-2xl text-xs font-bold text-right border bg-red-50 text-red-600 border-red-100" dir="rtl">
               {errorMessage}
@@ -264,6 +332,86 @@ const UserProfile: React.FC = () => {
               </button>
             </div>
           </form>
+
+          {isOwner && (
+            <form onSubmit={handleUpdatePassword} className="mt-8 pt-6 border-t border-gray-100 space-y-4 text-right" dir="rtl">
+              <div>
+                <h3 className="text-sm font-black text-gray-800">עדכון סיסמה</h3>
+                <p className="text-[11px] text-gray-400 font-bold mt-1">הסיסמה החדשה חייבת להכיל לפחות 6 תווים.</p>
+              </div>
+              {passwordError && (
+                <div className="p-3 rounded-2xl text-xs font-bold text-right border bg-red-50 text-red-600 border-red-100">
+                  {passwordError}
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-bold text-gray-500 mb-1.5">סיסמה נוכחית</label>
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm font-semibold text-gray-800 text-right bg-gray-50/50"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-500 mb-1.5">סיסמה חדשה</label>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm font-semibold text-gray-800 text-right bg-gray-50/50"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-500 mb-1.5">אימות סיסמה חדשה</label>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm font-semibold text-gray-800 text-right bg-gray-50/50"
+                  required
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={passwordSaving}
+                className="w-full py-3 px-6 text-sm font-bold rounded-xl text-white bg-slate-900 hover:bg-slate-800 shadow-sm active:scale-[0.98] transition-all text-center cursor-pointer disabled:opacity-60"
+              >
+                {passwordSaving ? 'מעדכן סיסמה...' : 'עדכון סיסמה'}
+              </button>
+            </form>
+          )}
+
+          {isOwner && (
+            <div className="mt-8 pt-6 border-t border-gray-100 text-right" dir="rtl">
+              <h3 className="text-sm font-black text-gray-800">זיהוי ביומטרי / מפתח כניסה</h3>
+              {biometricCap.supported ? (
+                <div className="mt-3 flex items-center justify-between gap-3 bg-indigo-50/70 p-4 rounded-2xl border border-indigo-100">
+                  <div>
+                    <p className="text-xs font-black text-indigo-800">הפעל {biometricCap.label}</p>
+                    <p className="text-[11px] text-indigo-500/90 mt-0.5">הכניסה תישמר במכשיר הזה בלבד.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={enableBiometric}
+                    disabled={biometricBusy}
+                    className="px-4 py-2 bg-white hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap disabled:opacity-60"
+                  >
+                    {biometricBusy ? 'מגדיר...' : 'הפעלה'}
+                  </button>
+                </div>
+              ) : (
+                <p className="text-[11px] font-bold text-gray-400 mt-2">
+                  הגדרת זיהוי ביומטרי זמינה ממכשיר נייד שתומך בטביעת אצבע או בזיהוי פנים.
+                </p>
+              )}
+            </div>
+          )}
 
           {/* אזור מחיקת חשבון (הועבר מהתפריט הצדדי להגדרות) */}
           <div className="mt-10 pt-6 border-t border-gray-100">
@@ -356,47 +504,149 @@ const UserProfile: React.FC = () => {
               </div>
             )}
           </div>
-                    {/* אזור ביטול רישום עסק (מוצג לבעלי עסקים בלבד בתוך ההגדרות) */}
-                    {user?.role === 'BUSINESS_OWNER' && (
-            <div className="mt-4 pt-4 border-t border-gray-100">
-              {!confirmCancelBusiness ? (
-                <div className="flex items-center justify-between bg-amber-50/60 p-4 rounded-2xl border border-amber-100">
-                  <div>
-                    <h4 className="text-xs font-black text-amber-800">ביטול רישום העסק במערכת</h4>
-                    <p className="text-[11px] text-amber-600/90 mt-0.5">פעולה זו תמחק את פרופיל העסק, השירותים והיומן לצמיתות.</p>
+            </>
+          )}
+
+          {showBusiness && (
+            <div className="space-y-8 text-right" dir="rtl">
+              <div>
+                <p className="text-xs font-bold text-gray-500 mb-3">תמונת הפרופיל של העסק</p>
+                {businessLoading ? (
+                  <p className="text-xs font-bold text-gray-400">טוען את פרופיל העסק...</p>
+                ) : myBusiness ? (
+                  <div className="flex items-center gap-4">
+                    <div className="w-16 h-16 rounded-full overflow-hidden border-2 border-white shadow-md bg-slate-100 shrink-0">
+                      {myBusiness.imageUrl ? (
+                        <img src={myBusiness.imageUrl} alt="תמונת העסק" className="w-full h-full object-cover" />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-slate-400 text-xl">📷</div>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="cursor-pointer px-3 py-1.5 rounded-full bg-slate-900 text-white text-[11px] font-black hover:bg-slate-800">
+                        {myBusiness.imageUrl ? 'החלפת תמונה' : 'העלאת תמונה'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            const reader = new FileReader();
+                            reader.onloadend = async () => {
+                              try {
+                                await saveBusinessPhoto(String(reader.result || ''));
+                                showToast('תמונת העסק עודכנה בהצלחה!');
+                              } catch {
+                                showToast('נכשלנו בשמירת התמונה בשרת.');
+                              }
+                            };
+                            reader.readAsDataURL(file);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                      {myBusiness.imageUrl && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await saveBusinessPhoto('');
+                              showToast('תמונת העסק נמחקה בהצלחה!');
+                            } catch {
+                              showToast('נכשלנו במחיקת התמונה מהשרת.');
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-full bg-white text-red-600 border border-red-200 text-[11px] font-black cursor-pointer"
+                        >
+                          הסרה
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmCancelBusiness(true)}
-                    className="px-4 py-2 bg-white hover:bg-amber-500 text-amber-700 hover:text-white border border-amber-200 rounded-xl text-xs font-bold transition-all shadow-2xs cursor-pointer whitespace-nowrap"
-                  >
-                    בטל רישום עסק
-                  </button>
-                </div>
-              ) : (
-                <div className="p-4 bg-amber-50 rounded-2xl border border-amber-200 text-center">
-                  <p className="text-xs font-bold text-gray-800 mb-3">
-                    האם אתה בטוח שברצונך לבטל את רישום העסק ולמחוק את היומן לצמיתות?
+                ) : (
+                  <p className="text-xs font-bold text-gray-500">לא נמצא עסק משויך לחשבון.</p>
+                )}
+              </div>
+
+              <div className="pt-6 border-t border-gray-100">
+                <h3 className="text-sm font-black text-gray-800">סנכרון ליומן Google</h3>
+                <p className="text-[11px] font-bold text-gray-400 mt-1">
+                  {googleConnected ? 'העסק מחובר ליומן Google.' : 'העסק עדיין לא מחובר ליומן Google.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={connectGoogleCalendar}
+                  className="mt-3 px-4 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-black cursor-pointer"
+                >
+                  סנכרון ליומן Google
+                </button>
+              </div>
+
+              <div className="pt-6 border-t border-gray-100">
+                {businessLoading ? (
+                  <p className="text-xs font-bold text-gray-400">טוען חיבורי מסך...</p>
+                ) : myBusiness?.id && (waitingOn || kioskOn) ? (
+                  <QueueScreenLaunch
+                    businessId={Number(myBusiness.id)}
+                    waitingRoom={waitingOn}
+                    kiosk={kioskOn}
+                    pin={String(myBusiness.kioskDisplayPin || '')}
+                    displayAccessEnabled={Boolean(myBusiness.displayAccessEnabled)}
+                    onPinSaved={(kioskDisplayPin) => setMyBusiness((current: any) => (current ? { ...current, kioskDisplayPin } : current))}
+                    onAccessSaved={(displayAccessEnabled, kioskDisplayPin) => setMyBusiness((current: any) => (
+                      current
+                        ? { ...current, displayAccessEnabled, ...(kioskDisplayPin ? { kioskDisplayPin } : {}) }
+                        : current
+                    ))}
+                  />
+                ) : (
+                  <p className="text-xs font-bold text-gray-500 leading-relaxed">
+                    חיבור המסך החיצוני יופיע כאן אחרי הפעלת תוסף מסך המתנה או עמדת כניסה במסך המנוי.
                   </p>
-                  <div className="flex gap-2 justify-center">
+                )}
+              </div>
+
+              <div className="pt-2 border-t border-gray-100">
+                {!confirmCancelBusiness ? (
+                  <div className="flex items-center justify-between bg-amber-50/60 p-4 rounded-2xl border border-amber-100">
+                    <div>
+                      <h4 className="text-xs font-black text-amber-800">ביטול רישום העסק במערכת</h4>
+                      <p className="text-[11px] text-amber-600/90 mt-0.5">פעולה זו תמחק את פרופיל העסק, השירותים והיומן לצמיתות.</p>
+                    </div>
                     <button
                       type="button"
-                      onClick={handleCancelBusiness}
-                      disabled={cancelingBusiness}
-                      className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs rounded-xl transition-all shadow-sm cursor-pointer"
+                      onClick={() => setConfirmCancelBusiness(true)}
+                      className="px-4 py-2 bg-white hover:bg-amber-500 text-amber-700 hover:text-white border border-amber-200 rounded-xl text-xs font-bold transition-all shadow-2xs cursor-pointer whitespace-nowrap"
                     >
-                      {cancelingBusiness ? 'מבטל רישום...' : 'כן, בטל רישום עסק'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmCancelBusiness(false)}
-                      className="px-4 py-2 bg-white text-gray-600 border border-gray-200 font-bold text-xs rounded-xl hover:bg-gray-50 cursor-pointer"
-                    >
-                      חזור
+                      בטל רישום עסק
                     </button>
                   </div>
-                </div>
-              )}
+                ) : (
+                  <div className="p-4 bg-amber-50 rounded-2xl border border-amber-200 text-center">
+                    <p className="text-xs font-bold text-gray-800 mb-3">
+                      האם אתה בטוח שברצונך לבטל את רישום העסק ולמחוק את היומן לצמיתות?
+                    </p>
+                    <div className="flex gap-2 justify-center">
+                      <button
+                        type="button"
+                        onClick={handleCancelBusiness}
+                        disabled={cancelingBusiness}
+                        className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs rounded-xl transition-all shadow-sm cursor-pointer"
+                      >
+                        {cancelingBusiness ? 'מבטל רישום...' : 'כן, בטל רישום עסק'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmCancelBusiness(false)}
+                        className="px-4 py-2 bg-white text-gray-600 border border-gray-200 font-bold text-xs rounded-xl hover:bg-gray-50 cursor-pointer"
+                      >
+                        חזור
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

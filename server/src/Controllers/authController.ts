@@ -644,6 +644,52 @@ export const updateProfile = async (req: Request, res: Response, next: NextFunct
   }
   
 };
+
+export const updatePassword = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const userId = Number((req as any).user?.userId || (req as any).user?.id);
+    const currentPassword = String(req.body.currentPassword || '');
+    const newPassword = String(req.body.newPassword || '');
+
+    if (!userId || isNaN(userId)) {
+      res.status(401).json({ error: 'משתמש לא מורשה במערכת.' });
+      return;
+    }
+
+    if (!currentPassword || !newPassword) {
+      res.status(400).json({ error: 'יש להזין את הסיסמה הנוכחית ואת הסיסמה החדשה.' });
+      return;
+    }
+
+    if (newPassword.length < 6) {
+      res.status(400).json({ error: 'הסיסמה החדשה חייבת להכיל לפחות 6 תווים.' });
+      return;
+    }
+
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) {
+      res.status(404).json({ error: 'החשבון לא נמצא.' });
+      return;
+    }
+
+    const isCurrentValid = await bcrypt.compare(currentPassword, user.password);
+    if (!isCurrentValid) {
+      res.status(400).json({ error: 'הסיסמה הנוכחית שגויה.' });
+      return;
+    }
+
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    await prisma.user.update({
+      where: { id: userId },
+      data: { password: hashedPassword },
+    });
+
+    res.status(200).json({ message: 'הסיסמה עודכנה בהצלחה.' });
+  } catch (error) {
+    next(error);
+  }
+};
+
 const passwordResetStore = new Map<string, { code: string; userId: number; attempts: number; expiresAt: number }>();
 
 export const requestPasswordReset = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
