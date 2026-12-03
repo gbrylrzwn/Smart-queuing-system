@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { UserRole } from '../../types';
 import axiosClient from '../../api/axiosClient';
@@ -68,7 +68,9 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, enforceCl
     return <Navigate to={user.role === 'STAFF' ? '/staff-dashboard' : '/'} replace />;
   }
 
-  if (user.role === 'BUSINESS_OWNER' && isSuspended) {
+  const onSubscriptionPage = location.pathname.replace(/\/+$/, '') === '/business-subscription';
+
+  if (user.role === 'BUSINESS_OWNER' && isSuspended && !onSubscriptionPage) {
     return (
       <div className="min-h-screen bg-gray-50 flex flex-col font-sans" dir="rtl">
         <Navbar />
@@ -84,6 +86,12 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, enforceCl
             <p className="text-xs text-gray-400">
               לפרטים ולהסדרת המנוי אנא פנה לתמיכה הטכנית של המערכת.
             </p>
+            <Link
+              to="/business-subscription"
+              className="block w-full py-3.5 bg-blue-600 hover:bg-blue-700 text-white font-black text-sm rounded-2xl shadow-md transition-all"
+            >
+              מעבר למנוי, מכסות ותמיכה
+            </Link>
           </div>
         </div>
       </div>
