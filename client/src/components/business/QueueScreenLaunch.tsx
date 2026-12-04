@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import axiosClient from '../../api/axiosClient';
 import { useAuth } from '../../context/AuthContext';
 import { showToast } from '../common/GlobalAlertModal';
@@ -41,7 +41,21 @@ type ScreenStatusRowProps = {
   addonActive: boolean;
   accessActive: boolean;
   url: string;
+  loginUrl: string;
+  businessId: number;
+  pin: string;
 };
+
+const screenShareMessage = (title: string, url: string, loginUrl: string, businessId: number, pin: string) =>
+  [
+    `שם המסך: ${title}`,
+    `קישור ישיר למסך: ${url}`,
+    `קישור כניסה: ${loginUrl}`,
+    `מזהה העסק: ${businessId}`,
+    `קוד גישה: ${pin || 'לא הוגדר'}`,
+  ].join('\n');
+
+const isMobileDevice = () => /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 
 const ScreenStatusRow: React.FC<ScreenStatusRowProps> = ({
   title,
@@ -49,16 +63,67 @@ const ScreenStatusRow: React.FC<ScreenStatusRowProps> = ({
   addonActive,
   accessActive,
   url,
+  loginUrl,
+  businessId,
+  pin,
 }) => {
   const live = addonActive && accessActive;
+  const [shareOpen, setShareOpen] = useState(false);
+  const shareRef = useRef<HTMLDivElement>(null);
 
-  const copyUrl = async () => {
+  useEffect(() => {
+    if (!shareOpen) return;
+    const onPointer = (event: MouseEvent) => {
+      if (!shareRef.current?.contains(event.target as Node)) setShareOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShareOpen(false);
+    };
+    document.addEventListener('mousedown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [shareOpen]);
+
+  const message = () => screenShareMessage(title, url, loginUrl, businessId, pin);
+
+  const shareByWhatsApp = () => {
+    const waLink = `https://wa.me/?text=${encodeURIComponent(message())}`;
+    window.open(waLink, '_blank', 'noopener,noreferrer');
+    setShareOpen(false);
+  };
+
+  const shareBySms = async () => {
+    const text = message();
     try {
-      await copyText(url);
-      showToast('הקישור הועתק.');
+      await copyText(text);
+      if (isMobileDevice()) {
+        window.location.href = `sms:?body=${encodeURIComponent(text)}`;
+      } else {
+        showToast('פרטי המסך הועתקו ללוח. אפשר להדביק אותם במסרון.');
+      }
     } catch {
-      showToast('לא הצלחנו להעתיק את הקישור.');
+      showToast('לא הצלחנו להעתיק את פרטי המסך.');
     }
+    setShareOpen(false);
+  };
+
+  const shareByEmail = () => {
+    const subject = `חיבור מסך: ${title}`;
+    window.location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message())}`;
+    setShareOpen(false);
+  };
+
+  const copyAccessDetails = async () => {
+    try {
+      await copyText(message());
+      showToast('הקישור ופרטי ההתחברות הועתקו.');
+    } catch {
+      showToast('לא הצלחנו להעתיק את הקישור ופרטי ההתחברות.');
+    }
+    setShareOpen(false);
   };
 
   return (
@@ -78,13 +143,25 @@ const ScreenStatusRow: React.FC<ScreenStatusRowProps> = ({
         </span>
       </div>
       <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={copyUrl}
-          className="px-3 py-1.5 bg-white border border-slate-200 text-emerald-700 text-[11px] font-black rounded-xl cursor-pointer"
-        >
-          העתקת קישור
-        </button>
+        <div className={`relative ${shareOpen ? 'z-30' : ''}`} ref={shareRef}>
+          <button
+            type="button"
+            onClick={() => setShareOpen((open) => !open)}
+            aria-expanded={shareOpen}
+            aria-haspopup="menu"
+            className="px-3 py-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-black rounded-xl hover:bg-emerald-100 transition-all cursor-pointer"
+          >
+            שתף מסך
+          </button>
+          {shareOpen && (
+            <div className="absolute right-0 top-full mt-2 z-40 w-64 bg-white border border-gray-100 rounded-2xl shadow-xl p-1.5 space-y-1 text-right" role="menu">
+              <button type="button" onClick={shareByWhatsApp} className="w-full px-3 py-2 rounded-xl text-xs font-black text-emerald-700 bg-emerald-50 hover:bg-emerald-100 cursor-pointer">וואטסאפ</button>
+              <button type="button" onClick={shareBySms} className="w-full px-3 py-2 rounded-xl text-xs font-black text-sky-700 bg-sky-50 hover:bg-sky-100 cursor-pointer">מסרון (SMS)</button>
+              <button type="button" onClick={shareByEmail} className="w-full px-3 py-2 rounded-xl text-xs font-black text-blue-700 bg-blue-50 hover:bg-blue-100 cursor-pointer">אימייל</button>
+              <button type="button" onClick={copyAccessDetails} className="w-full px-3 py-2 rounded-xl text-xs font-black text-slate-700 bg-slate-50 hover:bg-slate-100 cursor-pointer">העתק קישור ופרטי התחברות</button>
+            </div>
+          )}
+        </div>
         <a
           href={url}
           target="_blank"
@@ -191,6 +268,9 @@ const QueueScreenLaunch: React.FC<Props> = ({
           addonActive={waitingRoom}
           accessActive={displayAccessEnabled}
           url={`${window.location.origin}/waiting-room/${businessId}`}
+          loginUrl={loginUrl}
+          businessId={businessId}
+          pin={pin || draft}
         />
         <ScreenStatusRow
           title="עמדת שירות בכניסה (קיוסק)"
@@ -198,6 +278,9 @@ const QueueScreenLaunch: React.FC<Props> = ({
           addonActive={kiosk}
           accessActive={displayAccessEnabled}
           url={`${window.location.origin}/kiosk/${businessId}`}
+          loginUrl={loginUrl}
+          businessId={businessId}
+          pin={pin || draft}
         />
       </div>
 
