@@ -35,6 +35,69 @@ const randomPin = () => {
   return String(buffer[0] % 10000).padStart(4, '0');
 };
 
+type ScreenStatusRowProps = {
+  title: string;
+  addonLabel: string;
+  addonActive: boolean;
+  accessActive: boolean;
+  url: string;
+};
+
+const ScreenStatusRow: React.FC<ScreenStatusRowProps> = ({
+  title,
+  addonLabel,
+  addonActive,
+  accessActive,
+  url,
+}) => {
+  const live = addonActive && accessActive;
+
+  const copyUrl = async () => {
+    try {
+      await copyText(url);
+      showToast('הקישור הועתק.');
+    } catch {
+      showToast('לא הצלחנו להעתיק את הקישור.');
+    }
+  };
+
+  return (
+    <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-2.5">
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-xs font-black text-slate-900">{title}</p>
+        <span className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-black ${live ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-500'}`}>
+          {live ? 'פעיל' : 'לא פעיל'}
+        </span>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        <span className={`px-2 py-1 rounded-lg text-[10px] font-black ${addonActive ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-50 text-gray-500'}`}>
+          {addonLabel}: {addonActive ? 'פעיל' : 'לא פעיל'}
+        </span>
+        <span className={`px-2 py-1 rounded-lg text-[10px] font-black ${accessActive ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-50 text-gray-500'}`}>
+          גישה חיצונית: {accessActive ? 'פעילה' : 'לא פעילה'}
+        </span>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={copyUrl}
+          className="px-3 py-1.5 bg-white border border-slate-200 text-emerald-700 text-[11px] font-black rounded-xl cursor-pointer"
+        >
+          העתקת קישור
+        </button>
+        <a
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          className="px-3 py-1.5 bg-slate-900 text-white text-[11px] font-black rounded-xl"
+        >
+          פתיחת מסך
+        </a>
+      </div>
+    </div>
+  );
+};
+
 const QueueScreenLaunch: React.FC<Props> = ({
   businessId,
   waitingRoom,
@@ -119,6 +182,23 @@ const QueueScreenLaunch: React.FC<Props> = ({
         <p className="text-[11px] font-bold text-slate-500 mt-0.5">
           הקישור לא מופיע בתפריט הלקוחות. כשהמתג כבוי, אף מסך חיצוני לא יכול להתחבר או להישאר מחובר.
         </p>
+      </div>
+
+      <div className="space-y-2">
+        <ScreenStatusRow
+          title="מסך אולם המתנה (טלוויזיה)"
+          addonLabel="תוסף אולם המתנה"
+          addonActive={waitingRoom}
+          accessActive={displayAccessEnabled}
+          url={`${window.location.origin}/waiting-room/${businessId}`}
+        />
+        <ScreenStatusRow
+          title="עמדת שירות בכניסה (קיוסק)"
+          addonLabel="תוסף עמדת כניסה"
+          addonActive={kiosk}
+          accessActive={displayAccessEnabled}
+          url={`${window.location.origin}/kiosk/${businessId}`}
+        />
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white border border-slate-200 px-3 py-2.5">

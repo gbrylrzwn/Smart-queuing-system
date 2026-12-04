@@ -413,8 +413,51 @@ const UserProfile: React.FC = () => {
             </div>
           )}
 
+          {isOwner && (
+            <div className="mt-16 pt-8 border-t-2 border-gray-200">
+              {!confirmCancelBusiness ? (
+                <div className="flex items-center justify-between bg-amber-50/60 p-4 rounded-2xl border border-amber-100">
+                  <div>
+                    <h4 className="text-xs font-black text-amber-800">ביטול רישום העסק במערכת</h4>
+                    <p className="text-[11px] text-amber-600/90 mt-0.5">פעולה זו תמחק את פרופיל העסק, השירותים והיומן לצמיתות.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmCancelBusiness(true)}
+                    className="px-4 py-2 bg-white hover:bg-amber-500 text-amber-700 hover:text-white border border-amber-200 rounded-xl text-xs font-bold transition-all shadow-2xs cursor-pointer whitespace-nowrap"
+                  >
+                    בטל רישום עסק
+                  </button>
+                </div>
+              ) : (
+                <div className="p-4 bg-amber-50 rounded-2xl border border-amber-200 text-center">
+                  <p className="text-xs font-bold text-gray-800 mb-3">
+                    האם אתה בטוח שברצונך לבטל את רישום העסק ולמחוק את היומן לצמיתות?
+                  </p>
+                  <div className="flex gap-2 justify-center">
+                    <button
+                      type="button"
+                      onClick={handleCancelBusiness}
+                      disabled={cancelingBusiness}
+                      className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs rounded-xl transition-all shadow-sm cursor-pointer"
+                    >
+                      {cancelingBusiness ? 'מבטל רישום...' : 'כן, בטל רישום עסק'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmCancelBusiness(false)}
+                      className="px-4 py-2 bg-white text-gray-600 border border-gray-200 font-bold text-xs rounded-xl hover:bg-gray-50 cursor-pointer"
+                    >
+                      חזור
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* אזור מחיקת חשבון (הועבר מהתפריט הצדדי להגדרות) */}
-          <div className="mt-10 pt-6 border-t border-gray-100">
+          <div className={isOwner ? 'mt-5' : 'mt-10 pt-6 border-t border-gray-100'}>
             {deleteError && (
               <div className="mb-3 p-3 rounded-2xl text-xs font-bold text-right border bg-red-50 text-red-600 border-red-100" dir="rtl">
                 {deleteError}
@@ -604,47 +647,6 @@ const UserProfile: React.FC = () => {
                   <p className="text-xs font-bold text-gray-500 leading-relaxed">
                     חיבור המסך החיצוני יופיע כאן אחרי הפעלת תוסף מסך המתנה או עמדת כניסה במסך המנוי.
                   </p>
-                )}
-              </div>
-
-              <div className="pt-2 border-t border-gray-100">
-                {!confirmCancelBusiness ? (
-                  <div className="flex items-center justify-between bg-amber-50/60 p-4 rounded-2xl border border-amber-100">
-                    <div>
-                      <h4 className="text-xs font-black text-amber-800">ביטול רישום העסק במערכת</h4>
-                      <p className="text-[11px] text-amber-600/90 mt-0.5">פעולה זו תמחק את פרופיל העסק, השירותים והיומן לצמיתות.</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmCancelBusiness(true)}
-                      className="px-4 py-2 bg-white hover:bg-amber-500 text-amber-700 hover:text-white border border-amber-200 rounded-xl text-xs font-bold transition-all shadow-2xs cursor-pointer whitespace-nowrap"
-                    >
-                      בטל רישום עסק
-                    </button>
-                  </div>
-                ) : (
-                  <div className="p-4 bg-amber-50 rounded-2xl border border-amber-200 text-center">
-                    <p className="text-xs font-bold text-gray-800 mb-3">
-                      האם אתה בטוח שברצונך לבטל את רישום העסק ולמחוק את היומן לצמיתות?
-                    </p>
-                    <div className="flex gap-2 justify-center">
-                      <button
-                        type="button"
-                        onClick={handleCancelBusiness}
-                        disabled={cancelingBusiness}
-                        className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs rounded-xl transition-all shadow-sm cursor-pointer"
-                      >
-                        {cancelingBusiness ? 'מבטל רישום...' : 'כן, בטל רישום עסק'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmCancelBusiness(false)}
-                        className="px-4 py-2 bg-white text-gray-600 border border-gray-200 font-bold text-xs rounded-xl hover:bg-gray-50 cursor-pointer"
-                      >
-                        חזור
-                      </button>
-                    </div>
-                  </div>
                 )}
               </div>
             </div>
