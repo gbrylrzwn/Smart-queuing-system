@@ -27,6 +27,7 @@ import SystemGuide from '../pages/SystemGuide';
 import StatusPage from '../pages/StatusPage';
 import StaffDashboard from '../pages/StaffDashboard';
 import BusinessSubscription from '../pages/BusinessSubscription';
+import BusinessSupport from '../pages/BusinessSupport';
 import BusinessCheckout from '../pages/BusinessCheckout';
 import WaitingRoomDisplay from '../pages/WaitingRoomDisplay';
 import KioskCheckIn from '../pages/KioskCheckIn';
@@ -150,6 +151,7 @@ const AppRouter: React.FC = () => {
 
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/business-subscription" element={<BusinessSubscription />} />
+          <Route path="/business-support" element={<BusinessSupport />} />
           <Route path="/business-checkout" element={<BusinessCheckout />} />
           <Route path="/create-business" element={<CreateBusiness />} />
           <Route path="/business-home" element={<BusinessHome />} />

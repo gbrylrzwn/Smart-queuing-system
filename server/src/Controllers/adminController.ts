@@ -12,10 +12,16 @@ import {
   unpackPaymentNotes,
 } from '../Services/subscriptionCycle';
 import {
+  appendAdminMessage,
   countAdminUnread,
+  listSupportConversations,
   listSupportThreads,
+  loadAdminBusinessConversation,
+  markAdminBusinessRead,
   normalizeDefaultBusinessStatus,
   resolvePlatformSupportContact,
+  suggestAdminReply,
+  updateBusinessSupportStatus,
   type SupportStatusValue,
 } from '../Utils/supportDesk';
 
@@ -797,6 +803,8 @@ export class AdminController {
           body,
           readByAdmin: true,
           readByOwner: false,
+          fromPlatform: true,
+          isAutoReply: false,
         },
       });
 
@@ -819,6 +827,125 @@ export class AdminController {
       const threads = await listSupportThreads();
       const updated = threads.find((item) => item.id === threadId) || null;
       res.status(200).json({ message: 'התשובה נשלחה לבעל העסק.', thread: updated, unreadCount: await countAdminUnread() });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async listSupportConversations(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const [conversations, unreadCount] = await Promise.all([listSupportConversations(), countAdminUnread()]);
+      res.status(200).json({ conversations, unreadCount });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async getSupportBusinessConversation(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const businessId = Number(req.params.businessId);
+      if (!businessId || Number.isNaN(businessId)) {
+        res.status(400).json({ error: 'מזהה עסק לא תקין.' });
+        return;
+      }
+      const existing = await loadAdminBusinessConversation(businessId);
+      if (!existing) {
+        res.status(404).json({ error: 'העסק לא נמצא.' });
+        return;
+      }
+      await markAdminBusinessRead(businessId);
+      const [conversation, unreadCount] = await Promise.all([
+        loadAdminBusinessConversation(businessId),
+        countAdminUnread(),
+      ]);
+      res.status(200).json({ conversation, unreadCount });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async replyToSupportBusiness(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const businessId = Number(req.params.businessId);
+      const adminId = Number((req as any).user?.userId || (req as any).user?.id);
+      const body = String(req.body?.message || '').trim();
+      if (!businessId || Number.isNaN(businessId) || !adminId) {
+        res.status(400).json({ error: 'מזהה עסק לא תקין.' });
+        return;
+      }
+      if (body.length < 1 || body.length > 1000) {
+        res.status(400).json({ error: 'יש לכתוב תשובה עד 1000 תווים.' });
+        return;
+      }
+
+      const sent = await appendAdminMessage(businessId, adminId, body);
+      if (!sent) {
+        res.status(404).json({ error: 'לא נמצאה פנייה לעסק הזה.' });
+        return;
+      }
+
+      if (sent.ownerId) {
+        await NotificationService.notifyUser({
+          userId: sent.ownerId,
+          title: 'תשובה ממרכז התמיכה',
+          message: body,
+          type: 'SUPPORT',
+          skipExternal: true,
+        });
+      }
+
+      res.status(200).json({
+        message: 'התשובה נשלחה לבעל העסק.',
+        conversation: sent.conversation,
+        unreadCount: await countAdminUnread(),
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async suggestSupportReply(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const businessId = Number(req.params.businessId);
+      if (!businessId || Number.isNaN(businessId)) {
+        res.status(400).json({ error: 'מזהה עסק לא תקין.' });
+        return;
+      }
+      const existing = await loadAdminBusinessConversation(businessId);
+      if (!existing) {
+        res.status(404).json({ error: 'העסק לא נמצא.' });
+        return;
+      }
+      const draft = await suggestAdminReply(businessId);
+      res.status(200).json({ draft });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async updateSupportBusinessStatus(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const businessId = Number(req.params.businessId);
+      const status = String(req.body?.status || '').trim().toUpperCase();
+      if (!businessId || Number.isNaN(businessId)) {
+        res.status(400).json({ error: 'מזהה עסק לא תקין.' });
+        return;
+      }
+      if (!['OPEN', 'IN_PROGRESS', 'RESOLVED'].includes(status)) {
+        res.status(400).json({ error: 'סטטוס פנייה לא חוקי.' });
+        return;
+      }
+      const conversation = await updateBusinessSupportStatus(businessId, status as SupportStatusValue);
+      if (!conversation) {
+        res.status(404).json({ error: 'לא נמצאה פנייה לעסק הזה.' });
+        return;
+      }
+      res.status(200).json({ message: 'סטטוס הפנייה עודכן.', conversation });
     } catch (error) {
       next(error);
     }

@@ -13,6 +13,11 @@ router.put('/packages/:id', authMiddleware, roleMiddleware(['SUPER_ADMIN']), Adm
 router.put('/support/read', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.markSupportRead);
 router.get('/support/unread-count', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.getSupportUnreadCount);
 router.get('/support/threads', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.listSupportThreads);
+router.get('/support/conversations', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.listSupportConversations);
+router.get('/support/businesses/:businessId', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.getSupportBusinessConversation);
+router.post('/support/businesses/:businessId/reply', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.replyToSupportBusiness);
+router.post('/support/businesses/:businessId/suggest-reply', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.suggestSupportReply);
+router.put('/support/businesses/:businessId/status', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.updateSupportBusinessStatus);
 router.post('/support/threads/:id/reply', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.replyToSupportThread);
 router.put('/support/threads/:id/status', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.updateSupportThreadStatus);
 router.put('/support/threads/:id/read', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.markSupportThreadRead);

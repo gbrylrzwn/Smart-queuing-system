@@ -24,6 +24,7 @@ export interface User {
   email: string;
   phone: string;
   secondaryPhone?: string | null;
+  secondaryEmail?: string | null;
   role: UserRole;
   createdAt: string;
   updatedAt: string;

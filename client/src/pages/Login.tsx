@@ -38,6 +38,11 @@ const Login: React.FC = () => {
 
     React.useEffect(() => {
         getBiometricCapability().then(setBiometricCap);
+        const flash = sessionStorage.getItem('authFlash');
+        if (flash) {
+            sessionStorage.removeItem('authFlash');
+            setInfoMessage(flash);
+        }
     }, []);
 
 

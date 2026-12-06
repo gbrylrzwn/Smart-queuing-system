@@ -12,6 +12,7 @@ import {
   verifyOtp,
   requestPasswordReset,
   confirmPasswordReset,
+  transferSystemOwnership,
 } from '../Controllers/authController';
 
 const router = Router();
@@ -32,5 +33,6 @@ router.post('/request-account-deletion-otp', authMiddleware, requestAccountDelet
 router.delete('/delete-my-account', authMiddleware, deleteMyAccount);
 router.put('/update-profile', authMiddleware, updateProfile);
 router.put('/update-password', authMiddleware, updatePassword);
+router.post('/transfer-ownership', authMiddleware, transferSystemOwnership);
 
 export default router;

@@ -24,6 +24,8 @@ import {
   appendOwnerMessage,
   loadBusinessConversation,
   markOwnerSupportRead,
+  createOwnerSupportAutoReply,
+  publicSupportContact,
   resolvePlatformSupportContact,
 } from '../Utils/supportDesk';
 
@@ -1516,7 +1518,7 @@ export class BusinessController {
 
       const admins = await prisma.user.findMany({
         where: { role: 'SUPER_ADMIN' },
-        select: { id: true, email: true, phone: true, secondaryPhone: true },
+        select: { id: true, email: true, phone: true, secondaryPhone: true, secondaryEmail: true },
       });
 
       const body = [
@@ -1529,8 +1531,12 @@ export class BusinessController {
         message,
       ].join('\n');
 
-      const conversation = await appendOwnerMessage(business.id, ownerId, message);
-      const contact = await resolvePlatformSupportContact();
+      await appendOwnerMessage(business.id, ownerId, message);
+      await createOwnerSupportAutoReply(business.id, message);
+      const [conversation, contact] = await Promise.all([
+        loadBusinessConversation(business.id),
+        resolvePlatformSupportContact(),
+      ]);
 
       await Promise.all(
         admins.map((admin) =>
@@ -1539,7 +1545,7 @@ export class BusinessController {
             title: '📩 פנייה מבעל עסק',
             message: body,
             type: 'SUPPORT',
-            email: admin.email,
+            email: admin.secondaryEmail || admin.email,
             phone: admin.secondaryPhone || admin.phone,
           })
         )
@@ -1547,7 +1553,7 @@ export class BusinessController {
 
       res.status(200).json({
         message: 'הפנייה נשלחה למנהל המערכת.',
-        contact: { phone: contact.phone, email: contact.email, name: contact.name },
+        contact: publicSupportContact(contact),
         ...conversation,
       });
     } catch (error) {
@@ -1583,7 +1589,7 @@ export class BusinessController {
       ]);
 
       res.status(200).json({
-        contact: { phone: contact.phone, email: contact.email, name: contact.name },
+        contact: publicSupportContact(contact),
         ...conversation,
       });
     } catch (error) {

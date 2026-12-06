@@ -18,6 +18,8 @@ const UserProfile: React.FC = () => {
   const [name, setName] = useState<string>('');
   const [phone, setPhone] = useState<string>('');
   const [secondaryPhone, setSecondaryPhone] = useState<string>('');
+  const [secondaryEmail, setSecondaryEmail] = useState<string>('');
+  const [savedProfile, setSavedProfile] = useState({ name: '', phone: '', secondaryPhone: '', secondaryEmail: '' });
   const [email, setEmail] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
   
@@ -44,6 +46,16 @@ const UserProfile: React.FC = () => {
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [biometricCap, setBiometricCap] = useState<BiometricCapability>({ supported: false, label: '' });
   const [biometricBusy, setBiometricBusy] = useState<boolean>(false);
+  const [transferName, setTransferName] = useState<string>('');
+  const [transferPhone, setTransferPhone] = useState<string>('');
+  const [transferEmail, setTransferEmail] = useState<string>('');
+  const [transferPassword, setTransferPassword] = useState<string>('');
+  const [transferCurrentPassword, setTransferCurrentPassword] = useState<string>('');
+  const [transferConfirm, setTransferConfirm] = useState<boolean>(false);
+  const [transferBusy, setTransferBusy] = useState<boolean>(false);
+  const [transferError, setTransferError] = useState<string | null>(null);
+
+  const isRootAdmin = user?.role === 'SUPER_ADMIN';
 
   const handleCancelBusiness = async () => {
     try {
@@ -60,10 +72,18 @@ const UserProfile: React.FC = () => {
 
   useEffect(() => {
     if (user) {
-      setName(user.name || '');
-      setPhone(user.phone || '');
-      setSecondaryPhone(user.secondaryPhone || '');
+      const next = {
+        name: user.name || '',
+        phone: user.phone || '',
+        secondaryPhone: user.secondaryPhone || '',
+        secondaryEmail: user.secondaryEmail || '',
+      };
+      setName(next.name);
+      setPhone(next.phone);
+      setSecondaryPhone(next.secondaryPhone);
+      setSecondaryEmail(next.secondaryEmail);
       setEmail(user.email || '');
+      setSavedProfile(next);
     }
   }, [user]);
 
@@ -74,13 +94,17 @@ const UserProfile: React.FC = () => {
       .get('/auth/me')
       .then((res) => {
         if (!active) return;
-        setSecondaryPhone(res.data?.user?.secondaryPhone || '');
+        const nextPhone = res.data?.user?.secondaryPhone || '';
+        const nextEmail = res.data?.user?.secondaryEmail || '';
+        setSecondaryPhone((current) => (current === (user.secondaryPhone || '') ? nextPhone : current));
+        setSecondaryEmail((current) => (current === (user.secondaryEmail || '') ? nextEmail : current));
+        setSavedProfile((current) => ({ ...current, secondaryPhone: nextPhone, secondaryEmail: nextEmail }));
       })
       .catch(() => undefined);
     return () => {
       active = false;
     };
-  }, [user?.id, user?.role]);
+  }, [user?.id, user?.role, user?.secondaryPhone, user?.secondaryEmail]);
 
   useEffect(() => {
     if (user?.role !== 'BUSINESS_OWNER') return;
@@ -123,23 +147,74 @@ const UserProfile: React.FC = () => {
     setMyBusiness((prev: any) => (prev ? { ...prev, imageUrl: res.data?.business?.imageUrl || imageUrl } : prev));
   };
 
+  const profileDirty =
+    name.trim() !== savedProfile.name.trim() ||
+    phone.trim() !== savedProfile.phone.trim() ||
+    (isRootAdmin && (
+      secondaryPhone.trim() !== savedProfile.secondaryPhone.trim() ||
+      secondaryEmail.trim() !== savedProfile.secondaryEmail.trim()
+    ));
+
   const handleUpdateProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!profileDirty) return;
     setErrorMessage(null);
     setLoading(true);
 
     try {
-      const payload: { name: string; phone: string; secondaryPhone?: string } = { name, phone };
-      if (user?.role === 'SUPER_ADMIN') payload.secondaryPhone = secondaryPhone.trim();
+      const payload: { name: string; phone: string; secondaryPhone?: string; secondaryEmail?: string } = { name, phone };
+      if (isRootAdmin) {
+        payload.secondaryPhone = secondaryPhone.trim();
+        payload.secondaryEmail = secondaryEmail.trim();
+      }
       const response = await axiosClient.put('/auth/update-profile', payload);
       if (response.data.user && user) {
-        updateUser({ ...user, ...response.data.user }, response.data.token);
+        const updated = { ...user, ...response.data.user };
+        updateUser(updated, response.data.token);
+        setSavedProfile({
+          name: updated.name || '',
+          phone: updated.phone || '',
+          secondaryPhone: updated.secondaryPhone || '',
+          secondaryEmail: updated.secondaryEmail || '',
+        });
       }
       setShowSuccessModal(true);
     } catch (err: any) {
       setErrorMessage(err.response?.data?.error || 'נכשלנו בעדכון הפרטים. אנא נסה שנית.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const transferReady =
+    transferName.trim().length >= 2 &&
+    transferPhone.trim().length >= 9 &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(transferEmail.trim()) &&
+    transferPassword.length >= 6 &&
+    transferCurrentPassword.length > 0 &&
+    transferConfirm;
+
+  const handleTransferOwnership = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!transferReady) return;
+    setTransferError(null);
+    try {
+      setTransferBusy(true);
+      const response = await axiosClient.post('/auth/transfer-ownership', {
+        newOwnerName: transferName.trim(),
+        newOwnerPhone: transferPhone.trim(),
+        newOwnerEmail: transferEmail.trim(),
+        newOwnerPassword: transferPassword,
+        currentPassword: transferCurrentPassword,
+        confirmTransfer: true,
+      });
+      sessionStorage.setItem('authFlash', response.data?.message || 'הבעלות על המערכת הועברה. יש להתחבר עם חשבון הבעלים החדש.');
+      logout();
+      window.location.replace('/login');
+    } catch (err: any) {
+      setTransferError(err.response?.data?.error || 'העברת הבעלות נכשלה. הנתונים לא שונו.');
+    } finally {
+      setTransferBusy(false);
     }
   };
 
@@ -340,6 +415,23 @@ const UserProfile: React.FC = () => {
               </div>
             )}
 
+            {isRootAdmin && (
+              <div className="text-right">
+                <label className="block text-xs font-bold text-gray-500 mb-1.5 text-right">כתובת אימייל נוספת לתמיכה</label>
+                <input
+                  type="email"
+                  dir="ltr"
+                  value={secondaryEmail}
+                  onChange={(e) => setSecondaryEmail(e.target.value)}
+                  placeholder="support@example.com"
+                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-semibold text-gray-800 text-left bg-gray-50/50"
+                />
+                <p className="text-[11px] text-gray-400 font-bold mt-1.5 leading-relaxed">
+                  פניות אימייל מבעלי עסקים יופנו לכתובת הזו. אם השדה ריק, ישמש האימייל הראשי של החשבון.
+                </p>
+              </div>
+            )}
+
             <div className="text-right opacity-60">
               <label className="block text-xs font-bold text-gray-500 mb-1.5 text-right">כתובת אימייל (לא ניתן לשינוי)</label>
               <input
@@ -353,8 +445,8 @@ const UserProfile: React.FC = () => {
             <div className="flex gap-3 pt-4">
               <button
                 type="submit"
-                disabled={loading}
-                className="flex-1 py-3 px-6 text-sm font-bold rounded-xl text-white bg-blue-600 hover:bg-blue-700 shadow-sm active:scale-[0.98] transition-all text-center cursor-pointer"
+                disabled={loading || !profileDirty}
+                className="flex-1 py-3 px-6 text-sm font-bold rounded-xl text-white bg-blue-600 hover:bg-blue-700 shadow-sm active:scale-[0.98] transition-all text-center cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {loading ? 'שומר שינויים...' : 'אישור ועדכון'}
               </button>
@@ -492,7 +584,94 @@ const UserProfile: React.FC = () => {
             </div>
           )}
 
-          {/* אזור מחיקת חשבון (הועבר מהתפריט הצדדי להגדרות) */}
+          {isRootAdmin && (
+            <form onSubmit={handleTransferOwnership} className="mt-10 pt-6 border-t border-indigo-100 space-y-4 text-right" dir="rtl">
+              <div>
+                <h4 className="text-xs font-black text-indigo-800">העברת בעלות על המערכת</h4>
+                <p className="text-[11px] text-gray-500 font-bold mt-1 leading-relaxed">
+                  למכירה או להעברת הפלטפורמה לבעלים חדש. העסקים, המנויים ונתוני המערכת נשארים במקום. מספר התמיכה וכתובת האימייל הנוספת עוברים לבעלים החדש, והחשבון הנוכחי מאבד את הרשאת מנהל המערכת ומתנתק.
+                </p>
+              </div>
+              {transferError && (
+                <div className="p-3 rounded-2xl text-xs font-bold text-right border bg-red-50 text-red-600 border-red-100">
+                  {transferError}
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-bold text-gray-500 mb-1.5">שם מלא של הבעלים החדש</label>
+                <input
+                  type="text"
+                  value={transferName}
+                  onChange={(e) => setTransferName(e.target.value)}
+                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-semibold text-gray-800 text-right bg-gray-50/50"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-500 mb-1.5">טלפון נייד של הבעלים החדש</label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  value={transferPhone}
+                  onChange={(e) => setTransferPhone(e.target.value)}
+                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-semibold text-gray-800 text-left bg-gray-50/50"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-500 mb-1.5">אימייל של הבעלים החדש</label>
+                <input
+                  type="email"
+                  dir="ltr"
+                  value={transferEmail}
+                  onChange={(e) => setTransferEmail(e.target.value)}
+                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-semibold text-gray-800 text-left bg-gray-50/50"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-500 mb-1.5">סיסמה חדשה לבעלים</label>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={transferPassword}
+                  onChange={(e) => setTransferPassword(e.target.value)}
+                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-semibold text-gray-800 text-right bg-gray-50/50"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-500 mb-1.5">הסיסמה הנוכחית שלכם</label>
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={transferCurrentPassword}
+                  onChange={(e) => setTransferCurrentPassword(e.target.value)}
+                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-semibold text-gray-800 text-right bg-gray-50/50"
+                  required
+                />
+              </div>
+              <label className="flex items-start gap-2 text-[11px] font-bold text-gray-700 leading-relaxed">
+                <input
+                  type="checkbox"
+                  checked={transferConfirm}
+                  onChange={(e) => setTransferConfirm(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>אני מאשר/ת שהבעלות על המערכת תועבר לבעלים החדש, ושהחשבון הנוכחי יאבד את הרשאת מנהל המערכת.</span>
+              </label>
+              <button
+                type="submit"
+                disabled={!transferReady || transferBusy}
+                className="w-full py-3 px-6 text-sm font-bold rounded-xl text-white bg-indigo-700 hover:bg-indigo-800 shadow-sm active:scale-[0.98] transition-all text-center cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {transferBusy ? 'מעביר בעלות...' : 'העברת בעלות על המערכת'}
+              </button>
+            </form>
+          )}
+
+          {/* אזור מחיקת חשבון (הועבר מהתפריט הצדדי להגדרות). חשבון מנהל המערכת לא נמחק — הבעלות מועברת. */}
+          {!isRootAdmin && (
           <div className={isOwner ? 'mt-5' : 'mt-10 pt-6 border-t border-gray-100'}>
             {deleteError && (
               <div className="mb-3 p-3 rounded-2xl text-xs font-bold text-right border bg-red-50 text-red-600 border-red-100" dir="rtl">
@@ -583,6 +762,7 @@ const UserProfile: React.FC = () => {
               </div>
             )}
           </div>
+          )}
             </>
           )}
 
@@ -701,10 +881,7 @@ const UserProfile: React.FC = () => {
             <p className="text-sm text-gray-500 leading-relaxed mb-6 text-center">הפרטים עודכנו בהצלחה במערכת.</p>
             <button
               type="button"
-              onClick={() => {
-                setShowSuccessModal(false);
-                window.location.href = '/';
-              }}
+              onClick={() => setShowSuccessModal(false)}
               className="w-full py-2.5 bg-emerald-500 hover:bg-emerald-600 active:scale-[0.98] text-white text-sm font-bold rounded-xl transition-all shadow-md text-center cursor-pointer"
             >
               אישור

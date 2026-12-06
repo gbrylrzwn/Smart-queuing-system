@@ -21,6 +21,13 @@ const supportStatusLabel = (status?: string | null) => {
     return 'ללא סטטוס';
 };
 
+const supportBubbleTime = (value?: string | null) => {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    return date.toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+};
+
 const paidLockLabel = (biz: any) => {
     if (!biz || biz.subscriptionStatus !== 'ACTIVE' || !biz.subscriptionPaidUntil) return '';
     const until = new Date(biz.subscriptionPaidUntil);
@@ -68,11 +75,15 @@ const AdminDashboard: React.FC = () => {
 
     const [loading, setLoading] = useState<boolean>(true);
     const [supportMessages, setSupportMessages] = useState<any[]>([]);
-    const [supportThreads, setSupportThreads] = useState<any[]>([]);
+    const [supportConversations, setSupportConversations] = useState<any[]>([]);
     const [supportUnread, setSupportUnread] = useState<number>(0);
-    const [selectedThreadId, setSelectedThreadId] = useState<number | null>(null);
+    const [selectedBusinessId, setSelectedBusinessId] = useState<number | null>(null);
+    const [activeConversation, setActiveConversation] = useState<any | null>(null);
+    const [supportQuery, setSupportQuery] = useState<string>('');
+    const [supportFilter, setSupportFilter] = useState<'ALL' | 'UNREAD' | 'IN_PROGRESS' | 'RESOLVED'>('ALL');
     const [replyDraft, setReplyDraft] = useState<string>('');
     const [replySending, setReplySending] = useState<boolean>(false);
+    const [aiDrafting, setAiDrafting] = useState<boolean>(false);
     const [showReadSupport, setShowReadSupport] = useState<boolean>(false);
     const [updatingId, setUpdatingId] = useState<number | null>(null);
     const [bizPackages, setBizPackages] = useState<any[]>([]);
@@ -94,7 +105,7 @@ const AdminDashboard: React.FC = () => {
             setSupportMessages(overviewRes.data.supportMessages || []);
             setSupportUnread(Number(overviewRes.data.stats?.supportUnread || 0));
             setFinancialData(financeRes.data);
-            loadSupportThreads().catch(() => undefined);
+            loadSupportConversations().catch(() => undefined);
 
             const initialFees: { [id: number]: string } = {};
             bizList.forEach((b: any) => {
@@ -144,10 +155,16 @@ const AdminDashboard: React.FC = () => {
     useEffect(() => {
         if (user?.role !== 'SUPER_ADMIN' || activeTab !== 'SUPPORT') return;
         const timer = window.setInterval(() => {
-            loadSupportThreads().catch(() => undefined);
+            loadSupportConversations().catch(() => undefined);
+            if (selectedBusinessId) {
+                axiosClient.get(`/admin/support/businesses/${selectedBusinessId}`).then((res) => {
+                    setActiveConversation(res.data?.conversation || null);
+                    setSupportUnread(Number(res.data?.unreadCount || 0));
+                }).catch(() => undefined);
+            }
         }, 8000);
         return () => window.clearInterval(timer);
-    }, [user?.role, activeTab]);
+    }, [user?.role, activeTab, selectedBusinessId]);
 
     const applyBusinessUpdate = (updated: any) => {
         setBusinesses((prev) => {
@@ -248,37 +265,32 @@ const AdminDashboard: React.FC = () => {
     };
 
     
-    const loadSupportThreads = async (preferId?: number) => {
-        const res = await axiosClient.get('/admin/support/threads');
-        const list = Array.isArray(res.data?.threads) ? res.data.threads : [];
-        setSupportThreads(list);
+    const loadSupportConversations = async () => {
+        const res = await axiosClient.get('/admin/support/conversations');
+        setSupportConversations(Array.isArray(res.data?.conversations) ? res.data.conversations : []);
         setSupportUnread(Number(res.data?.unreadCount || 0));
-        setSelectedThreadId((current) => {
-            const preferred = preferId || current;
-            if (preferred && list.some((item: any) => item.id === preferred)) return preferred;
-            return list[0]?.id ?? null;
-        });
     };
 
-    const openSupportThread = async (id: number) => {
-        setSelectedThreadId(id);
-        const thread = supportThreads.find((item) => item.id === id);
-        if (thread?.unreadCount > 0) {
-            await axiosClient.put(`/admin/support/threads/${id}/read`);
-            await loadSupportThreads(id);
-        }
+    const openSupportConversation = async (businessId: number) => {
+        setSelectedBusinessId(businessId);
+        const res = await axiosClient.get(`/admin/support/businesses/${businessId}`);
+        setActiveConversation(res.data?.conversation || null);
+        setSupportUnread(Number(res.data?.unreadCount || 0));
+        await loadSupportConversations();
     };
 
     const sendSupportReply = async () => {
-        if (!selectedThreadId || replyDraft.trim().length < 1) {
+        if (!selectedBusinessId || replyDraft.trim().length < 1) {
             showToast('כתבו תשובה לבעל העסק.');
             return;
         }
         try {
             setReplySending(true);
-            await axiosClient.post(`/admin/support/threads/${selectedThreadId}/reply`, { message: replyDraft.trim() });
+            const res = await axiosClient.post(`/admin/support/businesses/${selectedBusinessId}/reply`, { message: replyDraft.trim() });
             setReplyDraft('');
-            await loadSupportThreads(selectedThreadId);
+            if (res.data?.conversation) setActiveConversation(res.data.conversation);
+            if (res.data?.unreadCount !== undefined) setSupportUnread(Number(res.data.unreadCount));
+            await loadSupportConversations();
             showToast('התשובה נשלחה לבעל העסק.');
         } catch (err: any) {
             showToast(err.response?.data?.error || 'שליחת התשובה נכשלה.');
@@ -287,10 +299,24 @@ const AdminDashboard: React.FC = () => {
         }
     };
 
-    const updateThreadStatus = async (id: number, status: string) => {
+    const suggestSupportReply = async () => {
+        if (!selectedBusinessId) return;
         try {
-            await axiosClient.put(`/admin/support/threads/${id}/status`, { status });
-            await loadSupportThreads(id);
+            setAiDrafting(true);
+            const res = await axiosClient.post(`/admin/support/businesses/${selectedBusinessId}/suggest-reply`);
+            if (res.data?.draft) setReplyDraft(String(res.data.draft));
+        } catch (err: any) {
+            showToast(err.response?.data?.error || 'לא הצלחנו להציע ניסוח.');
+        } finally {
+            setAiDrafting(false);
+        }
+    };
+
+    const updateConversationStatus = async (businessId: number, status: string) => {
+        try {
+            const res = await axiosClient.put(`/admin/support/businesses/${businessId}/status`, { status });
+            if (res.data?.conversation) setActiveConversation(res.data.conversation);
+            await loadSupportConversations();
             showToast('סטטוס הפנייה עודכן.');
         } catch (err: any) {
             showToast(err.response?.data?.error || 'עדכון הסטטוס נכשל.');
@@ -430,7 +456,7 @@ const AdminDashboard: React.FC = () => {
                                 {activeTab === 'BUSINESSES'
                                     ? 'בקרה מלאה על כל העסקים בפלטפורמה, התאמת תעריף מנוי אישי ומניעת חריגות הודעות.'
                                     : activeTab === 'SUPPORT'
-                                        ? 'צפייה בשרשורי פניות, מענה באפליקציה וקישור ישיר לוואטסאפ, מסרון ואימייל.'
+                                        ? 'תיבת שיחות לפי עסק, מענה באפליקציה וקישור ישיר לוואטסאפ, מסרון ואימייל.'
                                         : 'מעקב הכנסות קבועות ממנויים פעילים, קיזוז עלויות הודעות יוצאות וחישוב רווח נקי לפי עסק וחודש.'}
                             </p>
                         </div>
@@ -591,55 +617,101 @@ const AdminDashboard: React.FC = () => {
 
 
                     {activeTab === 'SUPPORT' && (() => {
-                        const selectedThread = supportThreads.find((item) => item.id === selectedThreadId) || null;
-                        const ownerPhone = toInternationalPhone(selectedThread?.business?.owner?.phone);
-                        const ownerEmail = selectedThread?.business?.owner?.email || '';
-                        const outbound = replyDraft.trim() || `שלום ${selectedThread?.business?.owner?.name || ''}, בנוגע לפנייה של "${selectedThread?.business?.name || ''}".`;
+                        const query = supportQuery.trim().toLowerCase();
+                        const visibleConversations = supportConversations.filter((item) => {
+                            if (supportFilter === 'UNREAD' && !(item.unreadCount > 0)) return false;
+                            if (supportFilter === 'IN_PROGRESS' && item.status !== 'IN_PROGRESS') return false;
+                            if (supportFilter === 'RESOLVED' && item.status !== 'RESOLVED') return false;
+                            if (!query) return true;
+                            const owner = item.business?.owner || {};
+                            return [item.business?.name, owner.name, owner.phone, owner.email, item.lastMessage]
+                                .some((value) => String(value || '').toLowerCase().includes(query));
+                        });
+                        const selectedBusiness = activeConversation?.business || null;
+                        const ownerPhone = toInternationalPhone(selectedBusiness?.owner?.phone);
+                        const ownerEmail = selectedBusiness?.owner?.email || '';
+                        const outbound = replyDraft.trim() || `שלום ${selectedBusiness?.owner?.name || ''}, בנוגע לפנייה של "${selectedBusiness?.name || ''}".`;
+                        const filters: { id: 'ALL' | 'UNREAD' | 'IN_PROGRESS' | 'RESOLVED'; label: string }[] = [
+                            { id: 'ALL', label: 'הכל' },
+                            { id: 'UNREAD', label: 'לא נקראו' },
+                            { id: 'IN_PROGRESS', label: 'בטיפול' },
+                            { id: 'RESOLVED', label: 'טופלו' },
+                        ];
                         return (
                             <div className="space-y-4 min-w-0">
-                                <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,280px)_minmax(0,1fr)] gap-4 min-w-0">
-                                    <div className="bg-white rounded-3xl border border-gray-100 shadow-xs min-w-0 max-h-[70vh] overflow-y-auto">
-                                        <div className="p-4 border-b border-gray-100">
-                                            <p className="text-sm font-black text-gray-900">פניות עסקים</p>
-                                            <p className="text-[11px] text-gray-400 mt-1">{supportThreads.length} שרשורים • {supportUnread} שלא נקראו</p>
+                                <div className="flex h-[72vh] min-h-[520px] bg-[#efe7df] rounded-3xl overflow-hidden border border-gray-200" dir="rtl">
+                                    <aside className={`${selectedBusinessId ? 'hidden lg:flex' : 'flex'} w-full lg:w-80 shrink-0 flex-col bg-white border-l border-gray-200 min-h-0`}>
+                                        <div className="p-3 border-b border-gray-100 space-y-2 sticky top-0 bg-white z-10">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <p className="text-sm font-black text-gray-900">שיחות</p>
+                                                <p className="text-[11px] text-gray-400">{visibleConversations.length} עסקים • {supportUnread} שלא נקראו</p>
+                                            </div>
+                                            <input
+                                                type="search"
+                                                value={supportQuery}
+                                                onChange={(e) => setSupportQuery(e.target.value)}
+                                                placeholder="חיפוש לפי עסק, בעלים, טלפון או אימייל"
+                                                className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold text-gray-800 focus:outline-none focus:border-emerald-600"
+                                            />
+                                            <div className="flex flex-wrap gap-1">
+                                                {filters.map((filter) => (
+                                                    <button
+                                                        key={filter.id}
+                                                        type="button"
+                                                        onClick={() => setSupportFilter(filter.id)}
+                                                        className={`px-2.5 py-1 rounded-full text-[10px] font-black cursor-pointer ${supportFilter === filter.id ? 'bg-emerald-700 text-white' : 'bg-gray-100 text-gray-600'}`}
+                                                    >
+                                                        {filter.label}
+                                                    </button>
+                                                ))}
+                                            </div>
                                         </div>
-                                        {supportThreads.length === 0 ? (
-                                            <p className="p-4 text-xs text-gray-400">אין פניות עדיין.</p>
-                                        ) : supportThreads.map((thread) => (
+                                        <div className="flex-1 overflow-y-auto min-h-0">
+                                        {visibleConversations.length === 0 ? (
+                                            <p className="p-4 text-xs text-gray-400">אין שיחות תואמות.</p>
+                                        ) : visibleConversations.map((conversation) => (
                                             <button
-                                                key={thread.id}
+                                                key={conversation.businessId}
                                                 type="button"
-                                                onClick={() => openSupportThread(thread.id)}
-                                                className={`w-full text-right px-4 py-3 border-b border-gray-50 cursor-pointer ${selectedThreadId === thread.id ? 'bg-amber-50' : 'hover:bg-gray-50'}`}
+                                                onClick={() => openSupportConversation(conversation.businessId)}
+                                                className={`w-full text-right px-4 py-3 border-b border-gray-50 cursor-pointer ${selectedBusinessId === conversation.businessId ? 'bg-emerald-50' : 'hover:bg-gray-50'}`}
                                             >
                                                 <div className="flex items-center justify-between gap-2">
-                                                    <p className="text-xs font-black text-gray-900 truncate">{thread.business?.name}</p>
-                                                    {thread.unreadCount > 0 && (
-                                                        <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-black flex items-center justify-center shrink-0">{thread.unreadCount}</span>
+                                                    <p className="text-xs font-black text-gray-900 truncate">{conversation.business?.name}</p>
+                                                    {conversation.unreadCount > 0 && (
+                                                        <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-black flex items-center justify-center shrink-0">{conversation.unreadCount}</span>
                                                     )}
                                                 </div>
-                                                <p className="text-[10px] font-bold text-amber-700 mt-1">{supportStatusLabel(thread.status)}</p>
-                                                <p className="text-[11px] text-gray-500 mt-1 line-clamp-2 break-words">{thread.messages?.[thread.messages.length - 1]?.body || 'אין הודעות'}</p>
+                                                <p className="text-[10px] font-bold text-amber-700 mt-1">{supportStatusLabel(conversation.status)} • {supportBubbleTime(conversation.lastMessageAt)}</p>
+                                                <p className="text-[11px] text-gray-500 mt-1 line-clamp-2 break-words">{conversation.lastMessage || 'אין הודעות'}</p>
                                             </button>
                                         ))}
-                                    </div>
+                                        </div>
+                                    </aside>
 
-                                    <div className="bg-white rounded-3xl border border-gray-100 shadow-xs min-w-0 p-4 sm:p-5 flex flex-col gap-4">
-                                        {!selectedThread ? (
-                                            <p className="text-sm font-bold text-gray-400">בחרו פנייה כדי להשיב.</p>
+                                    <section className={`${selectedBusinessId ? 'flex' : 'hidden lg:flex'} flex-1 min-w-0 flex-col bg-[#efe7df]`}>
+                                        {!activeConversation ? (
+                                            <p className="m-auto text-sm font-bold text-gray-500">בחרו שיחה כדי להשיב.</p>
                                         ) : (
                                             <>
-                                                <div className="flex flex-wrap items-start justify-between gap-3 min-w-0">
+                                                <div className="px-4 py-3 bg-emerald-700 text-white flex flex-wrap items-start justify-between gap-3 min-w-0">
                                                     <div className="min-w-0">
-                                                        <p className="text-base font-black text-gray-900 break-words">{selectedThread.business?.name}</p>
-                                                        <p className="text-[11px] text-gray-500 break-words">
-                                                            {selectedThread.business?.owner?.name} • {selectedThread.business?.owner?.phone || 'ללא טלפון'} • {ownerEmail || 'ללא אימייל'}
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => { setSelectedBusinessId(null); setActiveConversation(null); }}
+                                                            className="lg:hidden text-[11px] font-black text-emerald-50 mb-1 cursor-pointer"
+                                                        >
+                                                            חזרה לשיחות
+                                                        </button>
+                                                        <p className="text-base font-black break-words">{selectedBusiness?.name}</p>
+                                                        <p className="text-[11px] text-emerald-50 break-words">
+                                                            {selectedBusiness?.owner?.name} • {selectedBusiness?.owner?.phone || 'ללא טלפון'} • {ownerEmail || 'ללא אימייל'}
                                                         </p>
                                                     </div>
                                                     <select
-                                                        value={selectedThread.status}
-                                                        onChange={(e) => updateThreadStatus(selectedThread.id, e.target.value)}
-                                                        className="px-3 py-2 border border-gray-200 rounded-xl text-xs font-black bg-white max-w-full"
+                                                        value={activeConversation.status || 'OPEN'}
+                                                        onChange={(e) => selectedBusinessId && updateConversationStatus(selectedBusinessId, e.target.value)}
+                                                        className="px-3 py-2 border border-emerald-500 rounded-xl text-xs font-black bg-white text-gray-900 max-w-full"
                                                     >
                                                         <option value="OPEN">פתוחה</option>
                                                         <option value="IN_PROGRESS">בטיפול</option>
@@ -647,7 +719,7 @@ const AdminDashboard: React.FC = () => {
                                                     </select>
                                                 </div>
 
-                                                <div className="flex flex-wrap gap-2">
+                                                <div className="flex flex-wrap gap-2 px-4 py-2 bg-white border-b border-gray-100">
                                                     {ownerPhone && (
                                                         <a
                                                             href={`https://wa.me/${ownerPhone}?text=${encodeURIComponent(outbound)}`}
@@ -684,7 +756,7 @@ const AdminDashboard: React.FC = () => {
                                                     </button>
                                                     {ownerEmail && (
                                                         <a
-                                                            href={`mailto:${ownerEmail}?subject=${encodeURIComponent(`תשובה לפנייה - ${selectedThread.business?.name || ''}`)}&body=${encodeURIComponent(outbound)}`}
+                                                            href={`mailto:${ownerEmail}?subject=${encodeURIComponent(`תשובה לפנייה - ${selectedBusiness?.name || ''}`)}&body=${encodeURIComponent(outbound)}`}
                                                             className="px-3 py-2 rounded-xl bg-sky-600 text-white text-[11px] font-black"
                                                         >
                                                             אימייל
@@ -692,37 +764,58 @@ const AdminDashboard: React.FC = () => {
                                                     )}
                                                 </div>
 
-                                                <div className="space-y-2 max-h-80 overflow-y-auto min-w-0">
-                                                    {(selectedThread.messages || []).map((item: any) => (
-                                                        <div key={item.id} className={`rounded-2xl px-3 py-2 text-xs min-w-0 ${item.fromAdmin ? 'bg-indigo-50 border border-indigo-100' : 'bg-amber-50 border border-amber-100'}`}>
-                                                            <p className="font-black text-gray-900">{item.fromAdmin ? 'מנהל המערכת' : item.senderName || 'בעל העסק'}</p>
-                                                            <p className="text-gray-700 mt-1 whitespace-pre-line break-words leading-relaxed">{item.body}</p>
-                                                            <p className="text-[10px] text-gray-400 mt-1">{new Date(item.createdAt).toLocaleString('he-IL')}</p>
-                                                        </div>
-                                                    ))}
+                                                <div className="flex-1 overflow-y-auto min-h-0 px-3 py-3 space-y-2">
+                                                    {(activeConversation.messages || []).map((item: any, index: number) => {
+                                                        const day = new Date(item.createdAt).toLocaleDateString('he-IL');
+                                                        const previous = activeConversation.messages[index - 1];
+                                                        const previousDay = previous ? new Date(previous.createdAt).toLocaleDateString('he-IL') : '';
+                                                        const fromOwner = !item.fromAdmin && !item.isAutoReply;
+                                                        return (
+                                                            <React.Fragment key={item.id}>
+                                                                {day !== previousDay && (
+                                                                    <p className="text-center text-[10px] font-black text-gray-500 py-1">{day}</p>
+                                                                )}
+                                                                <div className={`max-w-[80%] rounded-2xl px-3 py-2 text-xs shadow-sm ${fromOwner ? 'ml-auto bg-white' : item.isAutoReply ? 'mr-auto bg-violet-50 border border-violet-100' : 'mr-auto bg-emerald-100'}`}>
+                                                                    <p className="font-black text-gray-900">{item.isAutoReply ? 'עוזר המערכת האוטומטי • מענה ראשוני' : item.fromAdmin ? 'מנהל המערכת' : item.senderName || 'בעל העסק'}</p>
+                                                                    <p className="text-gray-800 mt-1 whitespace-pre-line break-words leading-relaxed">{item.body}</p>
+                                                                    <p className="text-[10px] text-gray-400 mt-1" dir="ltr">{supportBubbleTime(item.createdAt)}</p>
+                                                                </div>
+                                                            </React.Fragment>
+                                                        );
+                                                    })}
                                                 </div>
 
-                                                <div className="space-y-2">
+                                                <div className="p-3 bg-white border-t border-gray-100 space-y-2">
                                                     <textarea
                                                         value={replyDraft}
                                                         onChange={(e) => setReplyDraft(e.target.value)}
                                                         rows={3}
                                                         maxLength={1000}
                                                         placeholder="תשובה לבעל העסק בתוך האפליקציה"
-                                                        className="w-full px-3 py-2 border border-gray-200 rounded-2xl text-sm font-semibold text-gray-800 focus:outline-none focus:border-indigo-500"
+                                                        className="w-full px-3 py-2 border border-gray-200 rounded-2xl text-sm font-semibold text-gray-800 focus:outline-none focus:border-emerald-600"
                                                     />
-                                                    <button
-                                                        type="button"
-                                                        disabled={replySending}
-                                                        onClick={sendSupportReply}
-                                                        className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 text-white text-xs font-black rounded-xl cursor-pointer"
-                                                    >
-                                                        {replySending ? 'שולח...' : 'שליחת תשובה באפליקציה'}
-                                                    </button>
+                                                    <div className="flex flex-wrap gap-2">
+                                                        <button
+                                                            type="button"
+                                                            disabled={aiDrafting}
+                                                            onClick={suggestSupportReply}
+                                                            className="px-4 py-2.5 bg-violet-600 hover:bg-violet-700 disabled:bg-gray-300 text-white text-xs font-black rounded-xl cursor-pointer"
+                                                        >
+                                                            {aiDrafting ? 'מנסח...' : 'הצע ניסוח תשובה (AI)'}
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            disabled={replySending}
+                                                            onClick={sendSupportReply}
+                                                            className="px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:bg-gray-300 text-white text-xs font-black rounded-xl cursor-pointer"
+                                                        >
+                                                            {replySending ? 'שולח...' : 'שליחת תשובה באפליקציה'}
+                                                        </button>
+                                                    </div>
                                                 </div>
                                             </>
                                         )}
-                                    </div>
+                                    </section>
                                 </div>
 
                                 {supportMessages.length > 0 && (

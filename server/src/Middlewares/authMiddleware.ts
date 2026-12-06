@@ -1,6 +1,7 @@
 // server/src/Middlewares/authMiddleware.ts
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
+import prisma from '../Config/db';
 
 interface DecodedToken {
   userId: number;
@@ -10,7 +11,7 @@ interface DecodedToken {
 /**
  * Middleware לאימות תוקף טוקן ה-JWT וחסימת משתמשים לא מחוברים
  */
-export const authMiddleware = (req: Request, res: Response, next: NextFunction): void => {
+export const authMiddleware = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const authHeader = req.headers.authorization;
 
@@ -29,6 +30,18 @@ export const authMiddleware = (req: Request, res: Response, next: NextFunction):
     }
 
     const decoded = jwt.verify(token, jwtSecret) as DecodedToken;
+
+    // אחרי העברת בעלות הטוקן הישן עדיין נושא SUPER_ADMIN. בודקים מול מסד הנתונים כדי לנתק את הסשן.
+    if (decoded.role === 'SUPER_ADMIN') {
+      const record = await prisma.user.findUnique({
+        where: { id: decoded.userId },
+        select: { role: true },
+      });
+      if (!record || record.role !== 'SUPER_ADMIN') {
+        res.status(401).json({ error: 'ההתחברות למנהל המערכת אינה בתוקף. יש להתחבר מחדש.' });
+        return;
+      }
+    }
 
     // הנגשת המזהה תחת שני המפתחות (id ו-userId) במקביל לסנכרון מלא
     (req as any).user = {

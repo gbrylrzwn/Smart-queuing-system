@@ -49,7 +49,14 @@ const BusinessSubscription: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
-  const [supportContact, setSupportContact] = useState<{ phone: string; email: string; name: string } | null>(null);
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [supportContact, setSupportContact] = useState<{
+    phone: string;
+    email: string;
+    name: string;
+    supportEmail?: string | null;
+    phones?: { label: string; display: string; international: string }[];
+  } | null>(null);
   const [supportMessages, setSupportMessages] = useState<any[]>([]);
   const [supportStatus, setSupportStatus] = useState<string | null>(null);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
@@ -618,10 +625,35 @@ const BusinessSubscription: React.FC = () => {
                 </span>
               </div>
 
+              {(supportContact?.phones?.length || supportContact?.supportEmail || supportContact?.email) && (
+                <div className="rounded-2xl border border-gray-100 bg-white p-3 space-y-1 text-xs">
+                  <p className="font-black text-gray-800">פרטי התמיכה של מנהל המערכת</p>
+                  {(supportContact.phones || []).map((item) => (
+                    <p key={item.label} className="text-gray-600">
+                      <span className="font-black">{item.label}: </span>
+                      <a href={`tel:+${item.international}`} className="text-indigo-700" dir="ltr">{item.display}</a>
+                    </p>
+                  ))}
+                  {(supportContact.supportEmail || supportContact.email) && (
+                    <p className="text-gray-600">
+                      <span className="font-black">אימייל לתמיכה: </span>
+                      <a href={`mailto:${supportContact.supportEmail || supportContact.email}`} className="text-sky-700" dir="ltr">
+                        {supportContact.supportEmail || supportContact.email}
+                      </a>
+                    </p>
+                  )}
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-2 min-w-0">
                 <button
                   type="button"
-                  onClick={() => document.getElementById('in-app-support')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                  onClick={() => {
+                    setComposerOpen(true);
+                    window.setTimeout(() => {
+                      document.getElementById('in-app-support')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }, 30);
+                  }}
                   className="min-w-0 px-3 py-3 rounded-2xl bg-indigo-600 text-white text-xs font-black cursor-pointer"
                 >
                   התכתבות באפליקציה
@@ -683,12 +715,20 @@ const BusinessSubscription: React.FC = () => {
                 </a>
               </div>
 
+              <button
+                type="button"
+                onClick={() => navigate('/business-support')}
+                className="w-full px-3 py-2.5 rounded-2xl border border-indigo-200 bg-indigo-50 text-indigo-800 text-xs font-black cursor-pointer"
+              >
+                פתיחת צ'אט התמיכה
+              </button>
+
               <div id="in-app-support" className="rounded-2xl border border-gray-100 bg-gray-50/70 p-3 space-y-2 max-h-80 overflow-y-auto min-w-0">
                 {supportMessages.length === 0 ? (
-                  <p className="text-xs text-gray-400 font-bold text-center py-6">עדיין אין הודעות. כתבו כאן ותראו את תשובת המנהל באותו שרשור.</p>
+                  <p className="text-xs text-gray-400 font-bold text-center py-6">עדיין אין הודעות. לחצו על התכתבות באפליקציה כדי לכתוב, או פתחו את צ'אט התמיכה.</p>
                 ) : supportMessages.map((item) => (
-                  <div key={item.id} className={`rounded-2xl px-3 py-2 text-xs min-w-0 ${item.fromAdmin ? 'bg-indigo-50 border border-indigo-100' : 'bg-white border border-gray-100'}`}>
-                    <p className="font-black text-gray-900">{item.fromAdmin ? 'מנהל המערכת' : 'אתם'}</p>
+                  <div key={item.id} className={`rounded-2xl px-3 py-2 text-xs min-w-0 ${item.isAutoReply ? 'bg-violet-50 border border-violet-100' : item.fromAdmin ? 'bg-indigo-50 border border-indigo-100' : 'bg-white border border-gray-100'}`}>
+                    <p className="font-black text-gray-900">{item.isAutoReply ? 'עוזר המערכת האוטומטי • מענה ראשוני' : item.fromAdmin ? 'מנהל המערכת' : 'אתם'}</p>
                     <p className="text-gray-700 mt-1 whitespace-pre-line break-words leading-relaxed">{item.body}</p>
                     <p className="text-[10px] text-gray-400 mt-1">{new Date(item.createdAt).toLocaleString('he-IL')}</p>
                   </div>
@@ -696,6 +736,7 @@ const BusinessSubscription: React.FC = () => {
                 <div ref={threadEndRef} />
               </div>
 
+              {composerOpen && (
               <form onSubmit={sendToAdmin} className="space-y-3">
                 <textarea
                   value={message}
@@ -713,6 +754,7 @@ const BusinessSubscription: React.FC = () => {
                   {sending ? 'שולח...' : 'שליחת הודעה'}
                 </button>
               </form>
+              )}
             </section>
           </>
         )}

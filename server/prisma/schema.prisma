@@ -39,6 +39,7 @@ model User {
   password         String // סיסמה מוצפנת (תוצפן בשרת באמצעות bcrypt)
   phone            String         @unique // מספר טלפון
   secondaryPhone   String? // טלפון שני / מספר תמיכה. אם הוגדר אצל מנהל המערכת, פניות וואטסאפ ומסרון יופנו אליו
+  secondaryEmail   String? // כתובת אימייל נוספת לתמיכה. אם הוגדרה אצל מנהל המערכת, פניות אימייל יופנו אליה
   role             Role           @default(CLIENT) // תפקיד המשתמש, ברירת המחדל היא לקוח
   createdAt        DateTime       @default(now()) // חותמת זמן אוטומטית לרגע ההרשמה
   updatedAt        DateTime       @updatedAt // חותמת זמן המתעדכנת אוטומטית בכל שינוי
@@ -153,6 +154,8 @@ model SupportMessage {
   body        String
   readByAdmin Boolean       @default(false)
   readByOwner Boolean       @default(false)
+  fromPlatform Boolean      @default(false) // נשמר ברגע השליחה, כדי שתשובות מנהל יישארו מנהל גם אחרי העברת בעלות
+  isAutoReply Boolean       @default(false) // מענה ראשוני של עוזר המערכת האוטומטי
   createdAt   DateTime      @default(now())
 
   @@index([threadId, createdAt])

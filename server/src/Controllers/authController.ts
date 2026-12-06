@@ -119,6 +119,7 @@ export const verifyOtp = async (req: Request, res: Response, next: NextFunction)
         email: user.email,
         phone: user.phone,
         secondaryPhone: user.secondaryPhone || null,
+        secondaryEmail: user.secondaryEmail || null,
         role: user.role,
         businessId: businessProfile ? businessProfile.id : null
       }
@@ -291,6 +292,7 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
         email: user.email,
         phone: user.phone,
         secondaryPhone: user.secondaryPhone || null,
+        secondaryEmail: user.secondaryEmail || null,
         role: user.role,
         businessId: businessProfile ? businessProfile.id : null
       }
@@ -310,10 +312,15 @@ export const requestAccountDeletionOtp = async (req: Request, res: Response, _ne
 
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, name: true, phone: true, email: true },
+      select: { id: true, name: true, phone: true, email: true, role: true },
     });
     if (!user) {
       res.status(404).json({ error: 'משתמש זה אינו קיים עוד במערכת.' });
+      return;
+    }
+
+    if (user.role === 'SUPER_ADMIN') {
+      res.status(403).json({ error: 'לא ניתן למחוק את חשבון מנהל המערכת. יש להעביר את הבעלות על המערכת לבעלים חדש.' });
       return;
     }
 
@@ -411,6 +418,11 @@ export const deleteMyAccount = async (req: Request, res: Response, _next: NextFu
     if (!userExists) {
       accountDeletionOtpStore.delete(userId);
       res.status(404).json({ error: 'משתמש זה אינו קיים עוד במערכת.' });
+      return;
+    }
+
+    if (userExists.role === 'SUPER_ADMIN') {
+      res.status(403).json({ error: 'לא ניתן למחוק את חשבון מנהל המערכת. יש להעביר את הבעלות על המערכת לבעלים חדש.' });
       return;
     }
 
@@ -609,6 +621,7 @@ export const getMe = async (req: Request, res: Response, next: NextFunction): Pr
         email: true,
         phone: true,
         secondaryPhone: true,
+        secondaryEmail: true,
         role: true,
         createdAt: true,
       },
@@ -659,6 +672,18 @@ export const updateProfile = async (req: Request, res: Response, next: NextFunct
       }
     }
 
+    if (role === 'SUPER_ADMIN' && Object.prototype.hasOwnProperty.call(req.body, 'secondaryEmail')) {
+      const trimmedEmail = String(req.body.secondaryEmail || '').trim().toLowerCase();
+      if (!trimmedEmail) {
+        dataToUpdate.secondaryEmail = null;
+      } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail) || trimmedEmail.length > 120) {
+        res.status(400).json({ error: 'כתובת האימייל הנוספת לתמיכה אינה תקינה.' });
+        return;
+      } else {
+        dataToUpdate.secondaryEmail = trimmedEmail;
+      }
+    }
+
     const updatedUser = await prisma.user.update({
       where: { id: userId },
       data: dataToUpdate,
@@ -668,6 +693,7 @@ export const updateProfile = async (req: Request, res: Response, next: NextFunct
         email: true,
         phone: true,
         secondaryPhone: true,
+        secondaryEmail: true,
         role: true
       }
     });
@@ -750,6 +776,132 @@ export const updatePassword = async (req: Request, res: Response, next: NextFunc
     });
 
     res.status(200).json({ message: 'הסיסמה עודכנה בהצלחה.' });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const phoneLookupCandidates = (raw: string): string[] => {
+  const trimmed = String(raw || '').trim();
+  const digits = normalizePhone(trimmed);
+  const candidates = new Set<string>();
+  if (trimmed) candidates.add(trimmed);
+  if (digits) candidates.add(digits);
+  if (digits.startsWith('972') && digits.length >= 11) candidates.add(`0${digits.slice(3)}`);
+  if (digits.startsWith('0') && digits.length >= 9) candidates.add(`972${digits.slice(1)}`);
+  return Array.from(candidates);
+};
+
+export const transferSystemOwnership = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const userId = Number((req as any).user?.userId || (req as any).user?.id);
+    if (!userId || Number.isNaN(userId)) {
+      res.status(401).json({ error: 'משתמש לא מורשה במערכת.' });
+      return;
+    }
+
+    if (req.body?.confirmTransfer !== true) {
+      res.status(400).json({ error: 'יש לאשר במפורש את העברת הבעלות על המערכת.' });
+      return;
+    }
+
+    const newOwnerName = String(req.body?.newOwnerName || '').trim();
+    const newOwnerPhone = String(req.body?.newOwnerPhone || '').trim();
+    const newOwnerEmail = String(req.body?.newOwnerEmail || '').trim().toLowerCase();
+    const newOwnerPassword = String(req.body?.newOwnerPassword || '');
+    const currentPassword = String(req.body?.currentPassword || '');
+    const phoneDigits = normalizePhone(newOwnerPhone);
+
+    if (newOwnerName.length < 2) {
+      res.status(400).json({ error: 'יש להזין את השם המלא של הבעלים החדש.' });
+      return;
+    }
+    if (phoneDigits.length < 9 || phoneDigits.length > 15) {
+      res.status(400).json({ error: 'מספר הטלפון הנייד של הבעלים החדש אינו תקין.' });
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newOwnerEmail)) {
+      res.status(400).json({ error: 'כתובת האימייל של הבעלים החדש אינה תקינה.' });
+      return;
+    }
+    if (newOwnerPassword.length < 6) {
+      res.status(400).json({ error: 'הסיסמה החדשה חייבת להכיל לפחות 6 תווים.' });
+      return;
+    }
+    if (!currentPassword) {
+      res.status(400).json({ error: 'יש להזין את הסיסמה הנוכחית של מנהל המערכת.' });
+      return;
+    }
+
+    const current = await prisma.user.findUnique({ where: { id: userId } });
+    if (!current || current.role !== 'SUPER_ADMIN') {
+      res.status(403).json({ error: 'רק מנהל המערכת הראשי יכול להעביר בעלות.' });
+      return;
+    }
+
+    const passwordMatches = await bcrypt.compare(currentPassword, current.password);
+    if (!passwordMatches) {
+      res.status(400).json({ error: 'הסיסמה הנוכחית שגויה.' });
+      return;
+    }
+
+    const phoneOwner = await prisma.user.findFirst({
+      where: { phone: { in: phoneLookupCandidates(newOwnerPhone) } },
+      select: { id: true },
+    });
+    const emailOwner = await prisma.user.findUnique({
+      where: { email: newOwnerEmail },
+      select: { id: true },
+    });
+    if ((phoneOwner && phoneOwner.id === current.id) || (emailOwner && emailOwner.id === current.id)) {
+      res.status(400).json({ error: 'לא ניתן להעביר את הבעלות אל החשבון הנוכחי.' });
+      return;
+    }
+    if (phoneOwner || emailOwner) {
+      res.status(400).json({ error: 'הטלפון או האימייל כבר רשומים במערכת. יש לבחור פרטים חדשים לבעלים החדש.' });
+      return;
+    }
+
+    const hashedPassword = await bcrypt.hash(newOwnerPassword, 10);
+    await prisma.$transaction(async (tx) => {
+      await tx.user.create({
+        data: {
+          name: newOwnerName.slice(0, 80),
+          email: newOwnerEmail,
+          phone: newOwnerPhone.slice(0, 20),
+          password: hashedPassword,
+          role: 'SUPER_ADMIN',
+          secondaryPhone: current.secondaryPhone,
+          secondaryEmail: current.secondaryEmail,
+        },
+      });
+      await tx.user.update({
+        where: { id: current.id },
+        data: {
+          role: 'CLIENT',
+          secondaryPhone: null,
+          secondaryEmail: null,
+        },
+      });
+    });
+
+    try {
+      const { resolvePlatformSupportContact } = await import('../Utils/supportDesk');
+      const contact = await resolvePlatformSupportContact();
+      if (contact.phone) {
+        await prisma.systemSettings.upsert({
+          where: { id: 1 },
+          update: { supportPhone: contact.phone },
+          create: { id: 1, supportPhone: contact.phone },
+        });
+      }
+    } catch (syncError) {
+      console.error('support contact sync after ownership transfer failed:', syncError);
+    }
+
+    res.status(200).json({
+      message: 'הבעלות על המערכת הועברה בהצלחה. העסקים, המנויים ונתוני הפלטפורמה נשמרו. יש להתחבר עם חשבון הבעלים החדש.',
+    });
   } catch (error) {
     next(error);
   }
