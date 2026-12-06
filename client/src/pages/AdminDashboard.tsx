@@ -1375,7 +1375,7 @@ const AdminDashboard: React.FC = () => {
                                     const plot = 148;
                                     return (
                                         <div className="overflow-x-auto pt-24">
-                                        <div className="grid grid-cols-6 gap-2 sm:gap-4 items-end px-1 border-b border-gray-100 min-w-[560px]">
+                                        <div className="grid grid-cols-6 gap-2 sm:gap-4 items-end px-1 border-b border-gray-100 min-w-[760px]">
                                             {history.map((m: any) => {
                                                 const revenue = Number(m.revenue) || 0;
                                                 const net = Number(m.netProfit) || 0;
@@ -1384,8 +1384,10 @@ const AdminDashboard: React.FC = () => {
                                                 const netPx = net > 0 ? Math.max(8, Math.round((net / maxVal) * plot)) : 0;
                                                 return (
                                                     <div key={m.monthKey} className="relative flex flex-col items-center group">
-                                                        <div className="pointer-events-none absolute bottom-full mb-2 z-20 hidden w-44 rounded-2xl bg-slate-900 p-3 text-[11px] font-bold text-white shadow-xl group-hover:block">
+                                                        <div className="pointer-events-none absolute bottom-full mb-2 z-20 hidden w-56 rounded-2xl bg-slate-900 p-3 text-[11px] font-bold text-white shadow-xl group-hover:block">
                                                             <p className="font-black mb-1">{m.monthLabel}</p>
+                                                            <p dir="ltr" className="text-right">{m.asOfLabel || m.periodLabel}</p>
+                                                            <p dir="ltr" className="mb-1 text-right">{m.periodLabel}</p>
                                                             <p>הכנסות <span dir="ltr" className="inline-block">{formatIls(revenue, 2)}</span></p>
                                                             <p>עלות SMS <span dir="ltr" className="inline-block">{formatIls(sms, 2)}</span></p>
                                                             <p>רווח נקי <span dir="ltr" className="inline-block">{formatIls(net, 2)}</span></p>
@@ -1394,8 +1396,8 @@ const AdminDashboard: React.FC = () => {
                                                             <div style={{ height: `${revPx}px` }} className="w-4 rounded-t-lg bg-indigo-500 sm:w-6" />
                                                             <div style={{ height: `${netPx}px` }} className="w-4 rounded-t-lg bg-emerald-500 sm:w-6" />
                                                         </div>
-                                                        <span className="mt-2 w-full truncate text-center text-[11px] font-bold text-gray-500">
-                                                            {String(m.monthLabel || '').split(' ')[0]}
+                                                        <span dir="ltr" className="mt-2 block w-full text-center text-[10px] font-bold leading-tight text-gray-600">
+                                                            {m.periodLabel || m.monthLabel}
                                                         </span>
                                                     </div>
                                                 );
@@ -1487,7 +1489,11 @@ const AdminDashboard: React.FC = () => {
                                         <tbody className="divide-y divide-gray-100">
                                             {financialData.monthlyHistory.map((m: any) => (
                                                 <tr key={m.monthKey} className="hover:bg-gray-50/70 transition-colors">
-                                                    <td className="py-3.5 px-4 font-black text-gray-900">{m.monthLabel}</td>
+                                                    <td className="py-3.5 px-4 font-black text-gray-900">
+                                                        <span className="block">{m.monthLabel}</span>
+                                                        <span dir="ltr" className="mt-0.5 block text-[10px] font-bold text-gray-500">{m.asOfLabel}</span>
+                                                        <span dir="ltr" className="block text-[10px] font-bold text-gray-500">{m.periodLabel}</span>
+                                                    </td>
                                                     <td className="py-3.5 px-4 font-bold text-gray-700">{m.activeCount} עסקים</td>
                                                     <td className="py-3.5 px-4 font-black text-indigo-600">
                                                         <span dir="ltr" className="inline-block">{formatIls(Number(m.revenue || 0), 2)}</span>

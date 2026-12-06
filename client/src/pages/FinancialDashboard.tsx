@@ -49,6 +49,7 @@ const FinancialDashboard: React.FC = () => {
             <span className="text-[10px] uppercase font-black tracking-wide text-emerald-100 block">💵 הכנסה בפועל (סולק)</span>
             <span className="text-2xl font-black block mt-2">₪{financialData?.confirmedCash || 0}</span>
             <span className="text-[9px] text-emerald-50 block mt-1">מתוך {financialData?.paidAppointmentsCount || 0} תורים</span>
+            <span className="text-[9px] text-emerald-50 block mt-1">{financialData?.revenueCalculationMode === 'INVOICES_ONLY' ? 'לפי חשבוניות וקבלות שהופקו' : 'לפי תורים שעבר זמנם, למעט ביטול, אי-הגעה ולא שילם'}</span>
           </div>
 
           <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-2xs relative text-right">

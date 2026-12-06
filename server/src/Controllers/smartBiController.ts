@@ -27,8 +27,7 @@ export class SmartBiController {
 
       await prisma.appointment.update({
         where: { id: appointmentId },
-        data: { status: 'CANCELED' },
-
+        data: { status: 'NO_SHOW', isUnpaid: false },
       });
 
       let updatedClient = null;
@@ -110,7 +109,7 @@ export class SmartBiController {
 
       const bookedOnTargetDate = new Set<number>(
         allAppointments
-          .filter((a) => a.date >= targetStart && a.date <= targetEnd && a.status !== 'CANCELED')
+          .filter((a) => a.date >= targetStart && a.date <= targetEnd && a.status !== 'CANCELED' && a.status !== 'NO_SHOW')
           .map((a) => a.clientId!)
       );
 

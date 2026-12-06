@@ -24,6 +24,7 @@ import {
   updateBusinessSupportStatus,
   type SupportStatusValue,
 } from '../Utils/supportDesk';
+import { bankAccountError, bankBranchError, mobilePhoneError } from '../Utils/inputValidation';
 
 const BUSINESS_CATEGORIES = ['HAIR_SALON', 'CLINIC', 'BEAUTY_SALON', 'SPA', 'FITNESS_STUDIO'];
 
@@ -232,16 +233,21 @@ export class AdminController {
       const [nowYearText, nowMonthText] = jerusalemNow.split('-');
       const nowYear = Number(nowYearText);
       const nowMonth = Number(nowMonthText);
-      const monthSlots: { key: string; label: string; end: Date }[] = [];
+      const monthSlots: { key: string; label: string; periodLabel: string; end: Date }[] = [];
       for (let i = 5; i >= 0; i--) {
         const cursor = new Date(Date.UTC(nowYear, nowMonth - 1 - i, 15, 12, 0, 0));
         const key = jerusalemMonthKey(cursor);
         const [yearText, monthText] = key.split('-');
         const year = Number(yearText);
         const monthIndex = Number(monthText) - 1;
+        const pad = (value: number) => String(value).padStart(2, '0');
+        const lastDay = new Date(year, monthIndex + 1, 0).getDate();
+        const periodStart = `01/${pad(monthIndex + 1)}/${year}`;
+        const periodEnd = `${pad(lastDay)}/${pad(monthIndex + 1)}/${year}`;
         monthSlots.push({
           key,
           label: `${monthNames[monthIndex] || ''} ${year}`,
+          periodLabel: `${periodStart} – ${periodEnd}`,
           end: new Date(year, monthIndex + 1, 0, 23, 59, 59),
         });
       }
@@ -283,9 +289,17 @@ export class AdminController {
         const activeInThatMonth = businesses.filter(
           (b) => b.subscriptionStatus === 'ACTIVE' && new Date(b.createdAt) <= slot.end
         );
+        const jerusalemToday = new Intl.DateTimeFormat('en-GB', {
+          timeZone: 'Asia/Jerusalem',
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+        }).format(now);
         monthlyHistory.push({
           monthKey: slot.key,
           monthLabel: slot.label,
+          periodLabel: slot.periodLabel,
+          asOfLabel: isCurrent ? jerusalemToday : slot.periodLabel.split(' – ').pop(),
           activeCount: activeInThatMonth.length,
           revenue: monthRevenue,
           smsCost: monthSmsCost,
@@ -349,7 +363,7 @@ export class AdminController {
           if (!AdminController.verifySuperAdmin(req, res)) return;
     
           const existing = await prisma.systemSettings.findUnique({ where: { id: 1 } });
-          const data: Record<string, string | number | boolean> = {};
+          const data: Record<string, string | number | boolean | Date> = {};
     
           if (req.body.supportPhone !== undefined) {
             const rawPhone = String(req.body.supportPhone || '').replace(/\D/g, '');
@@ -408,21 +422,55 @@ export class AdminController {
             data[field] = parsed;
           }
 
-          const receivingFields = [
+          const receivingTouched = [
             'receivingBankName',
             'receivingBankBranch',
             'receivingBankAccount',
             'receivingBeneficiaryName',
             'bitPayboxPhone',
-          ] as const;
-          for (const field of receivingFields) {
-            if (req.body[field] === undefined) continue;
-            const value = String(req.body[field] ?? '').trim();
-            if (value.length > 80) {
+          ].some((field) => req.body[field] !== undefined);
+          if (receivingTouched) {
+            const bankName = req.body.receivingBankName !== undefined ? String(req.body.receivingBankName ?? '').trim() : undefined;
+            const branch = req.body.receivingBankBranch !== undefined ? String(req.body.receivingBankBranch ?? '').trim() : undefined;
+            const account = req.body.receivingBankAccount !== undefined ? String(req.body.receivingBankAccount ?? '').trim() : undefined;
+            const beneficiary = req.body.receivingBeneficiaryName !== undefined ? String(req.body.receivingBeneficiaryName ?? '').trim() : undefined;
+            const bitPhone = req.body.bitPayboxPhone !== undefined ? String(req.body.bitPayboxPhone ?? '').trim() : undefined;
+            if ((bankName !== undefined && bankName.length > 80) || (beneficiary !== undefined && beneficiary.length > 80)) {
               res.status(400).json({ error: 'אחד מפרטי חשבון הקבלה ארוך מדי.' });
               return;
             }
-            data[field] = value;
+            if (branch) {
+              const branchProblem = bankBranchError(branch);
+              if (branchProblem) {
+                res.status(400).json({ error: branchProblem });
+                return;
+              }
+            }
+            if (account) {
+              const accountProblem = bankAccountError(account);
+              if (accountProblem) {
+                res.status(400).json({ error: accountProblem });
+                return;
+              }
+            }
+            if (bitPhone) {
+              const phoneProblem = mobilePhoneError(bitPhone);
+              if (phoneProblem) {
+                res.status(400).json({ error: phoneProblem });
+                return;
+              }
+            }
+            if (bankName !== undefined) data.receivingBankName = bankName;
+            if (branch !== undefined) data.receivingBankBranch = branch;
+            if (account !== undefined) data.receivingBankAccount = account;
+            if (beneficiary !== undefined) data.receivingBeneficiaryName = beneficiary;
+            if (bitPhone !== undefined) data.bitPayboxPhone = bitPhone;
+            const adminId = Number((req as any).user?.userId || (req as any).user?.id);
+            const admin = adminId
+              ? await prisma.user.findUnique({ where: { id: adminId }, select: { name: true } })
+              : null;
+            data.updatedBy = admin?.name || 'מנהל המערכת';
+            data.receivingUpdatedAt = new Date();
           }
 
           if (Object.keys(data).length === 0) {

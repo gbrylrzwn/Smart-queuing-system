@@ -409,6 +409,7 @@ const StaffDashboard: React.FC = () => {
                   <div className="py-10 text-center text-xs font-bold text-slate-400">אין תורים משויכים אליך בתאריך שנבחר.</div>
                 ) : dayAppointments.map((app) => {
                   const isCanceled = app.status === 'CANCELED';
+                  const isNoShow = app.status === 'NO_SHOW';
                   const isCompleted = app.status === 'COMPLETED' || app.status === 'PAID';
                   const isLiveNow = isLiveEntryWindow(app, slotNow);
                   const showTicket = Boolean((staff?.business?.hasWaitingRoomAddon || staff?.business?.hasKioskAddon) && app.queueTicketNumber);
@@ -430,8 +431,31 @@ const StaffDashboard: React.FC = () => {
                         {showTicket && <span className="px-2 py-0.5 text-[10px] font-black rounded-full bg-slate-900 text-white">מס׳ {app.queueTicketNumber}</span>}
                       </div>
                       <p className="text-xs text-slate-600 font-bold mt-1">{app.service?.name} • {app.client?.phone || (app.isWalkIn ? 'אורח מהעמדה' : 'ללא טלפון')}</p>
-                      {isCompleted && <span className="text-[11px] font-black text-emerald-700">הטיפול הושלם</span>}
+                      {isCompleted && !app.isUnpaid && <span className="text-[11px] font-black text-emerald-700">הטיפול הושלם</span>}
+                      {app.isUnpaid && <span className="text-[11px] font-black text-amber-700">לא שילם</span>}
                       {isCanceled && <span className="text-[11px] font-black text-red-600">בוטל</span>}
+                      {isNoShow && <span className="text-[11px] font-black text-red-600">לא הגיע</span>}
+                      {!isCanceled && !isNoShow && (
+                        <button
+                          type="button"
+                          aria-pressed={Boolean(app.isUnpaid)}
+                          onClick={async (event) => {
+                            event.stopPropagation();
+                            try {
+                              const res = await axiosClient.patch(`/staff/appointments/${app.id}/unpaid`, { isUnpaid: !app.isUnpaid });
+                              const nextUnpaid = Boolean(res.data?.appointment?.isUnpaid);
+                              setAppointments((prev) => prev.map((item) => item.id === app.id ? { ...item, ...(res.data?.appointment || {}), isUnpaid: nextUnpaid } : item));
+                              setSelectedAppointment((current: any) => current?.id === app.id ? { ...current, ...(res.data?.appointment || {}), isUnpaid: nextUnpaid } : current);
+                              showToast(nextUnpaid ? 'התור סומן כלא שולם.' : 'סימון לא שילם הוסר.');
+                            } catch (err: any) {
+                              showToast(err.response?.data?.error || 'אין הרשאה לעדכן את התור.');
+                            }
+                          }}
+                          className={`mt-2 mr-2 px-3 py-1.5 text-[11px] font-black rounded-xl cursor-pointer border ${app.isUnpaid ? 'bg-amber-500 text-white border-amber-500' : 'bg-amber-50 text-amber-800 border-amber-200'}`}
+                        >
+                          לא שילם
+                        </button>
+                      )}
                       {staff?.business?.hasWaitingRoomAddon && !isCanceled && !isCompleted && (() => {
                         const canCall = hasAppointmentStartArrived(app, slotNow);
                         return (

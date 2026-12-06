@@ -1110,11 +1110,12 @@ const Dashboard: React.FC = () => {
                                                 {appointments.map((app: any) => {
                                                     const isPending = app.status === 'PENDING' || app.status === 'WAITING';
                                                     const isCanceled = app.status === 'CANCELED';
+                                                    const isNoShow = app.status === 'NO_SHOW';
                                                     const isLiveNow = isLiveEntryWindow(app, slotNow);
                                                     const showTicket = Boolean((myBusiness?.hasWaitingRoomAddon || myBusiness?.hasKioskAddon) && app.queueTicketNumber);
 
                                                     return (
-                                                        <div key={app.id} className={`p-4 rounded-xl shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-right ${isCanceled ? 'opacity-50 bg-gray-50/40 border border-gray-100' : isLiveNow ? 'bg-emerald-50 border-2 border-emerald-400 ring-2 ring-emerald-300 shadow-lg shadow-emerald-200' : 'bg-white border border-gray-100'}`} dir="rtl">
+                                                        <div key={app.id} className={`p-4 rounded-xl shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-right ${isCanceled || isNoShow ? 'opacity-50 bg-gray-50/40 border border-gray-100' : isLiveNow ? 'bg-emerald-50 border-2 border-emerald-400 ring-2 ring-emerald-300 shadow-lg shadow-emerald-200' : 'bg-white border border-gray-100'}`} dir="rtl">
                                                             <div className="text-right">
                                                                 {calendarView === 'WEEK' && (
                                                                     <span className="inline-block mb-1 px-2 py-0.5 bg-blue-50 text-blue-700 text-[10px] font-black rounded-md">
@@ -1207,6 +1208,8 @@ const Dashboard: React.FC = () => {
                                                                     </div>
                                                                 ) : isCanceled ? (
                                                                     <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-gray-100 text-gray-400 border border-gray-200/50">בוטל</span>
+                                                                ) : isNoShow ? (
+                                                                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-red-50 text-red-700 border border-red-100">לא הגיע</span>
                                                                 ) : (
                                                                     <div className="flex items-center gap-3">
                                                                         {app.status === 'PAID' ? (
@@ -1260,7 +1263,23 @@ const Dashboard: React.FC = () => {
                                                                             );
                                                                         })()}
 
-
+                                                                        <button
+                                                                            type="button"
+                                                                            aria-pressed={Boolean(app.isUnpaid)}
+                                                                            onClick={async () => {
+                                                                                try {
+                                                                                    const res = await axiosClient.put(`/appointments/${app.id}/unpaid`, { isUnpaid: !app.isUnpaid });
+                                                                                    const nextUnpaid = Boolean(res.data?.appointment?.isUnpaid);
+                                                                                    setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? { ...item, ...(res.data?.appointment || {}), isUnpaid: nextUnpaid } : item));
+                                                                                    showToast(nextUnpaid ? 'התור סומן כלא שולם.' : 'סימון לא שילם הוסר.');
+                                                                                } catch (err: any) {
+                                                                                    showToast(err.response?.data?.error || 'לא הצלחנו לעדכן את סימון התשלום.');
+                                                                                }
+                                                                            }}
+                                                                            className={`px-2.5 py-0.5 text-[10px] font-black rounded-lg border cursor-pointer ${app.isUnpaid ? 'bg-amber-500 text-white border-amber-500' : 'bg-amber-50 text-amber-800 border-amber-200'}`}
+                                                                        >
+                                                                            לא שילם
+                                                                        </button>
 
                                                                         <button
                                                                             type="button"
@@ -1571,7 +1590,7 @@ const Dashboard: React.FC = () => {
                         </div>
 
                         <p className="text-xs text-gray-600 leading-relaxed bg-gray-50 p-3.5 rounded-2xl border border-gray-100">
-                            התור יסומן כמבוטל עקב אי-הגעה, וציון האמינות של הלקוח יתעדכן אוטומטית בהתאם להגדרות העסק.
+                            התור יסומן כאי-הגעה ולא ייספר בהכנסות, וציון האמינות של הלקוח יתעדכן אוטומטית בהתאם להגדרות העסק.
                         </p>
 
                         <div className="flex items-center justify-end gap-2.5 pt-2">
@@ -1595,7 +1614,7 @@ const Dashboard: React.FC = () => {
                                                 item.id === targetApp.id
                                                     ? {
                                                         ...item,
-                                                        status: 'CANCELED',
+                                                        status: 'NO_SHOW',
                                                         client: updatedClient ? { ...item.client, ...updatedClient } : item.client,
                                                     }
                                                     : item

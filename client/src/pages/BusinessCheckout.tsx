@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import Navbar from '../components/layout/Navbar';
 import { showToast } from '../components/common/GlobalAlertModal';
+import { bankAccountError, bankBranchError, cardNumberError, checkNumberError, cvvError, expiryError, israeliIdError, mobilePhoneError } from '../utils/validation';
 
 type PayMethod = 'CREDIT' | 'BIT_PAYBOX' | 'BANK_TRANSFER' | 'CHECK';
 type SmsBundle = 'NONE' | 'SMS_100' | 'SMS_500';
@@ -28,30 +29,6 @@ const formatExpiry = (value: string) => {
   const digits = value.replace(/\D/g, '').slice(0, 4);
   if (digits.length <= 2) return digits;
   return `${digits.slice(0, 2)}/${digits.slice(2)}`;
-};
-
-const luhnOk = (digits: string) => {
-  let sum = 0;
-  let alt = false;
-  for (let i = digits.length - 1; i >= 0; i -= 1) {
-    let n = Number(digits[i]);
-    if (alt) {
-      n *= 2;
-      if (n > 9) n -= 9;
-    }
-    sum += n;
-    alt = !alt;
-  }
-  return digits.length === 16 && sum % 10 === 0;
-};
-
-const expiryOk = (value: string) => {
-  const match = /^(\d{2})\/(\d{2})$/.exec(value);
-  if (!match) return false;
-  const month = Number(match[1]);
-  const year = 2000 + Number(match[2]);
-  if (month < 1 || month > 12) return false;
-  return new Date(year, month, 1).getTime() > Date.now();
 };
 
 const receiptHtml = (currentReceipt: any) => {
@@ -127,6 +104,7 @@ const BusinessCheckout: React.FC = () => {
   const [checkDueDate, setCheckDueDate] = useState('');
   const [proofData, setProofData] = useState('');
   const [proofName, setProofName] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     Promise.all([
@@ -250,6 +228,27 @@ const BusinessCheckout: React.FC = () => {
     }
   };
 
+  const copyBankTransfer = async () => {
+    if (!receiving.bankName && !receiving.account && !receiving.branch) {
+      showToast('פרטי ההעברה עדיין לא הוגדרו.');
+      return;
+    }
+    const block = [
+      'העברה לבנק דיסקונט / אפליקציית הבנק',
+      `בנק: ${receiving.bankName || ''}`,
+      `סניף: ${receiving.branch || ''}`,
+      `חשבון: ${receiving.account || ''}`,
+      `שם מוטב: ${receiving.beneficiary || ''}`,
+      `סכום: ${dueTotal.toFixed(2)}`,
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(block);
+      showToast('פרטי ההעברה הועתקו.');
+    } catch {
+      showToast(block);
+    }
+  };
+
   const readProof = (file?: File) => {
     if (!file) {
       setProofData('');
@@ -279,41 +278,44 @@ const BusinessCheckout: React.FC = () => {
     }
     const cardDigits = cardNumber.replace(/\D/g, '');
     const idDigits = payerBusinessId.replace(/\D/g, '');
+    const nextErrors: Record<string, string> = {};
     if (method === 'CREDIT') {
-      if (payerName.trim().length < 2 || idDigits.length < 5) {
-        showToast('יש להזין שם מלא של בעל הכרטיס ות.ז או ח.פ.');
-        return;
-      }
-      if (!luhnOk(cardDigits)) {
-        showToast('מספר הכרטיס צריך להיות 16 ספרות תקינות.');
-        return;
-      }
-      if (!expiryOk(expiry)) {
-        showToast('תוקף הכרטיס צריך להיות בפורמט MM/YY ועדיין בתוקף.');
-        return;
-      }
-      if (cvv.replace(/\D/g, '').length < 3) {
-        showToast('יש להזין CVV בן 3 או 4 ספרות.');
-        return;
-      }
+      if (payerName.trim().length < 2) nextErrors.payerName = 'יש להזין שם מלא של בעל הכרטיס.';
+      const idProblem = israeliIdError(idDigits);
+      const cardProblem = cardNumberError(cardDigits);
+      const expiryProblem = expiryError(expiry);
+      const cvvProblem = cvvError(cvv);
+      if (idProblem) nextErrors.payerBusinessId = idProblem;
+      if (cardProblem) nextErrors.cardNumber = cardProblem;
+      if (expiryProblem) nextErrors.expiry = expiryProblem;
+      if (cvvProblem) nextErrors.cvv = cvvProblem;
     }
-    if (method === 'BIT_PAYBOX' && (senderPhone.replace(/\D/g, '').length < 9 || referenceNumber.trim().length < 2)) {
-      showToast('יש למלא מספר טלפון מעביר ומספר אישור עסקה.');
-      return;
+    if (method === 'BIT_PAYBOX') {
+      const phoneProblem = mobilePhoneError(senderPhone);
+      if (phoneProblem) nextErrors.senderPhone = phoneProblem;
+      if (referenceNumber.trim().length < 2) nextErrors.referenceNumber = 'יש להזין מספר אישור עסקה.';
     }
-    if (method === 'BANK_TRANSFER' && (!transferDate || referenceNumber.trim().length < 2 || !transferredAmount)) {
-      showToast('יש למלא תאריך העברה, סכום שהועבר ומספר אסמכתא.');
-      return;
+    if (method === 'BANK_TRANSFER') {
+      if (!transferDate) nextErrors.transferDate = 'יש להזין תאריך העברה.';
+      if (!transferredAmount) nextErrors.transferredAmount = 'יש להזין את הסכום שהועבר.';
+      if (referenceNumber.trim().length < 2) nextErrors.referenceNumber = 'יש להזין מספר אסמכתא.';
     }
     if (method === 'CHECK') {
-      if (checkDrawer.trim().length < 2 || checkBank.trim().length < 2) {
-        showToast('יש למלא שם מושך ושם בנק.');
-        return;
-      }
-      if (checkBranch.replace(/\D/g, '').length < 1 || checkAccount.replace(/\D/g, '').length < 2 || checkNumber.trim().length < 2 || !checkDueDate) {
-        showToast('יש למלא סניף, חשבון, מספר צ׳ק ותאריך פירעון.');
-        return;
-      }
+      if (checkDrawer.trim().length < 2) nextErrors.checkDrawer = 'יש להזין את שם המושך.';
+      if (checkBank.trim().length < 2) nextErrors.checkBank = 'יש להזין את שם הבנק.';
+      const branchProblem = bankBranchError(checkBranch);
+      const accountProblem = bankAccountError(checkAccount);
+      const checkProblem = checkNumberError(checkNumber);
+      if (branchProblem) nextErrors.checkBranch = branchProblem;
+      if (accountProblem) nextErrors.checkAccount = accountProblem;
+      if (checkProblem) nextErrors.checkNumber = checkProblem;
+      if (!checkDueDate) nextErrors.checkDueDate = 'יש להזין תאריך פירעון.';
+    }
+    setFieldErrors(nextErrors);
+    const firstError = Object.values(nextErrors)[0];
+    if (firstError) {
+      showToast(firstError);
+      return;
     }
 
     const payload: Record<string, unknown> = {
@@ -326,6 +328,9 @@ const BusinessCheckout: React.FC = () => {
     if (method === 'CREDIT') {
       payload.payerName = payerName.trim();
       payload.payerBusinessId = idDigits;
+      payload.cardNumber = cardDigits;
+      payload.expiry = expiry;
+      payload.cvv = cvv;
       payload.cardLast4 = cardDigits.slice(-4);
       payload.installments = installments;
     }
@@ -476,20 +481,25 @@ const BusinessCheckout: React.FC = () => {
                       <div className="grid sm:grid-cols-2 gap-3">
                         <label className="block text-[11px] font-black text-gray-700">שם מלא של בעל הכרטיס
                           <input value={payerName} onChange={(e) => setPayerName(e.target.value)} autoComplete="cc-name" className={fieldClass} />
+                          {fieldErrors.payerName && <span className="mt-1 block text-[11px] font-bold text-red-600">{fieldErrors.payerName}</span>}
                         </label>
                         <label className="block text-[11px] font-black text-gray-700">ת.ז / ח.פ
                           <input value={payerBusinessId} onChange={(e) => setPayerBusinessId(e.target.value.replace(/\D/g, '').slice(0, 9))} inputMode="numeric" autoComplete="off" className={fieldClass} dir="ltr" />
+                          {fieldErrors.payerBusinessId && <span className="mt-1 block text-[11px] font-bold text-red-600">{fieldErrors.payerBusinessId}</span>}
                         </label>
                       </div>
                       <label className="block text-[11px] font-black text-gray-700">מספר כרטיס
                         <input value={cardNumber} onChange={(e) => setCardNumber(formatCardNumber(e.target.value))} inputMode="numeric" autoComplete="cc-number" placeholder="0000 0000 0000 0000" className={fieldClass} dir="ltr" />
+                        {fieldErrors.cardNumber && <span className="mt-1 block text-[11px] font-bold text-red-600">{fieldErrors.cardNumber}</span>}
                       </label>
                       <div className="grid grid-cols-2 gap-3">
                         <label className="block text-[11px] font-black text-gray-700">תוקף
                           <input value={expiry} onChange={(e) => setExpiry(formatExpiry(e.target.value))} inputMode="numeric" autoComplete="cc-exp" placeholder="MM/YY" className={fieldClass} dir="ltr" />
+                          {fieldErrors.expiry && <span className="mt-1 block text-[11px] font-bold text-red-600">{fieldErrors.expiry}</span>}
                         </label>
                         <label className="block text-[11px] font-black text-gray-700">CVV
                           <input value={cvv} onChange={(e) => setCvv(e.target.value.replace(/\D/g, '').slice(0, 4))} inputMode="numeric" autoComplete="cc-csc" placeholder="000" className={fieldClass} dir="ltr" />
+                          {fieldErrors.cvv && <span className="mt-1 block text-[11px] font-bold text-red-600">{fieldErrors.cvv}</span>}
                         </label>
                       </div>
                       <label className="block text-[11px] font-black text-gray-700">תשלומים
@@ -517,9 +527,11 @@ const BusinessCheckout: React.FC = () => {
                       <div className="grid sm:grid-cols-2 gap-3">
                         <label className="block text-[11px] font-black text-gray-700">מספר טלפון מעביר
                           <input value={senderPhone} onChange={(e) => setSenderPhone(e.target.value)} className={fieldClass} dir="ltr" />
+                          {fieldErrors.senderPhone && <span className="mt-1 block text-[11px] font-bold text-red-600">{fieldErrors.senderPhone}</span>}
                         </label>
                         <label className="block text-[11px] font-black text-gray-700">מספר אישור עסקה
                           <input value={referenceNumber} onChange={(e) => setReferenceNumber(e.target.value)} className={fieldClass} />
+                          {fieldErrors.referenceNumber && <span className="mt-1 block text-[11px] font-bold text-red-600">{fieldErrors.referenceNumber}</span>}
                         </label>
                       </div>
                       <label className="block text-[11px] font-black text-gray-700">צילום מסך (אופציונלי)
@@ -532,6 +544,9 @@ const BusinessCheckout: React.FC = () => {
                   {method === 'BANK_TRANSFER' && (
                     <div className="space-y-3">
                       <div className="rounded-2xl bg-slate-50 border border-slate-100 p-4 space-y-2 text-sm">
+                        <button type="button" onClick={copyBankTransfer} className="w-full px-3 py-2 rounded-xl bg-indigo-600 text-white text-[11px] font-black cursor-pointer">
+                          העתק פרטי העברה לבנק דיסקונט / אפליקציית הבנק
+                        </button>
                         {[
                           ['בנק', receiving.bankName],
                           ['סניף', receiving.branch],
@@ -547,12 +562,15 @@ const BusinessCheckout: React.FC = () => {
                       <div className="grid sm:grid-cols-3 gap-3">
                         <label className="block text-[11px] font-black text-gray-700">תאריך העברה
                           <input type="date" value={transferDate} onChange={(e) => setTransferDate(e.target.value)} className={fieldClass} />
+                          {fieldErrors.transferDate && <span className="mt-1 block text-[11px] font-bold text-red-600">{fieldErrors.transferDate}</span>}
                         </label>
                         <label className="block text-[11px] font-black text-gray-700">סכום שהועבר
                           <input type="number" min={0} step="0.01" value={transferredAmount} onChange={(e) => setTransferredAmount(e.target.value)} className={fieldClass} />
+                          {fieldErrors.transferredAmount && <span className="mt-1 block text-[11px] font-bold text-red-600">{fieldErrors.transferredAmount}</span>}
                         </label>
                         <label className="block text-[11px] font-black text-gray-700">מספר אסמכתא
                           <input value={referenceNumber} onChange={(e) => setReferenceNumber(e.target.value)} className={fieldClass} />
+                          {fieldErrors.referenceNumber && <span className="mt-1 block text-[11px] font-bold text-red-600">{fieldErrors.referenceNumber}</span>}
                         </label>
                       </div>
                       <label className="block text-[11px] font-black text-gray-700">צילום אישור העברה (אופציונלי)
@@ -567,21 +585,27 @@ const BusinessCheckout: React.FC = () => {
                       <div className="grid sm:grid-cols-2 gap-3">
                         <label className="block text-[11px] font-black text-gray-700">שם המושך
                           <input value={checkDrawer} onChange={(e) => setCheckDrawer(e.target.value)} className={fieldClass} />
+                          {fieldErrors.checkDrawer && <span className="mt-1 block text-[11px] font-bold text-red-600">{fieldErrors.checkDrawer}</span>}
                         </label>
                         <label className="block text-[11px] font-black text-gray-700">שם הבנק
                           <input value={checkBank} onChange={(e) => setCheckBank(e.target.value)} className={fieldClass} />
+                          {fieldErrors.checkBank && <span className="mt-1 block text-[11px] font-bold text-red-600">{fieldErrors.checkBank}</span>}
                         </label>
                         <label className="block text-[11px] font-black text-gray-700">מספר סניף
-                          <input value={checkBranch} onChange={(e) => setCheckBranch(e.target.value)} className={fieldClass} dir="ltr" />
+                          <input value={checkBranch} onChange={(e) => setCheckBranch(e.target.value.replace(/\D/g, '').slice(0, 3))} className={fieldClass} dir="ltr" />
+                          {fieldErrors.checkBranch && <span className="mt-1 block text-[11px] font-bold text-red-600">{fieldErrors.checkBranch}</span>}
                         </label>
                         <label className="block text-[11px] font-black text-gray-700">מספר חשבון
-                          <input value={checkAccount} onChange={(e) => setCheckAccount(e.target.value)} className={fieldClass} dir="ltr" />
+                          <input value={checkAccount} onChange={(e) => setCheckAccount(e.target.value.replace(/\D/g, '').slice(0, 10))} className={fieldClass} dir="ltr" />
+                          {fieldErrors.checkAccount && <span className="mt-1 block text-[11px] font-bold text-red-600">{fieldErrors.checkAccount}</span>}
                         </label>
                         <label className="block text-[11px] font-black text-gray-700">מספר צ׳ק
-                          <input value={checkNumber} onChange={(e) => setCheckNumber(e.target.value)} className={fieldClass} dir="ltr" />
+                          <input value={checkNumber} onChange={(e) => setCheckNumber(e.target.value.replace(/\D/g, '').slice(0, 10))} className={fieldClass} dir="ltr" />
+                          {fieldErrors.checkNumber && <span className="mt-1 block text-[11px] font-bold text-red-600">{fieldErrors.checkNumber}</span>}
                         </label>
                         <label className="block text-[11px] font-black text-gray-700">תאריך פירעון
                           <input type="date" value={checkDueDate} onChange={(e) => setCheckDueDate(e.target.value)} className={fieldClass} />
+                          {fieldErrors.checkDueDate && <span className="mt-1 block text-[11px] font-bold text-red-600">{fieldErrors.checkDueDate}</span>}
                         </label>
                       </div>
                       <label className="block text-[11px] font-black text-gray-700">צילום חזית הצ׳ק (אופציונלי)

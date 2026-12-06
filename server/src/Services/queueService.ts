@@ -279,7 +279,7 @@ export class QueueService {
       where: {
         businessId,
         date: window,
-        NOT: { status: 'CANCELED' },
+        status: { notIn: ['CANCELED', 'NO_SHOW'] },
         ...(staffId ? { OR: [{ staffId }, { staffId: null }] } : {}),
       },
       select: { date: true, startTime: true, endTime: true },

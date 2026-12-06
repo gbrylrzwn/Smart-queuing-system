@@ -8,7 +8,7 @@ export type UserRole = 'CLIENT' | 'STAFF' | 'BUSINESS_OWNER' | 'SUPER_ADMIN';
 /**
  * 2. הגדרת מצבי הסטטוס של תור בהתאמה מלאה ל-Enum בשרת
  */
-export type AppointmentStatus = 'PENDING' | 'CONFIRMED' | 'CANCELED';
+export type AppointmentStatus = 'PENDING' | 'CONFIRMED' | 'CANCELED' | 'PAID' | 'NO_SHOW';
 
 /**
  * 3. הגדרת קטגוריות העסקים המותרות בהתאמה מלאה ל-Enum בשרת
@@ -77,6 +77,7 @@ export interface Business {
   bookingOpenUntil?: string | null;
   waitlistCutoffMinutes?: number;
   smartBiEnabled?: boolean;
+  revenueCalculationMode?: 'TIME_PASSED' | 'INVOICES_ONLY';
   hasWaitingRoomAddon?: boolean;
   hasKioskAddon?: boolean;
   kioskDisplayPin?: string | null;
@@ -95,6 +96,7 @@ export interface Appointment {
   startTime: string;  // פורמט HH:MM
   endTime: string;    // פורמט HH:MM
   status: AppointmentStatus;
+  isUnpaid?: boolean;
   queueTicketNumber?: number | null;
   calledAt?: string | null;
   isWalkIn?: boolean;

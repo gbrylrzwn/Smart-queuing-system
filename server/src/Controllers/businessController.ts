@@ -28,6 +28,16 @@ import {
   publicSupportContact,
   resolvePlatformSupportContact,
 } from '../Utils/supportDesk';
+import {
+  bankAccountError,
+  bankBranchError,
+  cardNumberError,
+  checkNumberError,
+  cvvError,
+  expiryError,
+  israeliIdError,
+  mobilePhoneError,
+} from '../Utils/inputValidation';
 
 export class BusinessController {
 
@@ -418,6 +428,15 @@ export class BusinessController {
       const cutoffMinutes = Number(waitlistCutoffMinutes);
       if ([30, 60, 120, 180].includes(cutoffMinutes)) {
         dataToUpdate.waitlistCutoffMinutes = cutoffMinutes;
+      }
+
+      if (req.body?.revenueCalculationMode !== undefined) {
+        const mode = String(req.body.revenueCalculationMode || '');
+        if (mode !== 'TIME_PASSED' && mode !== 'INVOICES_ONLY') {
+          res.status(400).json({ error: 'אופן חישוב ההכנסות אינו תקין.' });
+          return;
+        }
+        dataToUpdate.revenueCalculationMode = mode;
       }
 
       if (typeof contactPhone === 'string') {
@@ -825,7 +844,7 @@ export class BusinessController {
       const activeAppointments = await prisma.appointment.findFirst({
         where: {
           serviceId: serviceId,
-          NOT: { status: 'CANCELED' } // תורים מבוטלים לא חוסמים, רק תורים מאושרים/עתידיים
+          status: { notIn: ['CANCELED', 'NO_SHOW'] }
         }
       });
 
@@ -1843,6 +1862,18 @@ export class BusinessController {
       const business = await prisma.business.findUnique({ where: { id: payment.businessId } });
       return { payment, business, receipt: buildPaymentReceipt(payment, business) };
     }
+    const ownerReport = payment.submittedBy === 'OWNER';
+    const manualMethod = ['BANK_TRANSFER', 'BIT_PAYBOX', 'CHECK'].includes(payment.paymentMethod);
+    if (ownerReport && manualMethod) {
+      const blocked: any = new Error('דיווח העברה, ביט או צ׳ק ממתין לאישור מנהל המערכת.');
+      blocked.statusCode = 403;
+      throw blocked;
+    }
+    if (ownerReport && payment.paymentMethod === 'CREDIT' && process.env.NODE_ENV === 'production' && !payment.gatewayVerified) {
+      const blocked: any = new Error('בעל עסק לא יכול להפעיל מנוי בלי אישור סליקה חתום או אישור מנהל המערכת.');
+      blocked.statusCode = 403;
+      throw blocked;
+    }
     const businessBefore = await prisma.business.findUnique({ where: { id: payment.businessId } });
     const selection = selectionFromPayment(payment, businessBefore);
     const business = await activateBusinessPaidCycle(payment.businessId, selection, false);
@@ -1941,9 +1972,18 @@ export class BusinessController {
         payerBusinessId = String(req.body?.payerBusinessId || '').replace(/\D/g, '');
         const requested = Number(req.body?.installments);
         installments = Number.isFinite(requested) ? Math.min(12, Math.max(1, Math.round(requested))) : 1;
-        const cardLast4 = String(req.body?.cardLast4 || referenceNumber).replace(/\D/g, '').slice(-4);
-        if (payerName.length < 2 || payerBusinessId.length < 5) {
-          res.status(400).json({ error: 'יש להזין שם מלא של בעל הכרטיס ות.ז או ח.פ.' });
+        const cardDigits = String(req.body?.cardNumber || '').replace(/\D/g, '');
+        const cardLast4 = (cardDigits || String(req.body?.cardLast4 || referenceNumber)).replace(/\D/g, '').slice(-4);
+        const idProblem = israeliIdError(payerBusinessId);
+        const cardProblem = cardNumberError(cardDigits);
+        const expiryProblem = expiryError(String(req.body?.expiry || ''));
+        const cvvProblem = cvvError(String(req.body?.cvv || ''));
+        if (payerName.length < 2) {
+          res.status(400).json({ error: 'יש להזין שם מלא של בעל הכרטיס.' });
+          return;
+        }
+        if (idProblem || cardProblem || expiryProblem || cvvProblem) {
+          res.status(400).json({ error: idProblem || cardProblem || expiryProblem || cvvProblem });
           return;
         }
         referenceNumber = cardLast4.length === 4 ? cardLast4 : '';
@@ -1978,8 +2018,9 @@ export class BusinessController {
       }
       if (method === 'BIT_PAYBOX') {
         senderPhone = String(req.body?.senderPhone || '').trim();
-        if (senderPhone.replace(/\D/g, '').length < 9) {
-          res.status(400).json({ error: 'יש להזין מספר טלפון מעביר.' });
+        const phoneProblem = mobilePhoneError(senderPhone);
+        if (phoneProblem) {
+          res.status(400).json({ error: phoneProblem });
           return;
         }
         if (referenceNumber.length < 2) {
@@ -2007,16 +2048,11 @@ export class BusinessController {
           res.status(400).json({ error: 'יש להזין את שם הבנק.' });
           return;
         }
-        if (checkBranch.replace(/\D/g, '').length < 1) {
-          res.status(400).json({ error: 'יש להזין מספר סניף.' });
-          return;
-        }
-        if (checkAccount.replace(/\D/g, '').length < 2) {
-          res.status(400).json({ error: 'יש להזין מספר חשבון.' });
-          return;
-        }
-        if (checkNumber.length < 2) {
-          res.status(400).json({ error: 'יש להזין מספר צ׳ק.' });
+        const branchProblem = bankBranchError(checkBranch);
+        const accountProblem = bankAccountError(checkAccount);
+        const checkProblem = checkNumberError(checkNumber);
+        if (branchProblem || accountProblem || checkProblem) {
+          res.status(400).json({ error: branchProblem || accountProblem || checkProblem });
           return;
         }
         if (!/^\d{4}-\d{2}-\d{2}$/.test(dueInput) || Number.isNaN(parsedDue.getTime())) {
@@ -2091,10 +2127,13 @@ export class BusinessController {
             where: { id: payment.id },
             data: { referenceNumber: link.gatewayProcessId || referenceNumber || null },
           });
+          const sandboxWithoutLiveGateway = link.clearingMode === 'SANDBOX' && process.env.NODE_ENV === 'production';
           res.status(201).json({
-            message: 'ממשיכים לעמוד הסליקה המאובטח.',
+            message: sandboxWithoutLiveGateway
+              ? 'התשלום ממתין לאישור. המנוי לא יופעל בלי אישור סליקה חתום או אישור מנהל המערכת.'
+              : 'ממשיכים לעמוד הסליקה המאובטח.',
             activated: false,
-            paymentUrl: link.paymentUrl,
+            paymentUrl: sandboxWithoutLiveGateway ? undefined : link.paymentUrl,
             payment,
             quote,
           });
@@ -2148,6 +2187,25 @@ export class BusinessController {
       }
       if (payment.status === 'FAILED' || String(req.body?.cancel || '') === '1') {
         res.status(200).json({ message: 'התשלום לא הושלם.', activated: false, payment });
+        return;
+      }
+      const manualReport = ['BANK_TRANSFER', 'BIT_PAYBOX', 'CHECK'].includes(payment.paymentMethod);
+      if (manualReport && payment.status !== 'PAID') {
+        res.status(200).json({
+          message: 'התקבול ממתין לאישור מנהל המערכת.',
+          activated: false,
+          payment,
+          business: BusinessController.subscriptionView(business),
+        });
+        return;
+      }
+      if (payment.status === 'PENDING_GATEWAY' && process.env.NODE_ENV === 'production' && !payment.gatewayVerified) {
+        res.status(200).json({
+          message: 'המנוי יופעל רק אחרי אישור סליקה חתום או אחרי אישור מנהל המערכת.',
+          activated: false,
+          payment,
+          business: BusinessController.subscriptionView(business),
+        });
         return;
       }
       const finalized = await BusinessController.finalizeOwnerPayment(payment.id);
@@ -2206,12 +2264,28 @@ export class BusinessController {
         res.status(404).json({ error: 'לא נמצא תשלום לעסקה זו.' });
         return;
       }
+      const secret = String(process.env.GATEWAY_WEBHOOK_SECRET || process.env.MESHULAM_WEBHOOK_SECRET || '').trim();
+      const provided = String(req.headers['x-gateway-signature'] || body.signature || data.signature || '');
+      let trusted = false;
+      if (secret) {
+        const expected = crypto.createHmac('sha256', secret).update(`${processId}|${statusCode}`).digest('hex');
+        const left = Buffer.from(provided);
+        const right = Buffer.from(expected);
+        trusted = left.length === right.length && crypto.timingSafeEqual(left, right);
+      } else {
+        trusted = process.env.NODE_ENV !== 'production';
+      }
+      if (!trusted) {
+        res.status(401).json({ error: 'חתימת אישור הסליקה חסרה או אינה תקינה.' });
+        return;
+      }
       const paid = statusCode === '2' || statusCode === '1' || statusCode.toLowerCase() === 'paid';
       if (!paid) {
         await prisma.platformPayment.update({ where: { id: payment.id }, data: { status: 'FAILED' } });
         res.status(200).json({ ok: true });
         return;
       }
+      await prisma.platformPayment.update({ where: { id: payment.id }, data: { gatewayVerified: true } });
       await BusinessController.finalizeOwnerPayment(payment.id);
       res.status(200).json({ ok: true });
     } catch (error) {

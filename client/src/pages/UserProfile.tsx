@@ -6,6 +6,7 @@ import Navbar from '../components/layout/Navbar';
 import { showToast } from '../components/common/GlobalAlertModal';
 import QueueScreenLaunch from '../components/business/QueueScreenLaunch';
 import { registerBiometricPasskey, getBiometricCapability, BiometricCapability } from '../utils/passkeyHelper';
+import { emailError, mobilePhoneError } from '../utils/validation';
 
 type OwnerTab = 'personal' | 'business';
 
@@ -54,6 +55,7 @@ const UserProfile: React.FC = () => {
   const [transferConfirm, setTransferConfirm] = useState<boolean>(false);
   const [transferBusy, setTransferBusy] = useState<boolean>(false);
   const [transferError, setTransferError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   const isRootAdmin = user?.role === 'SUPER_ADMIN';
 
@@ -159,6 +161,22 @@ const UserProfile: React.FC = () => {
     e.preventDefault();
     if (!profileDirty) return;
     setErrorMessage(null);
+    const nextErrors: Record<string, string> = {};
+    const phoneProblem = mobilePhoneError(phone);
+    if (phoneProblem) nextErrors.phone = phoneProblem;
+    if (isRootAdmin && secondaryPhone.trim()) {
+      const secondaryPhoneProblem = mobilePhoneError(secondaryPhone);
+      if (secondaryPhoneProblem) nextErrors.secondaryPhone = secondaryPhoneProblem;
+    }
+    if (isRootAdmin && secondaryEmail.trim()) {
+      const secondaryEmailProblem = emailError(secondaryEmail, true);
+      if (secondaryEmailProblem) nextErrors.secondaryEmail = secondaryEmailProblem;
+    }
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      setErrorMessage(Object.values(nextErrors)[0]);
+      return;
+    }
     setLoading(true);
 
     try {
@@ -197,6 +215,16 @@ const UserProfile: React.FC = () => {
   const handleTransferOwnership = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!transferReady) return;
+    const nextErrors: Record<string, string> = {};
+    const transferPhoneProblem = mobilePhoneError(transferPhone);
+    const transferEmailProblem = emailError(transferEmail, true);
+    if (transferPhoneProblem) nextErrors.transferPhone = transferPhoneProblem;
+    if (transferEmailProblem) nextErrors.transferEmail = transferEmailProblem;
+    setFieldErrors((current) => ({ ...current, ...nextErrors }));
+    if (transferPhoneProblem || transferEmailProblem) {
+      setTransferError(transferPhoneProblem || transferEmailProblem);
+      return;
+    }
     setTransferError(null);
     try {
       setTransferBusy(true);
@@ -396,6 +424,7 @@ const UserProfile: React.FC = () => {
                 className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm font-semibold text-gray-800 text-right bg-gray-50/50"
                 required
               />
+              {fieldErrors.phone && <p className="mt-1 text-[11px] font-bold text-red-600">{fieldErrors.phone}</p>}
             </div>
 
             {user?.role === 'SUPER_ADMIN' && (
@@ -412,6 +441,7 @@ const UserProfile: React.FC = () => {
                 <p className="text-[11px] text-gray-400 font-bold mt-1.5 leading-relaxed">
                   פניות וואטסאפ ומסרון מבעלי עסקים יופנו למספר הזה. אם השדה ריק, ישמש הטלפון הראשי.
                 </p>
+                {fieldErrors.secondaryPhone && <p className="mt-1 text-[11px] font-bold text-red-600">{fieldErrors.secondaryPhone}</p>}
               </div>
             )}
 
@@ -429,6 +459,7 @@ const UserProfile: React.FC = () => {
                 <p className="text-[11px] text-gray-400 font-bold mt-1.5 leading-relaxed">
                   פניות אימייל מבעלי עסקים יופנו לכתובת הזו. אם השדה ריק, ישמש האימייל הראשי של החשבון.
                 </p>
+                {fieldErrors.secondaryEmail && <p className="mt-1 text-[11px] font-bold text-red-600">{fieldErrors.secondaryEmail}</p>}
               </div>
             )}
 
@@ -617,6 +648,7 @@ const UserProfile: React.FC = () => {
                   className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-semibold text-gray-800 text-left bg-gray-50/50"
                   required
                 />
+                {fieldErrors.transferPhone && <p className="mt-1 text-[11px] font-bold text-red-600">{fieldErrors.transferPhone}</p>}
               </div>
               <div>
                 <label className="block text-xs font-bold text-gray-500 mb-1.5">אימייל של הבעלים החדש</label>
@@ -628,6 +660,7 @@ const UserProfile: React.FC = () => {
                   className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-semibold text-gray-800 text-left bg-gray-50/50"
                   required
                 />
+                {fieldErrors.transferEmail && <p className="mt-1 text-[11px] font-bold text-red-600">{fieldErrors.transferEmail}</p>}
               </div>
               <div>
                 <label className="block text-xs font-bold text-gray-500 mb-1.5">סיסמה חדשה לבעלים</label>
@@ -826,6 +859,49 @@ const UserProfile: React.FC = () => {
                 ) : (
                   <p className="text-xs font-bold text-gray-500">לא נמצא עסק משויך לחשבון.</p>
                 )}
+              </div>
+
+              <div className="pt-6 border-t border-gray-100">
+                <h3 className="text-sm font-black text-gray-800">אופן חישוב ההכנסות</h3>
+                <p className="text-[11px] font-bold text-gray-400 mt-1 leading-relaxed">
+                  קובע מה נספר כהכנסה בפועל בלוח הבקרה ובאנליטיקה.
+                </p>
+                <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!myBusiness || myBusiness.revenueCalculationMode === 'TIME_PASSED') return;
+                      try {
+                        const res = await axiosClient.put('/business/update-my-business', { ...myBusiness, revenueCalculationMode: 'TIME_PASSED' });
+                        setMyBusiness((current: any) => (current ? { ...current, ...(res.data?.business || {}), revenueCalculationMode: 'TIME_PASSED' } : current));
+                        showToast('ההכנסה תחושב לפי תורים שעבר זמנם.');
+                      } catch (err: any) {
+                        showToast(err.response?.data?.error || 'לא הצלחנו לשמור את אופן החישוב.');
+                      }
+                    }}
+                    className={`p-3 rounded-2xl border text-right cursor-pointer ${(myBusiness?.revenueCalculationMode || 'TIME_PASSED') === 'TIME_PASSED' ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-gray-50 border-gray-100 text-gray-800'}`}
+                  >
+                    <span className="block text-xs font-black">לפי זמן שעבר</span>
+                    <span className={`block text-[10px] mt-1 leading-relaxed ${(myBusiness?.revenueCalculationMode || 'TIME_PASSED') === 'TIME_PASSED' ? 'text-indigo-100' : 'text-gray-500'}`}>תורים שהסתיימו נספרים, למעט ביטול, אי-הגעה ו״לא שילם״.</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!myBusiness || myBusiness.revenueCalculationMode === 'INVOICES_ONLY') return;
+                      try {
+                        const res = await axiosClient.put('/business/update-my-business', { ...myBusiness, revenueCalculationMode: 'INVOICES_ONLY' });
+                        setMyBusiness((current: any) => (current ? { ...current, ...(res.data?.business || {}), revenueCalculationMode: 'INVOICES_ONLY' } : current));
+                        showToast('ההכנסה תחושב רק לפי חשבוניות וקבלות.');
+                      } catch (err: any) {
+                        showToast(err.response?.data?.error || 'לא הצלחנו לשמור את אופן החישוב.');
+                      }
+                    }}
+                    className={`p-3 rounded-2xl border text-right cursor-pointer ${myBusiness?.revenueCalculationMode === 'INVOICES_ONLY' ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-gray-50 border-gray-100 text-gray-800'}`}
+                  >
+                    <span className="block text-xs font-black">לפי חשבוניות בלבד</span>
+                    <span className={`block text-[10px] mt-1 leading-relaxed ${myBusiness?.revenueCalculationMode === 'INVOICES_ONLY' ? 'text-indigo-100' : 'text-gray-500'}`}>רק תור עם חשבונית או קבלה שהופקה נספר, ומתעדכן מיד עם ההפקה.</span>
+                  </button>
+                </div>
               </div>
 
               <div className="pt-6 border-t border-gray-100">

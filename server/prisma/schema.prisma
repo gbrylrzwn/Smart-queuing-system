@@ -29,6 +29,12 @@ enum AppointmentStatus {
   CONFIRMED
   CANCELED
   PAID // 🔥 הסטטוס החדש: מסמן תור שבוצע בהצלחה והכסף נכנס לקופה בפועל
+  NO_SHOW // אי-הגעה: התור לא תופס מקום ביומן ולא נספר בהכנסה
+}
+
+enum RevenueCalculationMode {
+  TIME_PASSED // תורים שעבר זמנם, למעט ביטול, אי-הגעה ולא שילם
+  INVOICES_ONLY // רק חשבונית או קבלה שהופקה
 }
 
 // 2. טבלת המשתמשים במערכת
@@ -113,6 +119,7 @@ model Business {
   clientNotes          ClientNote[]
   signedForms          SignedForm[]
   smartBiEnabled       Boolean           @default(true)
+  revenueCalculationMode RevenueCalculationMode @default(TIME_PASSED)
   maxNoShowsAllowed    Int               @default(2)
   flashDiscountPercent Int               @default(0)
   reviews              Review[]
@@ -246,6 +253,7 @@ model Appointment {
   arrivedAt         DateTime? // סימון הגעה מעמדת הכניסה, בלי להקדים את הקריאה
   isWalkIn          Boolean           @default(false)
   walkInName        String?
+  isUnpaid          Boolean           @default(false) // סימון ידני "לא שילם" — מוציא את התור מההכנסה בפועל
   review            Review?
   clientPackageId Int?
 clientPackage   ClientPackage?    @relation(fields: [clientPackageId], references: [id], onDelete: SetNull)
@@ -325,6 +333,8 @@ model SystemSettings {
   receivingBankAccount       String? // מספר חשבון
   receivingBeneficiaryName   String? // שם מוטב
   bitPayboxPhone             String? // מספר ביט / פייבוקס לקבלת תשלום מנוי
+  updatedBy                  String? // שם מנהל המערכת שעדכן לאחרונה את פרטי קבלת התשלום
+  receivingUpdatedAt         DateTime? // חותמת העדכון האחרון של חשבון הקבלה, בנפרד משמירת מחירון
   updatedAt             DateTime @updatedAt
 }
 
@@ -350,6 +360,7 @@ model PlatformPayment {
   lineItemsJson   String?   @db.Text // פירוט שורות החיוב
   receiptNumber   String?
   submittedBy     String    @default("ADMIN") // ADMIN או OWNER
+  gatewayVerified Boolean   @default(false) // אושר בחתימת שער הסליקה, לא בדיווח עצמי של בעל העסק
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 }

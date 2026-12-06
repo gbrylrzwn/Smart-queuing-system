@@ -3,6 +3,7 @@ import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import prisma from '../Config/db';
 import { NotificationService } from '../Services/notificationService';
+import { emailError, mobilePhoneError } from '../Utils/inputValidation';
 
 // זיכרון זמני לקודי אימות חד-פעמיים (טלפון -> קוד ותוקף)
 const otpStore = new Map<string, { code: string; name: string; expiresAt: number }>();
@@ -653,9 +654,21 @@ export const updateProfile = async (req: Request, res: Response, next: NextFunct
       return;
     }
 
+    const phoneProblem = mobilePhoneError(String(phone));
+    if (phoneProblem) {
+      res.status(400).json({ error: phoneProblem });
+      return;
+    }
     const dataToUpdate: any = { name: String(name).trim(), phone: String(phone).trim() };
-    if (email !== undefined) {
-      dataToUpdate.email = email && String(email).trim() !== '' ? String(email).trim().toLowerCase() : null;
+    if (email !== undefined && email && String(email).trim() !== '') {
+      const profileEmailProblem = emailError(String(email), true);
+      if (profileEmailProblem) {
+        res.status(400).json({ error: profileEmailProblem });
+        return;
+      }
+      dataToUpdate.email = String(email).trim().toLowerCase();
+    } else if (email !== undefined) {
+      dataToUpdate.email = null;
     }
 
     if (role === 'SUPER_ADMIN' && Object.prototype.hasOwnProperty.call(req.body, 'secondaryPhone')) {
@@ -663,9 +676,9 @@ export const updateProfile = async (req: Request, res: Response, next: NextFunct
       if (!trimmed) {
         dataToUpdate.secondaryPhone = null;
       } else {
-        const digits = trimmed.replace(/\D/g, '');
-        if (digits.length < 9 || digits.length > 15) {
-          res.status(400).json({ error: 'מספר הטלפון השני אינו תקין.' });
+        const secondaryPhoneProblem = mobilePhoneError(trimmed);
+        if (secondaryPhoneProblem) {
+          res.status(400).json({ error: secondaryPhoneProblem });
           return;
         }
         dataToUpdate.secondaryPhone = trimmed.slice(0, 20);
@@ -676,10 +689,12 @@ export const updateProfile = async (req: Request, res: Response, next: NextFunct
       const trimmedEmail = String(req.body.secondaryEmail || '').trim().toLowerCase();
       if (!trimmedEmail) {
         dataToUpdate.secondaryEmail = null;
-      } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail) || trimmedEmail.length > 120) {
-        res.status(400).json({ error: 'כתובת האימייל הנוספת לתמיכה אינה תקינה.' });
-        return;
       } else {
+        const secondaryEmailProblem = emailError(trimmedEmail, true);
+        if (secondaryEmailProblem) {
+          res.status(400).json({ error: secondaryEmailProblem });
+          return;
+        }
         dataToUpdate.secondaryEmail = trimmedEmail;
       }
     }

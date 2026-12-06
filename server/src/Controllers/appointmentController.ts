@@ -77,7 +77,7 @@ export class AppointmentController {
         return;
       }
 
-      if (appointment.status === 'CANCELED') {
+      if (appointment.status === 'CANCELED' || appointment.status === 'NO_SHOW') {
         res.status(400).json({ error: 'תור זה כבר בוטל בעבר.' });
         return;
       }
@@ -714,7 +714,7 @@ export class AppointmentController {
         }
       }
 
-      if (appointment.status === 'CANCELED') {
+      if (appointment.status === 'CANCELED' || appointment.status === 'NO_SHOW') {
         res.status(400).json({ error: 'תור זה כבר בוטל בעבר.' });
         return;
       }
@@ -922,7 +922,7 @@ export class AppointmentController {
       const appointments = await prisma.appointment.findMany({
         where: {
           clientId: clientId,
-          status: { in: ['CONFIRMED', 'PENDING', 'PAID', 'CANCELED'] }
+          status: { in: ['CONFIRMED', 'PENDING', 'PAID', 'CANCELED', 'NO_SHOW'] }
         },
         include: {
           business: {
@@ -973,7 +973,7 @@ export class AppointmentController {
         (app) => (app.status === 'CONFIRMED' || app.status === 'PENDING') && !isPastDue(app)
       );
       const history = enrichedAppointments.filter(
-        (app) => app.status === 'PAID' || app.status === 'CANCELED' || isPastDue(app)
+        (app) => app.status === 'PAID' || app.status === 'CANCELED' || app.status === 'NO_SHOW' || isPastDue(app)
       );
 
       res.status(200).json({ appointments: enrichedAppointments, active, history, waitlist });
@@ -998,7 +998,7 @@ export class AppointmentController {
       const now = new Date();
       const historyIds = appointments
         .filter((app) => {
-          if (app.status === 'CANCELED' || app.status === 'PAID') return true;
+          if (app.status === 'CANCELED' || app.status === 'NO_SHOW' || app.status === 'PAID') return true;
           const appEnd = new Date(app.date);
           const [endH, endM] = (app.endTime || '23:59').split(':').map(Number);
           appEnd.setHours(endH || 0, endM || 0, 0, 0);
@@ -1046,7 +1046,7 @@ export class AppointmentController {
         return;
       }
 
-      if (currentApp.status === 'CANCELED') {
+      if (currentApp.status === 'CANCELED' || currentApp.status === 'NO_SHOW') {
         res.status(400).json({ error: 'לא ניתן לאשר תור שבוטל.' });
         return;
       }
@@ -1244,35 +1244,81 @@ export class AppointmentController {
       });
 
       const enrichedApps = await AppointmentController.enrichMultiServiceAppointments(allApps);
+      const revenueMode = currentBusiness.revenueCalculationMode === 'INVOICES_ONLY' ? 'INVOICES_ONLY' : 'TIME_PASSED';
+      const invoices = await prisma.invoice.findMany({
+        where: { businessId: currentBusiness.id },
+        select: { appointmentId: true, amount: true, issuedAt: true, paymentStatus: true, serviceName: true },
+      });
+      const invoiceAmountByAppointment = new Map<number, number>();
+      for (const invoice of invoices) {
+        if (invoice.paymentStatus === 'FAILED' || !invoice.appointmentId) continue;
+        invoiceAmountByAppointment.set(
+          invoice.appointmentId,
+          (invoiceAmountByAppointment.get(invoice.appointmentId) || 0) + Number(invoice.amount || 0),
+        );
+      }
+
+      const appointmentHasEnded = (app: { date: Date; endTime: string | null }) => {
+        const key = QueueService.jerusalemDateKey(new Date(app.date));
+        const parts = QueueService.parseIsoDate(key);
+        if (!parts) return new Date(app.date).getTime() <= Date.now();
+        const [endHour, endMinute] = String(app.endTime || '23:59').split(':').map(Number);
+        const endAt = QueueService.zonedWallTime(parts.year, parts.month, parts.day, endHour || 0, endMinute || 0);
+        return endAt.getTime() <= Date.now();
+      };
+
+      const addActual = (price: number, when: Date | null, serviceId: number | null, serviceName: string) => {
+        confirmedCash += price;
+        if (when) {
+          const monthKey = `${String(when.getMonth() + 1).padStart(2, '0')}/${when.getFullYear()}`;
+          monthlyTrends[monthKey] = (monthlyTrends[monthKey] || 0) + price;
+        }
+        if (serviceId) {
+          if (!serviceStats[serviceId]) {
+            serviceStats[serviceId] = { name: serviceName, count: 0, totalEarned: 0 };
+          }
+          serviceStats[serviceId].count += 1;
+          serviceStats[serviceId].totalEarned += price;
+        }
+      };
+
+      let actualCount = 0;
+      const countedAppointmentIds = new Set<number>();
 
       enrichedApps.forEach(app => {
         const price = app.service?.price || 0;
         const serviceName = app.service?.name || 'שירות כללי';
+        const closed = app.status === 'CANCELED' || app.status === 'NO_SHOW';
 
-        if (app.status === 'CANCELED') {
+        if (closed) {
           leakedRevenue += price;
-        } else {
-          estimatedRevenue += price;
-
-          if (app.status === 'PAID') {
-            confirmedCash += price;
-
-            if (app.date) {
-              const appDate = new Date(app.date);
-              const monthKey = `${String(appDate.getMonth() + 1).padStart(2, '0')}/${appDate.getFullYear()}`;
-              monthlyTrends[monthKey] = (monthlyTrends[monthKey] || 0) + price;
-            }
-
-            if (app.serviceId) {
-              if (!serviceStats[app.serviceId]) {
-                serviceStats[app.serviceId] = { name: serviceName, count: 0, totalEarned: 0 };
-              }
-              serviceStats[app.serviceId].count += 1;
-              serviceStats[app.serviceId].totalEarned += price;
-            }
-          }
+          return;
         }
+
+        estimatedRevenue += price;
+        const invoiceAmount = invoiceAmountByAppointment.get(app.id) || 0;
+        const timePassedActual = !app.isUnpaid
+          && (app.status === 'PAID' || app.status === 'CONFIRMED')
+          && appointmentHasEnded(app);
+        const invoiceActual = invoiceAmount > 0;
+        const counts = revenueMode === 'INVOICES_ONLY' ? invoiceActual : timePassedActual;
+        if (!counts) return;
+
+        actualCount += 1;
+        countedAppointmentIds.add(app.id);
+        const actualPrice = revenueMode === 'INVOICES_ONLY' ? invoiceAmount : price;
+        addActual(actualPrice, app.date ? new Date(app.date) : null, app.serviceId || null, serviceName);
       });
+
+      if (revenueMode === 'INVOICES_ONLY') {
+        for (const invoice of invoices) {
+          if (invoice.paymentStatus === 'FAILED') continue;
+          if (invoice.appointmentId && countedAppointmentIds.has(invoice.appointmentId)) continue;
+          if (invoice.appointmentId) continue;
+          addActual(Number(invoice.amount || 0), invoice.issuedAt ? new Date(invoice.issuedAt) : null, null, invoice.serviceName || 'קבלה');
+          actualCount += 1;
+        }
+      }
 
       const trendsArray = Object.keys(monthlyTrends).sort().map(key => ({
         month: key,
@@ -1286,8 +1332,9 @@ export class AppointmentController {
         estimatedRevenue,
         confirmedCash,
         leakedRevenue,
-        totalAppointments: allApps.filter(a => a.status !== 'CANCELED').length,
-        paidAppointmentsCount: allApps.filter(a => a.status === 'PAID').length,
+        revenueCalculationMode: revenueMode,
+        totalAppointments: allApps.filter(a => a.status !== 'CANCELED' && a.status !== 'NO_SHOW').length,
+        paidAppointmentsCount: actualCount,
         monthlyTrends: trendsArray,
         topServices: topServicesArray
       });
@@ -1337,6 +1384,50 @@ export class AppointmentController {
       res.status(200).json({ 
         message: 'התשלום עודכן בהצלחה.', 
         appointment: updatedAppointment 
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async setUnpaid(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const appointmentId = parseInt(String(req.params.id), 10);
+      const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
+      if (Number.isNaN(appointmentId)) {
+        res.status(400).json({ error: 'מזהה תור לא תקין.' });
+        return;
+      }
+      if (typeof req.body?.isUnpaid !== 'boolean') {
+        res.status(400).json({ error: 'יש לציין אם התור סומן כלא שולם.' });
+        return;
+      }
+
+      const business = await prisma.business.findFirst({ where: { ownerId } });
+      if (!business) {
+        res.status(403).json({ error: 'אין לך הרשאה לבצע פעולה זו.' });
+        return;
+      }
+
+      const appointment = await prisma.appointment.findFirst({
+        where: { id: appointmentId, businessId: business.id },
+      });
+      if (!appointment) {
+        res.status(404).json({ error: 'התור לא נמצא בעסק שלך.' });
+        return;
+      }
+      if (appointment.status === 'CANCELED' || appointment.status === 'NO_SHOW') {
+        res.status(400).json({ error: 'לא ניתן לסמן תור שבוטל או סומן כאי-הגעה כלא שולם.' });
+        return;
+      }
+
+      const updatedAppointment = await prisma.appointment.update({
+        where: { id: appointmentId },
+        data: { isUnpaid: req.body.isUnpaid },
+      });
+      res.status(200).json({
+        message: updatedAppointment.isUnpaid ? 'התור סומן כלא שולם.' : 'סימון לא שילם הוסר.',
+        appointment: updatedAppointment,
       });
     } catch (error) {
       next(error);
@@ -1788,7 +1879,7 @@ export class AppointmentController {
         res.status(403).json({ error: 'מסך ההמתנה אינו פעיל לעסק זה.' });
         return;
       }
-      if (appointment.status === 'CANCELED' || appointment.status === 'PAID') {
+      if (appointment.status === 'CANCELED' || appointment.status === 'NO_SHOW' || appointment.status === 'PAID') {
         res.status(409).json({ error: 'אי אפשר לקרוא לתור שכבר הסתיים או בוטל.' });
         return;
       }

@@ -12,5 +12,6 @@ router.delete('/revoke/:staffId', authMiddleware, StaffAuthController.revokeStaf
 router.get('/my-dashboard', authMiddleware, StaffAuthController.getMyStaffDashboard);
 router.put('/my-schedule', authMiddleware, StaffAuthController.updateMySchedule);
 router.patch('/appointments/:appointmentId/status', authMiddleware, StaffAuthController.updateMyAppointmentStatus);
+router.patch('/appointments/:appointmentId/unpaid', authMiddleware, StaffAuthController.setMyAppointmentUnpaid);
 
 export default router;

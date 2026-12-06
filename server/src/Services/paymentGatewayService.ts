@@ -182,7 +182,7 @@ export async function createPlatformSubscriptionLink(input: {
       gatewayProcessId: null,
       gatewayReference: null,
       clearingMode: 'SANDBOX',
-      immediate: true,
+      immediate: process.env.NODE_ENV !== 'production',
     };
   }
 

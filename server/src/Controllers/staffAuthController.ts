@@ -288,6 +288,50 @@ export class StaffAuthController {
     }
   }
 
+  public static async setMyAppointmentUnpaid(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = Number((req as any).user?.userId || (req as any).user?.id);
+      const appointmentId = Number(req.params.appointmentId);
+      if (typeof req.body?.isUnpaid !== 'boolean' || Number.isNaN(appointmentId)) {
+        res.status(400).json({ error: 'יש לציין אם התור סומן כלא שולם.' });
+        return;
+      }
+
+      const staffProfile = await prisma.staff.findUnique({
+        where: { userId },
+        include: { business: { select: { subscriptionStatus: true } } },
+      });
+      if (!staffProfile) {
+        res.status(403).json({ error: 'פרופיל עובד לא נמצא.' });
+        return;
+      }
+      if (StaffAuthController.denyIfBusinessSuspended(res, staffProfile.business?.subscriptionStatus)) {
+        return;
+      }
+
+      const appointment = await prisma.appointment.findUnique({ where: { id: appointmentId } });
+      if (!appointment || appointment.staffId !== staffProfile.id || appointment.businessId !== staffProfile.businessId) {
+        res.status(403).json({ error: 'אין הרשאה לעדכן תור זה.' });
+        return;
+      }
+      if (appointment.status === 'CANCELED' || appointment.status === 'NO_SHOW') {
+        res.status(400).json({ error: 'לא ניתן לסמן תור שבוטל או סומן כאי-הגעה כלא שולם.' });
+        return;
+      }
+
+      const updated = await prisma.appointment.update({
+        where: { id: appointmentId },
+        data: { isUnpaid: req.body.isUnpaid },
+      });
+      res.status(200).json({
+        message: updated.isUnpaid ? 'התור סומן כלא שולם.' : 'סימון לא שילם הוסר.',
+        appointment: updated,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   // עדכון המשמרות וההפסקות של העובד המחובר בלבד, וסנכרון מיידי לזמינות הלקוחות
   public static async updateMySchedule(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {

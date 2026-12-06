@@ -130,6 +130,16 @@ router.get(
 );
 
 router.put(
+  '/:id/unpaid',
+  authMiddleware,
+  roleMiddleware(['BUSINESS_OWNER']),
+  checkActiveSubscription,
+  (req, res, next) => {
+    AppointmentController.setUnpaid(req, res, next);
+  }
+);
+
+router.put(
   '/:id/mark-as-paid',
   authMiddleware,
   roleMiddleware(['BUSINESS_OWNER']),
