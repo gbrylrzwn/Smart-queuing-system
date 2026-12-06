@@ -41,16 +41,14 @@ type ScreenStatusRowProps = {
   addonActive: boolean;
   accessActive: boolean;
   url: string;
-  loginUrl: string;
+  shareUrl: string;
   businessId: number;
   pin: string;
 };
 
-const screenShareMessage = (title: string, url: string, loginUrl: string, businessId: number, pin: string) =>
+const screenShareMessage = (shareUrl: string, businessId: number, pin: string) =>
   [
-    `שם המסך: ${title}`,
-    `קישור ישיר למסך: ${url}`,
-    `קישור כניסה: ${loginUrl}`,
+    shareUrl,
     `מזהה העסק: ${businessId}`,
     `קוד גישה: ${pin || 'לא הוגדר'}`,
   ].join('\n');
@@ -63,7 +61,7 @@ const ScreenStatusRow: React.FC<ScreenStatusRowProps> = ({
   addonActive,
   accessActive,
   url,
-  loginUrl,
+  shareUrl,
   businessId,
   pin,
 }) => {
@@ -87,7 +85,7 @@ const ScreenStatusRow: React.FC<ScreenStatusRowProps> = ({
     };
   }, [shareOpen]);
 
-  const message = () => screenShareMessage(title, url, loginUrl, businessId, pin);
+  const message = () => screenShareMessage(shareUrl, businessId, pin);
 
   const shareByWhatsApp = () => {
     const waLink = `https://wa.me/?text=${encodeURIComponent(message())}`;
@@ -113,16 +111,6 @@ const ScreenStatusRow: React.FC<ScreenStatusRowProps> = ({
   const shareByEmail = () => {
     const subject = `חיבור מסך: ${title}`;
     window.location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message())}`;
-    setShareOpen(false);
-  };
-
-  const copyAccessDetails = async () => {
-    try {
-      await copyText(message());
-      showToast('הקישור ופרטי ההתחברות הועתקו.');
-    } catch {
-      showToast('לא הצלחנו להעתיק את הקישור ופרטי ההתחברות.');
-    }
     setShareOpen(false);
   };
 
@@ -158,7 +146,6 @@ const ScreenStatusRow: React.FC<ScreenStatusRowProps> = ({
               <button type="button" onClick={shareByWhatsApp} className="w-full px-3 py-2 rounded-xl text-xs font-black text-emerald-700 bg-emerald-50 hover:bg-emerald-100 cursor-pointer">וואטסאפ</button>
               <button type="button" onClick={shareBySms} className="w-full px-3 py-2 rounded-xl text-xs font-black text-sky-700 bg-sky-50 hover:bg-sky-100 cursor-pointer">מסרון (SMS)</button>
               <button type="button" onClick={shareByEmail} className="w-full px-3 py-2 rounded-xl text-xs font-black text-blue-700 bg-blue-50 hover:bg-blue-100 cursor-pointer">אימייל</button>
-              <button type="button" onClick={copyAccessDetails} className="w-full px-3 py-2 rounded-xl text-xs font-black text-slate-700 bg-slate-50 hover:bg-slate-100 cursor-pointer">העתק קישור ופרטי התחברות</button>
             </div>
           )}
         </div>
@@ -268,7 +255,7 @@ const QueueScreenLaunch: React.FC<Props> = ({
           addonActive={waitingRoom}
           accessActive={displayAccessEnabled}
           url={`${window.location.origin}/waiting-room/${businessId}`}
-          loginUrl={loginUrl}
+          shareUrl={`${window.location.origin}/display-login?businessId=${businessId}&screen=waiting`}
           businessId={businessId}
           pin={pin || draft}
         />
@@ -278,7 +265,7 @@ const QueueScreenLaunch: React.FC<Props> = ({
           addonActive={kiosk}
           accessActive={displayAccessEnabled}
           url={`${window.location.origin}/kiosk/${businessId}`}
-          loginUrl={loginUrl}
+          shareUrl={`${window.location.origin}/display-login?businessId=${businessId}&screen=kiosk`}
           businessId={businessId}
           pin={pin || draft}
         />
@@ -296,29 +283,9 @@ const QueueScreenLaunch: React.FC<Props> = ({
         </button>
       </div>
 
-      <div className="grid sm:grid-cols-2 gap-2">
-        <div className="rounded-xl bg-white border border-slate-200 p-3">
-          <p className="text-[11px] font-black text-gray-500">מזהה העסק</p>
-          <p className="text-sm font-black text-gray-900 mt-1" dir="ltr">{businessId}</p>
-        </div>
-        <div className="rounded-xl bg-white border border-slate-200 p-3">
-          <p className="text-[11px] font-black text-gray-500">קישור כניסה למסכים</p>
-          <p className="text-[11px] font-bold text-gray-800 break-all mt-1" dir="ltr">{loginUrl}</p>
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                await copyText(loginUrl);
-                showToast('קישור הכניסה הועתק.');
-              } catch {
-                showToast('לא הצלחנו להעתיק את הקישור.');
-              }
-            }}
-            className="mt-2 text-[11px] font-black text-emerald-700 cursor-pointer"
-          >
-            העתקת קישור
-          </button>
-        </div>
+      <div className="rounded-xl bg-white border border-slate-200 p-3">
+        <p className="text-[11px] font-black text-gray-500">מזהה העסק</p>
+        <p className="text-sm font-black text-gray-900 mt-1" dir="ltr">{businessId}</p>
       </div>
 
       <div className="flex flex-wrap items-end gap-2">

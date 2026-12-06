@@ -9,11 +9,20 @@ const accessKey = (businessId: number | string) => `sq-display-access:${business
 const DisplayLogin: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const [identifier, setIdentifier] = useState(searchParams.get('businessId') || '');
+  const screenQuery = searchParams.get('screen');
+  const preferredScreen: ScreenChoice | null =
+    screenQuery === 'waiting' ? 'waiting-room' : screenQuery === 'kiosk' ? 'kiosk' : null;
+  const [identifier, setIdentifier] = useState(searchParams.get('businessId')?.trim() || '');
   const [pin, setPin] = useState('');
   const [showPin, setShowPin] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState<ScreenChoice | null>(null);
+
+  const choiceClass = (choice: ScreenChoice, base: string) => {
+    if (preferredScreen === choice) return `${base} ring-4 ring-amber-300 ring-offset-2 ring-offset-slate-950`;
+    if (preferredScreen) return `${base} opacity-45`;
+    return base;
+  };
 
   const connect = async (screen: ScreenChoice) => {
     if (submitting) return;
@@ -54,7 +63,11 @@ const DisplayLogin: React.FC = () => {
         <div className="text-center">
           <p className="text-sm font-bold text-emerald-300">מסך חיצוני</p>
           <h1 className="text-3xl font-black mt-1">חיבור טלוויזיה או טאבלט</h1>
-          <p className="text-sm font-bold text-slate-400 mt-2">הזינו את מזהה העסק ואת קוד הגישה שקיבלתם מבעל העסק</p>
+          <p className="text-sm font-bold text-slate-400 mt-2">
+            {identifier && preferredScreen
+              ? 'מזהה העסק והמסך כבר נבחרו. הזינו את קוד הגישה בן 4 הספרות ולחצו על החיבור.'
+              : 'הזינו את מזהה העסק ואת קוד הגישה שקיבלתם מבעל העסק'}
+          </p>
         </div>
 
         <label className="block">
@@ -75,10 +88,17 @@ const DisplayLogin: React.FC = () => {
             <input
               value={pin}
               onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 4))}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && preferredScreen) {
+                  event.preventDefault();
+                  connect(preferredScreen);
+                }
+              }}
               type={showPin ? 'text' : 'password'}
               inputMode="numeric"
               maxLength={4}
               autoComplete="off"
+              autoFocus={Boolean(identifier)}
               dir="ltr"
               className="flex-1 px-4 py-3 rounded-2xl bg-slate-900 border border-slate-700 text-white text-2xl font-black tracking-[0.35em] text-center"
             />
@@ -99,7 +119,8 @@ const DisplayLogin: React.FC = () => {
             type="button"
             onClick={() => connect('waiting-room')}
             disabled={Boolean(submitting)}
-            className="w-full py-4 rounded-2xl bg-emerald-500 text-slate-950 text-sm font-black cursor-pointer disabled:opacity-60"
+            aria-current={preferredScreen === 'waiting-room' ? 'true' : undefined}
+            className={choiceClass('waiting-room', 'w-full py-4 rounded-2xl bg-emerald-500 text-slate-950 text-sm font-black cursor-pointer disabled:opacity-60')}
           >
             {submitting === 'waiting-room' ? 'מתחבר...' : 'הפעל מסך אולם המתנה'}
           </button>
@@ -107,7 +128,8 @@ const DisplayLogin: React.FC = () => {
             type="button"
             onClick={() => connect('kiosk')}
             disabled={Boolean(submitting)}
-            className="w-full py-4 rounded-2xl bg-white text-slate-950 text-sm font-black cursor-pointer disabled:opacity-60"
+            aria-current={preferredScreen === 'kiosk' ? 'true' : undefined}
+            className={choiceClass('kiosk', 'w-full py-4 rounded-2xl bg-white text-slate-950 text-sm font-black cursor-pointer disabled:opacity-60')}
           >
             {submitting === 'kiosk' ? 'מתחבר...' : 'הפעל עמדת קיוסק בכניסה'}
           </button>
