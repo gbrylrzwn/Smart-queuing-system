@@ -3,6 +3,14 @@ import prisma from '../Config/db';
 import { syncTierPrices } from '../Services/paymentGatewayService';
 import { NotificationService } from '../Services/notificationService';
 import {
+  activateBusinessPaidCycle,
+  jerusalemMonthKey,
+  paidCycleViolation,
+  paymentMonthKey,
+  selectionFromPayment,
+  settleAllExpiredPaidCycles,
+} from '../Services/subscriptionCycle';
+import {
   countAdminUnread,
   listSupportThreads,
   normalizeDefaultBusinessStatus,
@@ -43,6 +51,7 @@ export class AdminController {
     try {
       if (!AdminController.verifySuperAdmin(req, res)) return;
 
+      await settleAllExpiredPaidCycles();
       const adminId = Number((req as any).user?.userId || (req as any).user?.id);
       const [businesses, totalClients, totalAppointments, totalStaff, supportMessages, supportUnread] = await Promise.all([
         prisma.business.findMany({
@@ -103,6 +112,17 @@ export class AdminController {
         return;
       }
 
+      const existing = await prisma.business.findUnique({ where: { id: businessId } });
+      if (!existing) {
+        res.status(404).json({ error: 'העסק לא נמצא.' });
+        return;
+      }
+      const lockError = paidCycleViolation(existing, req.body);
+      if (lockError) {
+        res.status(403).json({ error: lockError, paidUntil: existing.subscriptionPaidUntil });
+        return;
+      }
+
       const dataToUpdate: any = {};
       if (subscriptionStatus) {
         dataToUpdate.subscriptionStatus = subscriptionStatus;
@@ -114,6 +134,9 @@ export class AdminController {
       }
       if (trialEndsAt !== undefined) {
         dataToUpdate.trialEndsAt = trialEndsAt ? new Date(trialEndsAt) : null;
+      }
+      if (subscriptionStatus === 'SUSPENDED' && req.body?.violationReason) {
+        dataToUpdate.violationReason = String(req.body.violationReason).trim();
       }
       if (typeof smsQuota === 'number' && smsQuota >= 0) dataToUpdate.smsQuota = smsQuota;
       if (resetSmsCounter === true) dataToUpdate.smsUsedThisMonth = 0;
@@ -180,15 +203,17 @@ export class AdminController {
         };
       });
 
-      const totalMonthlyRevenue = Number(
+      let totalMonthlyRevenue = Number(
         businessBreakdown.reduce((sum, b) => sum + b.revenue, 0).toFixed(2)
       );
-      const totalMonthlySmsCost = Number(
+      let totalMonthlySmsCost = Number(
         businessBreakdown.reduce((sum, b) => sum + b.smsCost, 0).toFixed(2)
       );
-      const totalMonthlyNetProfit = Number(
+      let totalMonthlyNetProfit = Number(
         (totalMonthlyRevenue - totalMonthlySmsCost).toFixed(2)
       );
+      const mrrRevenue = totalMonthlyRevenue;
+      const liveSmsCost = totalMonthlySmsCost;
 
       const now = new Date();
       const monthlyHistory = [];
@@ -196,12 +221,26 @@ export class AdminController {
         'ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני',
         'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'
       ];
-      const monthKeys: string[] = [];
+      const jerusalemNow = jerusalemMonthKey(now);
+      const [nowYearText, nowMonthText] = jerusalemNow.split('-');
+      const nowYear = Number(nowYearText);
+      const nowMonth = Number(nowMonthText);
+      const monthSlots: { key: string; label: string; end: Date }[] = [];
       for (let i = 5; i >= 0; i--) {
-        const targetDate = new Date(now.getFullYear(), now.getMonth() - i, 1);
-        monthKeys.push(`${targetDate.getFullYear()}-${String(targetDate.getMonth() + 1).padStart(2, '0')}`);
+        const cursor = new Date(Date.UTC(nowYear, nowMonth - 1 - i, 15, 12, 0, 0));
+        const key = jerusalemMonthKey(cursor);
+        const [yearText, monthText] = key.split('-');
+        const year = Number(yearText);
+        const monthIndex = Number(monthText) - 1;
+        monthSlots.push({
+          key,
+          label: `${monthNames[monthIndex] || ''} ${year}`,
+          end: new Date(year, monthIndex + 1, 0, 23, 59, 59),
+        });
       }
       const historyStart = new Date(now.getFullYear(), now.getMonth() - 5, 1);
+      historyStart.setDate(historyStart.getDate() - 2);
+      const monthKeys = monthSlots.map((slot) => slot.key);
       const [paidPayments, reminders] = await Promise.all([
         prisma.platformPayment.findMany({
           where: {
@@ -215,33 +254,42 @@ export class AdminController {
           select: { createdAt: true },
         }),
       ]);
+      const paidByMonth = new Map<string, number>();
+      for (const payment of paidPayments) {
+        const key = paymentMonthKey(payment);
+        paidByMonth.set(key, (paidByMonth.get(key) || 0) + Number(payment.amount || 0));
+      }
+      const remindersByMonth = new Map<string, number>();
+      for (const row of reminders) {
+        const key = jerusalemMonthKey(row.createdAt);
+        remindersByMonth.set(key, (remindersByMonth.get(key) || 0) + 1);
+      }
 
-      for (let i = 5; i >= 0; i--) {
-        const targetDate = new Date(now.getFullYear(), now.getMonth() - i, 1);
-        const endOfMonth = new Date(now.getFullYear(), now.getMonth() - i + 1, 0, 23, 59, 59);
-        const monthKey = `${targetDate.getFullYear()}-${String(targetDate.getMonth() + 1).padStart(2, '0')}`;
-
+      let usesCollectedRevenue = false;
+      for (const slot of monthSlots) {
+        const isCurrent = slot.key === jerusalemNow;
+        const collected = Number((paidByMonth.get(slot.key) || 0).toFixed(2));
+        const historicalSms = Number(((remindersByMonth.get(slot.key) || 0) * SMS_UNIT_COST).toFixed(2));
+        const monthRevenue = isCurrent ? (collected > 0 ? collected : mrrRevenue) : collected;
+        const monthSmsCost = isCurrent ? liveSmsCost : historicalSms;
+        if (isCurrent && collected > 0) usesCollectedRevenue = true;
         const activeInThatMonth = businesses.filter(
-          (b) => b.subscriptionStatus === 'ACTIVE' && new Date(b.createdAt) <= endOfMonth
+          (b) => b.subscriptionStatus === 'ACTIVE' && new Date(b.createdAt) <= slot.end
         );
-        const monthRevenue = Number(
-          paidPayments
-            .filter((payment) => (payment.billingMonth || payment.createdAt.toISOString().slice(0, 7)) === monthKey)
-            .reduce((sum, payment) => sum + payment.amount, 0)
-            .toFixed(2)
-        );
-        const reminderCount = reminders.filter((row) => row.createdAt.toISOString().slice(0, 7) === monthKey).length;
-        const monthSmsCost = Number((reminderCount * SMS_UNIT_COST).toFixed(2));
-        const monthNetProfit = Number((monthRevenue - monthSmsCost).toFixed(2));
-
         monthlyHistory.push({
-          monthKey,
-          monthLabel: `${monthNames[targetDate.getMonth()]} ${targetDate.getFullYear()}`,
+          monthKey: slot.key,
+          monthLabel: slot.label,
           activeCount: activeInThatMonth.length,
           revenue: monthRevenue,
           smsCost: monthSmsCost,
-          netProfit: monthNetProfit
+          netProfit: Number((monthRevenue - monthSmsCost).toFixed(2)),
         });
+      }
+      const currentRow = monthlyHistory[monthlyHistory.length - 1];
+      if (currentRow) {
+        totalMonthlyRevenue = currentRow.revenue;
+        totalMonthlySmsCost = currentRow.smsCost;
+        totalMonthlyNetProfit = currentRow.netProfit;
       }
 
       res.status(200).json({
@@ -250,7 +298,8 @@ export class AdminController {
           totalMonthlyRevenue,
           totalMonthlySmsCost,
           totalMonthlyNetProfit,
-          activeSubscribersCount: businessBreakdown.filter((b) => b.subscriptionStatus === 'ACTIVE').length
+          activeSubscribersCount: businessBreakdown.filter((b) => b.subscriptionStatus === 'ACTIVE').length,
+          usesCollectedRevenue,
         },
         businessBreakdown,
         monthlyHistory
@@ -352,6 +401,23 @@ export class AdminController {
             data[field] = parsed;
           }
 
+          const receivingFields = [
+            'receivingBankName',
+            'receivingBankBranch',
+            'receivingBankAccount',
+            'receivingBeneficiaryName',
+            'bitPayboxPhone',
+          ] as const;
+          for (const field of receivingFields) {
+            if (req.body[field] === undefined) continue;
+            const value = String(req.body[field] ?? '').trim();
+            if (value.length > 80) {
+              res.status(400).json({ error: 'אחד מפרטי חשבון הקבלה ארוך מדי.' });
+              return;
+            }
+            data[field] = value;
+          }
+
           if (Object.keys(data).length === 0) {
             res.status(400).json({ error: 'לא נשלחו הגדרות לעדכון.' });
             return;
@@ -424,8 +490,9 @@ export class AdminController {
       const totalCollected = Number(
         payments.filter((p) => p.status === 'PAID').reduce((sum, p) => sum + p.amount, 0).toFixed(2)
       );
+      const awaitingApproval = (status: string) => status === 'PENDING' || status === 'PENDING_APPROVAL' || status === 'PENDING_GATEWAY';
       const totalPending = Number(
-        payments.filter((p) => p.status === 'PENDING').reduce((sum, p) => sum + p.amount, 0).toFixed(2)
+        payments.filter((p) => awaitingApproval(p.status)).reduce((sum, p) => sum + p.amount, 0).toFixed(2)
       );
       const totalFailed = Number(
         payments.filter((p) => p.status === 'FAILED').reduce((sum, p) => sum + p.amount, 0).toFixed(2)
@@ -456,7 +523,7 @@ export class AdminController {
       }
 
       const paymentStatus = status || 'PAID';
-      const defaultMonth = new Date().toISOString().slice(0, 7);
+      const defaultMonth = jerusalemMonthKey(new Date());
 
       const payment = await prisma.platformPayment.create({
         data: {
@@ -468,15 +535,20 @@ export class AdminController {
           billingMonth: billingMonth || defaultMonth,
           dueDate: dueDate ? new Date(dueDate) : null,
           notes: notes ? String(notes).trim() : null,
+          submittedBy: 'ADMIN',
         },
       });
 
-      // אם התשלום שולם/אושר — הפעל אוטומטית את המנוי של העסק
+      // אם התשלום שולם/אושר — הפעל אוטומטית את המנוי ונעל מחזור של 30 יום
       if (paymentStatus === 'PAID') {
-        await prisma.business.update({
-          where: { id: Number(businessId) },
-          data: { subscriptionStatus: 'ACTIVE' },
+        const locked = await activateBusinessPaidCycle(Number(businessId), undefined, true);
+        const receiptNumber = `SQ-${defaultMonth.replace('-', '')}-${String(payment.id).padStart(5, '0')}`;
+        await prisma.platformPayment.update({
+          where: { id: payment.id },
+          data: { receiptNumber },
         });
+        payment.receiptNumber = receiptNumber;
+        void locked;
       }
 
       res.status(201).json({
@@ -502,20 +574,31 @@ export class AdminController {
       const paymentId = Number(req.params.id);
       const { status } = req.body;
 
-      if (!['PAID', 'PENDING', 'FAILED'].includes(status)) {
+      if (!['PAID', 'PENDING', 'PENDING_APPROVAL', 'FAILED'].includes(status)) {
         res.status(400).json({ error: 'סטטוס תשלום לא חוקי.' });
         return;
       }
 
-      const updatedPayment = await prisma.platformPayment.update({
-        where: { id: paymentId },
-        data: { status },
-      });
+      const currentPayment = await prisma.platformPayment.findUnique({ where: { id: paymentId } });
+      if (!currentPayment) {
+        res.status(404).json({ error: 'התקבול לא נמצא.' });
+        return;
+      }
 
+      let updatedPayment = currentPayment;
       if (status === 'PAID') {
-        await prisma.business.update({
-          where: { id: updatedPayment.businessId },
-          data: { subscriptionStatus: 'ACTIVE' },
+        const business = await prisma.business.findUnique({ where: { id: currentPayment.businessId } });
+        const selection = selectionFromPayment(currentPayment, business);
+        await activateBusinessPaidCycle(currentPayment.businessId, selection, !selection);
+        const receiptNumber = currentPayment.receiptNumber || `SQ-${jerusalemMonthKey(new Date()).replace('-', '')}-${String(currentPayment.id).padStart(5, '0')}`;
+        updatedPayment = await prisma.platformPayment.update({
+          where: { id: paymentId },
+          data: { status: 'PAID', receiptNumber },
+        });
+      } else {
+        updatedPayment = await prisma.platformPayment.update({
+          where: { id: paymentId },
+          data: { status },
         });
       }
 

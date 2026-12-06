@@ -164,6 +164,63 @@ export async function createClearingPaymentLink(
   }
 }
 
+export async function createPlatformSubscriptionLink(input: {
+  paymentId: number;
+  amount: number;
+  payerName: string;
+  payerPhone?: string | null;
+  payerEmail?: string | null;
+}): Promise<PaymentLinkResult & { immediate: boolean }> {
+  const resolution = resolveClearing({ id: 0 });
+  const successUrl = `${clientBase()}/business-subscription?subscriptionPayment=${input.paymentId}`;
+  if (resolution.mode === 'SANDBOX' || resolution.sandbox || !resolution.apiKey || !resolution.pageCode) {
+    return {
+      paymentUrl: successUrl,
+      paymentStatus: 'PENDING',
+      gatewayProcessId: null,
+      gatewayReference: null,
+      clearingMode: 'SANDBOX',
+      immediate: true,
+    };
+  }
+
+  const notifyUrl = `${String(process.env.SERVER_URL || process.env.API_URL || `http://localhost:${process.env.PORT || 5000}`).replace(/\/$/, '')}/api/business/subscription-gateway-notify`;
+  const body = new URLSearchParams();
+  body.set('pageCode', resolution.pageCode);
+  body.set('userId', resolution.apiKey);
+  body.set('sum', input.amount.toFixed(2));
+  body.set('description', `מנוי SmartQueue #${input.paymentId}`.slice(0, 180));
+  body.set('paymentNum', '1');
+  body.set('maxPaymentNum', '1');
+  body.set('pageField[fullName]', input.payerName);
+  if (input.payerPhone) body.set('pageField[phone]', input.payerPhone);
+  if (input.payerEmail) body.set('pageField[email]', input.payerEmail);
+  body.set('successUrl', successUrl);
+  body.set('cancelUrl', `${clientBase()}/business-subscription?subscriptionPayment=${input.paymentId}&cancel=1`);
+  body.set('notifyUrl', notifyUrl);
+  body.set('cField1', String(input.paymentId));
+
+  const response = await fetch(liveHost(), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body,
+  });
+  const payload = await response.json().catch(() => null);
+  const gatewayProcess = readProcess(payload);
+  const accepted = response.ok && (payload?.status === 1 || payload?.status === '1' || Boolean(gatewayProcess?.url));
+  if (!accepted || !gatewayProcess?.url) {
+    throw new Error(payload?.err?.message || payload?.message || 'יצירת קישור התשלום נכשלה.');
+  }
+  return {
+    paymentUrl: gatewayProcess.url,
+    paymentStatus: 'PENDING',
+    gatewayProcessId: gatewayProcess.processId,
+    gatewayReference: gatewayProcess.processToken,
+    clearingMode: resolution.mode,
+    immediate: false,
+  };
+}
+
 export async function syncTierPrices(pricing: GatewayPricing): Promise<number> {
   const businesses = await prisma.business.findMany({
     where: { feeSource: { not: 'ADMIN' } },

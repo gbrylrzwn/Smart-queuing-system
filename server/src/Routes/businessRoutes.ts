@@ -76,6 +76,36 @@ router.put(
   BusinessController.updateAddons
 );
 
+router.get(
+  '/subscription-billing',
+  authMiddleware,
+  roleMiddleware(['BUSINESS_OWNER']),
+  BusinessController.getSubscriptionBilling
+);
+
+router.post(
+  '/subscription-payment',
+  authMiddleware,
+  roleMiddleware(['BUSINESS_OWNER']),
+  BusinessController.submitSubscriptionPayment
+);
+
+router.post(
+  '/subscription-payment/:paymentId/confirm',
+  authMiddleware,
+  roleMiddleware(['BUSINESS_OWNER']),
+  BusinessController.confirmSubscriptionPayment
+);
+
+router.get(
+  '/subscription-payment/:paymentId/receipt',
+  authMiddleware,
+  roleMiddleware(['BUSINESS_OWNER']),
+  BusinessController.getSubscriptionReceipt
+);
+
+router.post('/subscription-gateway-notify', BusinessController.subscriptionGatewayNotify);
+
 router.delete(
   '/delete-my-business',
   authMiddleware,

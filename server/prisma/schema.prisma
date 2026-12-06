@@ -96,6 +96,12 @@ model Business {
   monthlyFee           Float             @default(99) // תעריף מנוי חודשי בש"ח (ברירת מחדל 99 ₪)
   hasWaitingRoomAddon  Boolean           @default(false) // תוסף מסך המתנה הקולי
   hasKioskAddon        Boolean           @default(false) // תוסף עמדת הכניסה
+  subscriptionPaidUntil DateTime? // סוף מחזור מנוי ששולם בפועל. כל עוד התאריך עתידי והמנוי ACTIVE, הזכויות נעולות
+  paidMonthlySmsQuota   Int? // מכסת SMS שננעלה עם התשלום. אי אפשר לרדת ממנה באמצע מחזור מוגן
+  paidWaitingRoomAddon  Boolean           @default(false) // תוסף מסך המתנה ששולם למחזור הנוכחי
+  paidKioskAddon        Boolean           @default(false) // תוסף עמדת כניסה ששולם למחזור הנוכחי
+  pendingDowngradeJson  String? // הסרות תוסף שיופעלו רק בסוף המחזור, למשל {"waitingRoom":false}
+  violationReason       String? // סיבת הפרת תקנון, חובה כדי להשעות מנוי באמצע מחזור משולם
   kioskDisplayPin      String? // קוד בן 4 ספרות לפתיחת מסך ההמתנה ועמדת הכניסה
   displayAccessEnabled Boolean           @default(false) // מתג אב: בלי זה אף מסך חיצוני לא יכול להתחבר או להישאר מחובר
   clearingApiKey       String? // מפתח סליקה אישי של Meshulam / Grow, אם בעל העסק חיבר סליקה משלו
@@ -311,6 +317,11 @@ model SystemSettings {
   managedGatewayMonthlyPrice Float @default(149) // תעריף כשהסליקה מנוהלת על ידי הפלטפורמה
   waitingRoomAddonPrice      Float @default(49) // תוסף מסך המתנה הקולי, ₪ לחודש
   kioskAddonPrice            Float @default(39) // תוסף עמדת הכניסה, ₪ לחודש
+  receivingBankName          String? // בנק לקבלת תשלום מנוי
+  receivingBankBranch        String? // סניף
+  receivingBankAccount       String? // מספר חשבון
+  receivingBeneficiaryName   String? // שם מוטב
+  bitPayboxPhone             String? // מספר ביט / פייבוקס לקבלת תשלום מנוי
   updatedAt             DateTime @updatedAt
 }
 
@@ -321,12 +332,21 @@ model PlatformPayment {
   businessId      Int
   business        Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
   amount          Float
-  paymentMethod   String // BANK_TRANSFER, CHECK, BIT_PAYBOX, CREDIT_LINK
+  paymentMethod   String // BANK_TRANSFER, CHECK, BIT_PAYBOX, CREDIT, CREDIT_CARD, CREDIT_LINK
   referenceNumber String? // מספר צ'ק, אסמכתא בנקאית או 4 ספרות אחרונות
-  status          String    @default("PAID") // PAID, PENDING, FAILED
+  status          String    @default("PAID") // PAID, PENDING, PENDING_APPROVAL, PENDING_GATEWAY, FAILED
   billingMonth    String // לדוגמה: 2026-11
   dueDate         DateTime?
   notes           String?
+  payerName       String? // שם המשלם באשף הסליקה העצמית
+  payerBusinessId String? // ח.פ / עוסק מורשה
+  transferDate    DateTime? // תאריך העברה שהבעלים דיווח
+  senderPhone     String? // טלפון מעביר בביט / פייבוקס
+  proofUrl        String?   @db.Text // צילום אישור העברה
+  smsBundle       String? // NONE, SMS_100, SMS_500
+  lineItemsJson   String?   @db.Text // פירוט שורות החיוב
+  receiptNumber   String?
+  submittedBy     String    @default("ADMIN") // ADMIN או OWNER
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 }

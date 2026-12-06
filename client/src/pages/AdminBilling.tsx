@@ -28,7 +28,14 @@ const AdminBilling: React.FC = () => {
   const [waitingRoomPrice, setWaitingRoomPrice] = useState<string>('49');
   const [kioskPrice, setKioskPrice] = useState<string>('39');
   const [savingPrices, setSavingPrices] = useState<boolean>(false);
-  const [savingAddons, setSavingAddons] = useState<boolean>(false);
+  const [bankName, setBankName] = useState('');
+  const [bankBranch, setBankBranch] = useState('');
+  const [bankAccount, setBankAccount] = useState('');
+  const [beneficiary, setBeneficiary] = useState('');
+  const [bitPhone, setBitPhone] = useState('');
+  const [savingReceiving, setSavingReceiving] = useState(false);
+  const [showManual, setShowManual] = useState(false);
+  const [paymentFilter, setPaymentFilter] = useState<'ALL' | 'PAID' | 'AWAITING' | 'FAILED'>('ALL');
 
   const fetchBillingAndBusinesses = async () => {
     try {
@@ -52,6 +59,11 @@ const AdminBilling: React.FC = () => {
         setManagedPrice(String(settings.managedGatewayMonthlyPrice ?? 149));
         setWaitingRoomPrice(String(settings.waitingRoomAddonPrice ?? 49));
         setKioskPrice(String(settings.kioskAddonPrice ?? 39));
+        setBankName(settings.receivingBankName || '');
+        setBankBranch(settings.receivingBankBranch || '');
+        setBankAccount(settings.receivingBankAccount || '');
+        setBeneficiary(settings.receivingBeneficiaryName || '');
+        setBitPhone(settings.bitPayboxPhone || '');
       }
     } catch (err: any) {
       showToast(err.response?.data?.error || 'אין לך הרשאה לצפות בעמוד הגבייה.');
@@ -70,42 +82,50 @@ const AdminBilling: React.FC = () => {
     fetchBillingAndBusinesses();
   }, [user?.id, user?.role]);
 
-  const handleSaveGatewayPrices = async (e: React.FormEvent) => {
+  const handleSavePriceList = async (e: React.FormEvent) => {
     e.preventDefault();
     const ownGatewayMonthlyPrice = Number(ownPrice);
     const managedGatewayMonthlyPrice = Number(managedPrice);
-    if (!Number.isFinite(ownGatewayMonthlyPrice) || !Number.isFinite(managedGatewayMonthlyPrice) || ownGatewayMonthlyPrice < 0 || managedGatewayMonthlyPrice < 0) {
-      showToast('יש להזין שני תעריפים תקינים.');
+    const waitingRoomAddonPrice = Number(waitingRoomPrice);
+    const kioskAddonPrice = Number(kioskPrice);
+    const prices = [ownGatewayMonthlyPrice, managedGatewayMonthlyPrice, waitingRoomAddonPrice, kioskAddonPrice];
+    if (prices.some((price) => !Number.isFinite(price) || price < 0)) {
+      showToast('יש להזין תעריפים תקינים.');
       return;
     }
     try {
       setSavingPrices(true);
-      const res = await axiosClient.put('/admin/settings', { ownGatewayMonthlyPrice, managedGatewayMonthlyPrice });
-      showToast(res.data?.message || 'תעריפי הסליקה נשמרו.');
+      const res = await axiosClient.put('/admin/settings', {
+        ownGatewayMonthlyPrice,
+        managedGatewayMonthlyPrice,
+        waitingRoomAddonPrice,
+        kioskAddonPrice,
+      });
+      showToast(res.data?.message || 'המחירון נשמר.');
       await fetchBillingAndBusinesses();
     } catch (err: any) {
-      showToast(err.response?.data?.error || 'שמירת התעריפים נכשלה.');
+      showToast(err.response?.data?.error || 'שמירת המחירון נכשלה.');
     } finally {
       setSavingPrices(false);
     }
   };
 
-  const handleSaveAddonPrices = async (e: React.FormEvent) => {
+  const handleSaveReceiving = async (e: React.FormEvent) => {
     e.preventDefault();
-    const waitingRoomAddonPrice = Number(waitingRoomPrice);
-    const kioskAddonPrice = Number(kioskPrice);
-    if (!Number.isFinite(waitingRoomAddonPrice) || !Number.isFinite(kioskAddonPrice) || waitingRoomAddonPrice < 0 || kioskAddonPrice < 0) {
-      showToast('יש להזין מחירי תוספים תקינים.');
-      return;
-    }
     try {
-      setSavingAddons(true);
-      const res = await axiosClient.put('/admin/settings', { waitingRoomAddonPrice, kioskAddonPrice });
-      showToast(res.data?.message || 'מחירי התוספים נשמרו.');
+      setSavingReceiving(true);
+      const res = await axiosClient.put('/admin/settings', {
+        receivingBankName: bankName.trim(),
+        receivingBankBranch: bankBranch.trim(),
+        receivingBankAccount: bankAccount.trim(),
+        receivingBeneficiaryName: beneficiary.trim(),
+        bitPayboxPhone: bitPhone.trim(),
+      });
+      showToast(res.data?.message || 'פרטי הקבלה נשמרו.');
     } catch (err: any) {
-      showToast(err.response?.data?.error || 'שמירת מחירי התוספים נכשלה.');
+      showToast(err.response?.data?.error || 'שמירת פרטי הקבלה נכשלה.');
     } finally {
-      setSavingAddons(false);
+      setSavingReceiving(false);
     }
   };
 
@@ -126,6 +146,7 @@ const AdminBilling: React.FC = () => {
       showToast(res.data?.message || 'התקבול נשמר בהצלחה!');
       setPayRef('');
       setPayNotes('');
+      setShowManual(false);
       await fetchBillingAndBusinesses();
     } catch (err: any) {
       showToast(err.response?.data?.error || 'נכשלנו ברישום הגבייה.');
@@ -157,9 +178,9 @@ const AdminBilling: React.FC = () => {
       <div className="py-8 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto space-y-6">
           {/* כותרת עליונה וכפתור חזרה לניהול הראשי */}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-6 rounded-3xl shadow-xs border border-gray-100">
-            <div>
-              <span className="px-3 py-1 bg-emerald-50 text-emerald-700 text-xs font-black rounded-full">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between bg-white p-6 rounded-3xl shadow-xs border border-gray-100">
+            <div className="min-w-0">
+              <span className="inline-flex px-3 py-1 bg-emerald-50 text-emerald-700 text-xs font-black rounded-full">
                 💳 קופה והנהלת חשבונות (Super Admin)
               </span>
               <h1 className="text-2xl font-black text-gray-900 mt-2">
@@ -170,18 +191,25 @@ const AdminBilling: React.FC = () => {
               </p>
             </div>
 
-            <div className="flex items-center gap-2 self-start sm:self-center">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowManual(true)}
+                className="h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl transition-all cursor-pointer"
+              >
+                תיעוד תקבול ידני
+              </button>
               <button
                 type="button"
                 onClick={() => navigate('/admin')}
-                className="px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-black rounded-xl transition-all cursor-pointer"
+                className="h-10 px-4 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-black rounded-xl transition-all cursor-pointer"
               >
                 ← חזרה למרכז השליטה
               </button>
               <button
                 type="button"
                 onClick={fetchBillingAndBusinesses}
-                className="px-4 py-2.5 bg-gray-900 hover:bg-gray-800 text-white text-xs font-black rounded-xl transition-all cursor-pointer"
+                className="h-10 px-4 bg-gray-900 hover:bg-gray-800 text-white text-xs font-black rounded-xl transition-all cursor-pointer"
               >
                 🔄 רענן קופה
               </button>
@@ -214,14 +242,42 @@ const AdminBilling: React.FC = () => {
               <p className="text-[11px] text-gray-500 mt-1">דורשים הסדרה מול בעל העסק</p>
             </div>
           </div>
-          <form onSubmit={handleSaveGatewayPrices} className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs space-y-4">
+          <form onSubmit={handleSaveReceiving} className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs space-y-4">
             <div>
-              <h2 className="text-base font-black text-gray-900">תמחור סליקה כפול</h2>
+              <h2 className="text-base font-black text-gray-900">פרטי קבלת תשלום</h2>
+              <p className="text-xs text-gray-500 mt-1">הפרטים האלה מוצגים לבעל העסק בהעברה בנקאית ובביט / פייבוקס.</p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              <label className="block text-[11px] font-black text-gray-700">בנק
+                <input value={bankName} onChange={(e) => setBankName(e.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black" />
+              </label>
+              <label className="block text-[11px] font-black text-gray-700">סניף
+                <input value={bankBranch} onChange={(e) => setBankBranch(e.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black" />
+              </label>
+              <label className="block text-[11px] font-black text-gray-700">חשבון
+                <input value={bankAccount} onChange={(e) => setBankAccount(e.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black" dir="ltr" />
+              </label>
+              <label className="block text-[11px] font-black text-gray-700">שם מוטב
+                <input value={beneficiary} onChange={(e) => setBeneficiary(e.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black" />
+              </label>
+            </div>
+            <label className="block text-[11px] font-black text-gray-700 max-w-sm">מספר ביט / פייבוקס
+              <input value={bitPhone} onChange={(e) => setBitPhone(e.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black" dir="ltr" />
+            </label>
+            <div className="flex justify-end">
+              <button type="submit" disabled={savingReceiving} className="px-5 py-2.5 bg-slate-900 text-white text-xs font-black rounded-xl cursor-pointer">
+                {savingReceiving ? 'שומר...' : 'שמירת פרטי קבלה'}
+              </button>
+            </div>
+          </form>
+          <form onSubmit={handleSavePriceList} className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs space-y-4">
+            <div>
+              <h2 className="text-base font-black text-gray-900">מחירון מנויים ותוספים</h2>
               <p className="text-xs text-gray-500 mt-1">
-                עסק שחיבר מפתח Meshulam / Grow משלו משלם את תעריף הסליקה העצמית. עסק בלי מפתח משלם את תעריף הסליקה המנוהלת. שמירה מעדכנת עסקים שנמצאים במסלול האוטומטי.
+                עסק עם מפתח Meshulam / Grow משלו משלם סליקה עצמית. בלי מפתח משלמים סליקה מנוהלת, ותוספים מתווספים לסיכום.
               </p>
             </div>
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
               <div>
                 <label className="block text-[11px] font-black text-gray-700 mb-1">סליקה עצמית (₪ לחודש)</label>
                 <input type="number" min={0} value={ownPrice} onChange={(e) => setOwnPrice(e.target.value)} className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black text-gray-900" />
@@ -230,19 +286,6 @@ const AdminBilling: React.FC = () => {
                 <label className="block text-[11px] font-black text-gray-700 mb-1">סליקה מנוהלת (₪ לחודש)</label>
                 <input type="number" min={0} value={managedPrice} onChange={(e) => setManagedPrice(e.target.value)} className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black text-gray-900" />
               </div>
-            </div>
-            <div className="flex justify-end">
-              <button type="submit" disabled={savingPrices} className="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-black rounded-xl cursor-pointer">
-                {savingPrices ? 'שומר...' : 'שמירת תעריפי סליקה'}
-              </button>
-            </div>
-          </form>
-          <form onSubmit={handleSaveAddonPrices} className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs space-y-4">
-            <div>
-              <h2 className="text-base font-black text-gray-900">מחירי תוספים חודשיים</h2>
-              <p className="text-xs text-gray-500 mt-1">בעל העסק מפעיל כל תוסף בנפרד. המחיר מתווסף לסיכום המנוי שלו.</p>
-            </div>
-            <div className="grid sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-[11px] font-black text-gray-700 mb-1">מסך המתנה קולי (₪ לחודש)</label>
                 <input type="number" min={0} value={waitingRoomPrice} onChange={(e) => setWaitingRoomPrice(e.target.value)} className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black text-gray-900" />
@@ -253,14 +296,17 @@ const AdminBilling: React.FC = () => {
               </div>
             </div>
             <div className="flex justify-end">
-              <button type="submit" disabled={savingAddons} className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl cursor-pointer">
-                {savingAddons ? 'שומר...' : 'שמירת מחירי תוספים'}
+              <button type="submit" disabled={savingPrices} className="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-black rounded-xl cursor-pointer">
+                {savingPrices ? 'שומר...' : 'שמירת המחירון'}
               </button>
             </div>
           </form>
+          {showManual && (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={() => setShowManual(false)}>
           <form
             onSubmit={handleCreatePayment}
-            className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs space-y-4"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xl space-y-4 max-w-4xl w-full max-h-[90vh] overflow-y-auto"
           >
             <div className="border-b border-gray-100 pb-4">
               <h2 className="text-base font-black text-gray-900">
@@ -311,10 +357,10 @@ const AdminBilling: React.FC = () => {
                   onChange={(e) => setPayMethod(e.target.value)}
                   className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-bold text-gray-900 bg-white"
                 >
+                  <option value="CREDIT_CARD">💳 אשראי</option>
                   <option value="BANK_TRANSFER">🏦 העברה בנקאית</option>
-                  <option value="CHECK">🧾 צ׳ק / צ׳ק דחוי</option>
                   <option value="BIT_PAYBOX">📱 ביט / פייבוקס</option>
-                  <option value="CREDIT_LINK">💳 קישור סליקת אשראי</option>
+                  <option value="CHECK">🧾 צ׳ק</option>
                 </select>
               </div>
 
@@ -384,6 +430,13 @@ const AdminBilling: React.FC = () => {
               </button>
 
               <button
+                type="button"
+                onClick={() => setShowManual(false)}
+                className="px-4 py-2.5 bg-gray-100 text-gray-700 text-xs font-black rounded-xl cursor-pointer"
+              >
+                סגירה
+              </button>
+              <button
                 type="submit"
                 disabled={submitting}
                 className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl shadow-md transition-all cursor-pointer"
@@ -392,11 +445,30 @@ const AdminBilling: React.FC = () => {
               </button>
             </div>
           </form>
+          </div>
+          )}
           <div className="bg-white rounded-3xl shadow-xs border border-gray-100 overflow-hidden">
-            <div className="p-5 border-b border-gray-100">
+            <div className="p-5 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <h2 className="text-base font-black text-gray-900">
                 יומן תקבולים והפקדות ({billingData.payments.length})
               </h2>
+              <div className="flex flex-wrap gap-1 bg-gray-100 p-1 rounded-xl">
+                {[
+                  { id: 'ALL', label: 'הכל' },
+                  { id: 'PAID', label: 'שולם' },
+                  { id: 'AWAITING', label: 'ממתין לאישור' },
+                  { id: 'FAILED', label: 'נכשל' },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setPaymentFilter(tab.id as 'ALL' | 'PAID' | 'AWAITING' | 'FAILED')}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-black cursor-pointer ${paymentFilter === tab.id ? 'bg-white text-indigo-700 shadow-xs' : 'text-gray-500'}`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="overflow-x-auto">
@@ -413,14 +485,24 @@ const AdminBilling: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {billingData.payments.length === 0 ? (
+                  {billingData.payments.filter((p: any) => {
+                    if (paymentFilter === 'PAID') return p.status === 'PAID';
+                    if (paymentFilter === 'FAILED') return p.status === 'FAILED';
+                    if (paymentFilter === 'AWAITING') return p.status === 'PENDING' || p.status === 'PENDING_APPROVAL' || p.status === 'PENDING_GATEWAY';
+                    return true;
+                  }).length === 0 ? (
                     <tr>
                       <td colSpan={7} className="py-8 text-center text-gray-400 font-bold">
                         טרם נרשמו תקבולים ביומן הגבייה.
                       </td>
                     </tr>
                   ) : (
-                    billingData.payments.map((p: any) => (
+                    billingData.payments.filter((p: any) => {
+                      if (paymentFilter === 'PAID') return p.status === 'PAID';
+                      if (paymentFilter === 'FAILED') return p.status === 'FAILED';
+                      if (paymentFilter === 'AWAITING') return p.status === 'PENDING' || p.status === 'PENDING_APPROVAL' || p.status === 'PENDING_GATEWAY';
+                      return true;
+                    }).map((p: any) => (
                       <tr key={p.id} className="hover:bg-gray-50/70 transition-colors">
                         <td className="py-3.5 px-4 text-gray-600 font-bold">
                           {new Date(p.createdAt).toLocaleDateString('he-IL')}
@@ -433,13 +515,27 @@ const AdminBilling: React.FC = () => {
                             ? '🧾 צ׳ק'
                             : p.paymentMethod === 'BIT_PAYBOX'
                             ? '📱 ביט / פייבוקס'
-                            : '💳 סליקת אשראי'}
+                            : '💳 אשראי'}
                         </td>
                         <td className="py-3.5 px-4 text-gray-600 font-bold">
                           {p.referenceNumber || '-'}
                           {p.dueDate && (
                             <span className="block text-[10px] text-amber-700">
                               פירעון: {new Date(p.dueDate).toLocaleDateString('he-IL')}
+                            </span>
+                          )}
+                          {(p.payerName || p.senderPhone || p.transferDate || p.proofUrl) && (
+                            <span className="block text-[10px] text-gray-500 mt-1 leading-relaxed">
+                              {p.payerName ? `משלם: ${p.payerName}` : ''}
+                              {p.payerBusinessId ? ` • ח.פ ${p.payerBusinessId}` : ''}
+                              {p.senderPhone ? ` • טלפון מעביר: ${p.senderPhone}` : ''}
+                              {p.transferDate ? ` • תאריך העברה: ${new Date(p.transferDate).toLocaleDateString('he-IL')}` : ''}
+                              {p.proofUrl ? (
+                                <>
+                                  {' '}
+                                  <a href={p.proofUrl} target="_blank" rel="noopener noreferrer" className="text-indigo-700 font-black">צילום אישור</a>
+                                </>
+                              ) : null}
                             </span>
                           )}
                         </td>
@@ -451,27 +547,27 @@ const AdminBilling: React.FC = () => {
                             className={`px-2.5 py-1 rounded-full text-[10px] font-black ${
                               p.status === 'PAID'
                                 ? 'bg-emerald-100 text-emerald-800'
-                                : p.status === 'PENDING'
+                                : p.status === 'PENDING' || p.status === 'PENDING_APPROVAL' || p.status === 'PENDING_GATEWAY'
                                 ? 'bg-amber-100 text-amber-800'
                                 : 'bg-red-100 text-red-800'
                             }`}
                           >
                             {p.status === 'PAID'
                               ? '✅ נפרע לחשבון'
-                              : p.status === 'PENDING'
-                              ? '⏳ ממתין לפירעון'
+                              : p.status === 'PENDING' || p.status === 'PENDING_APPROVAL' || p.status === 'PENDING_GATEWAY'
+                              ? '⏳ ממתין לאישור'
                               : '❌ נכשל / חזר'}
                           </span>
                         </td>
                         <td className="py-3.5 px-4">
-                          {p.status === 'PENDING' && (
+                          {(p.status === 'PENDING' || p.status === 'PENDING_APPROVAL' || p.status === 'PENDING_GATEWAY') && (
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
                                 onClick={() => handleMarkStatus(p.id, 'PAID')}
                                 className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-black text-[10px] cursor-pointer"
                               >
-                                אשר פירעון
+                                אשר תקבול והפעל מנוי
                               </button>
                               <button
                                 type="button"

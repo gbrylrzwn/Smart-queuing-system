@@ -2,7 +2,19 @@
 import crypto from 'crypto';
 import { Request, Response, NextFunction } from 'express';
 import prisma from '../Config/db';
-import { getGatewayPricing, hasOwnClearing, tierMonthlyPrice } from '../Services/paymentGatewayService';
+import { createPlatformSubscriptionLink, getGatewayPricing, hasOwnClearing, tierMonthlyPrice } from '../Services/paymentGatewayService';
+import {
+  activateBusinessPaidCycle,
+  buildPaymentReceipt,
+  buildSubscriptionQuote,
+  isPaidCycleActive,
+  jerusalemMonthKey,
+  parsePendingDowngrade,
+  parseSmsBundle,
+  selectionFromPayment,
+  settleExpiredPaidCycle,
+  type QuoteSelection,
+} from '../Services/subscriptionCycle';
 import { CloudinaryService } from '../Services/cloudinaryService';
 import { NotificationService } from '../Services/notificationService';
 import { AvailabilityCache } from '../Services/availabilityCache';
@@ -187,6 +199,10 @@ export class BusinessController {
       }
 
       const settings = await prisma.systemSettings.findUnique({ where: { id: 1 } });
+      if (businessProfile?.id) {
+        const settled = await settleExpiredPaidCycle(businessProfile.id);
+        if (settled) businessProfile = { ...businessProfile, ...settled };
+      }
       res.status(200).json({
         business: businessProfile,
         hasBusiness: true,
@@ -1683,23 +1699,52 @@ export class BusinessController {
         return;
       }
 
-      const business = await prisma.business.findFirst({ where: { ownerId } });
-      if (!business) {
+      const owned = await prisma.business.findFirst({ where: { ownerId } });
+      if (!owned) {
         res.status(404).json({ error: 'לא נמצא עסק משויך לחשבון.' });
         return;
       }
+      const settled = await settleExpiredPaidCycle(owned.id);
+      const business = settled || owned;
 
       const data: {
         hasWaitingRoomAddon?: boolean;
         hasKioskAddon?: boolean;
         kioskDisplayPin?: string;
         displayAccessEnabled?: boolean;
+        pendingDowngradeJson?: string | null;
       } = {};
+      const pending = parsePendingDowngrade(business.pendingDowngradeJson);
+      let downgradeTouched = false;
+      const paidCycle = isPaidCycleActive(business);
       if (typeof req.body?.hasWaitingRoomAddon === 'boolean') {
-        data.hasWaitingRoomAddon = req.body.hasWaitingRoomAddon;
+        if (paidCycle && business.paidWaitingRoomAddon) {
+          if (req.body.hasWaitingRoomAddon) delete pending.waitingRoom;
+          else pending.waitingRoom = false;
+          downgradeTouched = true;
+        } else if (req.body.hasWaitingRoomAddon && paidCycle && !business.paidWaitingRoomAddon) {
+          res.status(402).json({ error: 'שדרוג באמצע מחזור מחייב תשלום מיידי באשף התשלום.', requiresPayment: true });
+          return;
+        } else {
+          data.hasWaitingRoomAddon = req.body.hasWaitingRoomAddon;
+        }
       }
       if (typeof req.body?.hasKioskAddon === 'boolean') {
-        data.hasKioskAddon = req.body.hasKioskAddon;
+        if (paidCycle && business.paidKioskAddon) {
+          if (req.body.hasKioskAddon) delete pending.kiosk;
+          else pending.kiosk = false;
+          downgradeTouched = true;
+        } else if (req.body.hasKioskAddon && paidCycle && !business.paidKioskAddon) {
+          res.status(402).json({ error: 'שדרוג באמצע מחזור מחייב תשלום מיידי באשף התשלום.', requiresPayment: true });
+          return;
+        } else {
+          data.hasKioskAddon = req.body.hasKioskAddon;
+        }
+      }
+      if (downgradeTouched) {
+        data.pendingDowngradeJson = pending.waitingRoom === false || pending.kiosk === false
+          ? JSON.stringify(pending)
+          : null;
       }
       if (typeof req.body?.displayAccessEnabled === 'boolean') {
         data.displayAccessEnabled = req.body.displayAccessEnabled;
@@ -1729,8 +1774,11 @@ export class BusinessController {
       });
       const settings = await prisma.systemSettings.findUnique({ where: { id: 1 } });
 
+      const scheduled = Boolean(updated.pendingDowngradeJson);
       res.status(200).json({
-        message: 'התוסף עודכן.',
+        message: scheduled
+          ? 'התוסף יישאר פעיל עד סוף המחזור המוגן, ואז יוסר.'
+          : 'התוסף עודכן.',
         business: {
           id: updated.id,
           hasWaitingRoomAddon: updated.hasWaitingRoomAddon,
@@ -1738,12 +1786,364 @@ export class BusinessController {
           kioskDisplayPin: updated.kioskDisplayPin,
           displayAccessEnabled: updated.displayAccessEnabled,
           monthlyFee: updated.monthlyFee,
+          subscriptionPaidUntil: updated.subscriptionPaidUntil,
+          paidWaitingRoomAddon: updated.paidWaitingRoomAddon,
+          paidKioskAddon: updated.paidKioskAddon,
+          paidMonthlySmsQuota: updated.paidMonthlySmsQuota,
+          pendingDowngradeJson: updated.pendingDowngradeJson,
+          subscriptionStatus: updated.subscriptionStatus,
         },
         addonPrices: {
           waitingRoomAddonPrice: settings?.waitingRoomAddonPrice ?? 49,
           kioskAddonPrice: settings?.kioskAddonPrice ?? 39,
         },
       });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  private static subscriptionView(business: any) {
+    const copy = { ...business };
+    delete copy.clearingApiKey;
+    delete copy.clearingPageCode;
+    delete copy.googleRefreshToken;
+    return copy;
+  }
+
+  private static async ownerBusiness(req: Request, res: Response) {
+    const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
+    if (!ownerId || Number.isNaN(ownerId)) {
+      res.status(401).json({ error: 'יש להתחבר כדי לנהל את המנוי.' });
+      return null;
+    }
+    const business = await prisma.business.findFirst({
+      where: { ownerId },
+      include: { owner: { select: { id: true, name: true, phone: true, email: true } } },
+    });
+    if (!business) {
+      res.status(404).json({ error: 'לא נמצא עסק משויך לחשבון.' });
+      return null;
+    }
+    const settled = await settleExpiredPaidCycle(business.id);
+    return settled ? { ...business, ...settled, owner: business.owner } : business;
+  }
+
+  private static async finalizeOwnerPayment(paymentId: number) {
+    const payment = await prisma.platformPayment.findUnique({ where: { id: paymentId } });
+    if (!payment) throw new Error('התקבול לא נמצא.');
+    if (payment.status === 'PAID') {
+      const business = await prisma.business.findUnique({ where: { id: payment.businessId } });
+      return { payment, business, receipt: buildPaymentReceipt(payment, business) };
+    }
+    const businessBefore = await prisma.business.findUnique({ where: { id: payment.businessId } });
+    const selection = selectionFromPayment(payment, businessBefore);
+    const business = await activateBusinessPaidCycle(payment.businessId, selection, false);
+    const receiptNumber = payment.receiptNumber || `SQ-${jerusalemMonthKey(new Date()).replace('-', '')}-${String(payment.id).padStart(5, '0')}`;
+    const updated = await prisma.platformPayment.update({
+      where: { id: payment.id },
+      data: { status: 'PAID', receiptNumber },
+    });
+    return { payment: updated, business, receipt: buildPaymentReceipt(updated, business) };
+  }
+
+  /**
+   * תעריף, פרטי קבלה ומצב מחזור התשלום של בעל העסק.
+   * GET /api/business/subscription-billing
+   */
+  public static async getSubscriptionBilling(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const business = await BusinessController.ownerBusiness(req, res);
+      if (!business) return;
+      const selection: QuoteSelection = {
+        includeWaitingRoom: Boolean(business.hasWaitingRoomAddon),
+        includeKiosk: Boolean(business.hasKioskAddon),
+        smsBundle: 'NONE',
+      };
+      const quote = await buildSubscriptionQuote(business, selection);
+      const latestPayment = await prisma.platformPayment.findFirst({
+        where: { businessId: business.id, submittedBy: 'OWNER' },
+        orderBy: { createdAt: 'desc' },
+      });
+      res.status(200).json({
+        quote,
+        receiving: quote.receiving,
+        business: BusinessController.subscriptionView(business),
+        latestPayment,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * אשף תשלום מנוי: אשראי מיידי, או דיווח העברה / ביט שממתין לאישור.
+   * POST /api/business/subscription-payment
+   */
+  public static async submitSubscriptionPayment(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const business = await BusinessController.ownerBusiness(req, res);
+      if (!business) return;
+
+      const method = String(req.body?.method || '').toUpperCase();
+      if (!['CREDIT', 'BANK_TRANSFER', 'BIT_PAYBOX'].includes(method)) {
+        res.status(400).json({ error: 'יש לבחור אופן תשלום.' });
+        return;
+      }
+
+      const selection: QuoteSelection = {
+        includeWaitingRoom: Boolean(req.body?.includeWaitingRoom),
+        includeKiosk: Boolean(req.body?.includeKiosk),
+        smsBundle: parseSmsBundle(req.body?.smsBundle),
+      };
+      const quote = await buildSubscriptionQuote(business, selection);
+      if (quote.total <= 0) {
+        if (quote.scheduledRemoval.waitingRoom || quote.scheduledRemoval.kiosk) {
+          const pending = {
+            ...(quote.scheduledRemoval.waitingRoom ? { waitingRoom: false } : {}),
+            ...(quote.scheduledRemoval.kiosk ? { kiosk: false } : {}),
+          };
+          const updated = await prisma.business.update({
+            where: { id: business.id },
+            data: { pendingDowngradeJson: JSON.stringify(pending) },
+          });
+          res.status(200).json({
+            message: 'הסרת התוסף תיכנס לתוקף בסוף המחזור המוגן.',
+            scheduled: true,
+            activated: false,
+            business: BusinessController.subscriptionView(updated),
+            quote,
+          });
+          return;
+        }
+        res.status(400).json({ error: 'אין סכום לתשלום במחזור הנוכחי.' });
+        return;
+      }
+
+      const referenceNumber = String(req.body?.referenceNumber || '').trim();
+      let transferDate: Date | null = null;
+      let senderPhone: string | null = null;
+      let payerName: string | null = null;
+      let payerBusinessId: string | null = null;
+
+      if (method === 'CREDIT') {
+        payerName = String(req.body?.payerName || '').trim();
+        payerBusinessId = String(req.body?.payerBusinessId || '').trim();
+        if (payerName.length < 2 || payerBusinessId.length < 5) {
+          res.status(400).json({ error: 'יש להזין שם מלא של המשלם וח.פ או עוסק מורשה.' });
+          return;
+        }
+      }
+      if (method === 'BANK_TRANSFER') {
+        const declared = Number(req.body?.transferredAmount);
+        const parsedDate = new Date(req.body?.transferDate);
+        if (!req.body?.transferDate || Number.isNaN(parsedDate.getTime())) {
+          res.status(400).json({ error: 'יש להזין תאריך העברה.' });
+          return;
+        }
+        if (!Number.isFinite(declared) || Math.abs(declared - quote.total) > 0.5) {
+          res.status(400).json({ error: 'הסכום שהועבר צריך להתאים לסכום החיוב.' });
+          return;
+        }
+        if (referenceNumber.length < 2) {
+          res.status(400).json({ error: 'יש להזין מספר אסמכתא.' });
+          return;
+        }
+        transferDate = parsedDate;
+      }
+      if (method === 'BIT_PAYBOX') {
+        senderPhone = String(req.body?.senderPhone || '').trim();
+        if (senderPhone.replace(/\D/g, '').length < 9) {
+          res.status(400).json({ error: 'יש להזין מספר טלפון מעביר.' });
+          return;
+        }
+        if (referenceNumber.length < 2) {
+          res.status(400).json({ error: 'יש להזין מספר אסמכתא.' });
+          return;
+        }
+      }
+
+      let proofUrl: string | null = null;
+      if (req.body?.proofImage) {
+        try {
+          proofUrl = await CloudinaryService.uploadImageIfNeeded(String(req.body.proofImage), 'smart-queue/payment-proofs');
+        } catch {
+          res.status(400).json({ error: 'העלאת צילום האישור נכשלה. אפשר לשלוח את הדיווח בלי צילום.' });
+          return;
+        }
+      }
+
+      const payment = await prisma.platformPayment.create({
+        data: {
+          businessId: business.id,
+          amount: quote.total,
+          paymentMethod: method,
+          referenceNumber: referenceNumber || null,
+          status: method === 'CREDIT' ? 'PENDING_GATEWAY' : 'PENDING_APPROVAL',
+          billingMonth: jerusalemMonthKey(new Date()),
+          transferDate,
+          senderPhone,
+          payerName,
+          payerBusinessId,
+          proofUrl,
+          smsBundle: selection.smsBundle,
+          lineItemsJson: JSON.stringify(quote.lines),
+          submittedBy: 'OWNER',
+          notes: method === 'BANK_TRANSFER'
+            ? 'דיווח העברה בנקאית מבעל העסק'
+            : method === 'BIT_PAYBOX'
+              ? 'דיווח ביט / פייבוקס מבעל העסק'
+              : 'תשלום אשראי למנוי',
+        },
+      });
+
+      if (method !== 'CREDIT') {
+        res.status(201).json({
+          message: 'הדיווח נשלח וממתין לאימות קופה.',
+          activated: false,
+          payment,
+          quote,
+          business: BusinessController.subscriptionView(business),
+        });
+        return;
+      }
+
+      try {
+        const link = await createPlatformSubscriptionLink({
+          paymentId: payment.id,
+          amount: quote.total,
+          payerName: payerName || business.owner?.name || business.name,
+          payerPhone: business.owner?.phone,
+          payerEmail: business.owner?.email,
+        });
+        if (!link.immediate) {
+          await prisma.platformPayment.update({
+            where: { id: payment.id },
+            data: { referenceNumber: link.gatewayProcessId || referenceNumber || null },
+          });
+          res.status(201).json({
+            message: 'ממשיכים לעמוד הסליקה המאובטח.',
+            activated: false,
+            paymentUrl: link.paymentUrl,
+            payment,
+            quote,
+          });
+          return;
+        }
+        const finalized = await BusinessController.finalizeOwnerPayment(payment.id);
+        res.status(201).json({
+          message: 'התשלום אושר והמנוי נעול ל-30 יום.',
+          activated: true,
+          payment: finalized.payment,
+          receipt: finalized.receipt,
+          business: BusinessController.subscriptionView(finalized.business),
+          quote,
+        });
+      } catch (error: any) {
+        await prisma.platformPayment.update({
+          where: { id: payment.id },
+          data: { status: 'FAILED' },
+        });
+        res.status(502).json({ error: error?.message || 'יצירת תשלום האשראי נכשלה.' });
+      }
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * סגירת תשלום אשראי אחרי חזרה מעמוד הסליקה, או שליפת מצב קיים.
+   * POST /api/business/subscription-payment/:paymentId/confirm
+   */
+  public static async confirmSubscriptionPayment(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const business = await BusinessController.ownerBusiness(req, res);
+      if (!business) return;
+      const paymentId = Number(req.params.paymentId);
+      const payment = await prisma.platformPayment.findFirst({
+        where: { id: paymentId, businessId: business.id },
+      });
+      if (!payment) {
+        res.status(404).json({ error: 'התקבול לא נמצא.' });
+        return;
+      }
+      if (payment.status === 'PENDING_APPROVAL' || payment.status === 'PENDING') {
+        res.status(200).json({
+          message: 'התקבול עדיין ממתין לאימות קופה.',
+          activated: false,
+          payment,
+          business: BusinessController.subscriptionView(business),
+        });
+        return;
+      }
+      if (payment.status === 'FAILED' || String(req.body?.cancel || '') === '1') {
+        res.status(200).json({ message: 'התשלום לא הושלם.', activated: false, payment });
+        return;
+      }
+      const finalized = await BusinessController.finalizeOwnerPayment(payment.id);
+      res.status(200).json({
+        message: 'המנוי משולם ומוגן.',
+        activated: true,
+        payment: finalized.payment,
+        receipt: finalized.receipt,
+        business: BusinessController.subscriptionView(finalized.business),
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * קבלה להורדה אחרי תשלום שאושר.
+   * GET /api/business/subscription-payment/:paymentId/receipt
+   */
+  public static async getSubscriptionReceipt(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const business = await BusinessController.ownerBusiness(req, res);
+      if (!business) return;
+      const paymentId = Number(req.params.paymentId);
+      const payment = await prisma.platformPayment.findFirst({
+        where: { id: paymentId, businessId: business.id, status: 'PAID' },
+      });
+      if (!payment) {
+        res.status(404).json({ error: 'לא נמצאה קבלה לתשלום הזה.' });
+        return;
+      }
+      res.status(200).json({ receipt: buildPaymentReceipt(payment, business) });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * עדכון מסליקה חיה של Meshulam / Grow עבור תשלום מנוי.
+   * POST /api/business/subscription-gateway-notify
+   */
+  public static async subscriptionGatewayNotify(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const body = req.body || {};
+      const data = body.data || {};
+      const processId = String(body.processId || data.processId || body['data[processId]'] || '');
+      const statusCode = String(body.statusCode || data.statusCode || body.status || data.status || '');
+      if (!processId) {
+        res.status(400).json({ error: 'חסר מזהה עסקה.' });
+        return;
+      }
+      const payment = await prisma.platformPayment.findFirst({
+        where: { referenceNumber: processId, status: 'PENDING_GATEWAY' },
+      });
+      if (!payment) {
+        res.status(404).json({ error: 'לא נמצא תשלום לעסקה זו.' });
+        return;
+      }
+      const paid = statusCode === '2' || statusCode === '1' || statusCode.toLowerCase() === 'paid';
+      if (!paid) {
+        await prisma.platformPayment.update({ where: { id: payment.id }, data: { status: 'FAILED' } });
+        res.status(200).json({ ok: true });
+        return;
+      }
+      await BusinessController.finalizeOwnerPayment(payment.id);
+      res.status(200).json({ ok: true });
     } catch (error) {
       next(error);
     }

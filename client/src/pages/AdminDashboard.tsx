@@ -21,6 +21,21 @@ const supportStatusLabel = (status?: string | null) => {
     return 'ללא סטטוס';
 };
 
+const paidLockLabel = (biz: any) => {
+    if (!biz || biz.subscriptionStatus !== 'ACTIVE' || !biz.subscriptionPaidUntil) return '';
+    const until = new Date(biz.subscriptionPaidUntil);
+    if (Number.isNaN(until.getTime()) || until.getTime() <= Date.now()) return '';
+    return until.toLocaleDateString('he-IL');
+};
+
+const formatIls = (value: number, digits = 0) => {
+    const amount = Math.abs(Number(value) || 0).toLocaleString('he-IL', {
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits,
+    });
+    return `${value < 0 ? '-' : ''}₪${amount}`;
+};
+
 const AdminDashboard: React.FC = () => {
     const { user } = useAuth();
     const navigate = useNavigate();
@@ -62,6 +77,8 @@ const AdminDashboard: React.FC = () => {
     const [updatingId, setUpdatingId] = useState<number | null>(null);
     const [bizPackages, setBizPackages] = useState<any[]>([]);
     const [detailDraft, setDetailDraft] = useState({ name: '', category: 'HAIR_SALON', address: '', contactPhone: '' });
+    const [violationBiz, setViolationBiz] = useState<any>(null);
+    const [violationReason, setViolationReason] = useState('');
 
     const fetchAllAdminData = async () => {
         try {
@@ -173,6 +190,15 @@ const AdminDashboard: React.FC = () => {
         } finally {
             setUpdatingId(null);
         }
+    };
+
+    const requestSuspend = (biz: any) => {
+        if (paidLockLabel(biz)) {
+            setViolationBiz(biz);
+            setViolationReason(biz.violationReason || '');
+            return;
+        }
+        handleUpdateSubscription(biz.id, { subscriptionStatus: 'SUSPENDED' });
     };
 
     const openBusinessDetails = (biz: any) => {
@@ -856,6 +882,11 @@ const AdminDashboard: React.FC = () => {
                                                             >
                                                                 {isActive ? '✅ פעיל (משלם)' : isSuspended ? '⛔ מושעה' : '⏳ ניסיון (Trial)'}
                                                             </span>
+                                                            {paidLockLabel(biz) && (
+                                                                <span className="mt-1 inline-flex px-2 py-1 rounded-full bg-emerald-50 text-emerald-800 text-[10px] font-black">
+                                                                    מנוי משולם ומוגן עד {paidLockLabel(biz)}
+                                                                </span>
+                                                            )}
                                                         </td>
 
                                                         <td className="py-4 px-4">
@@ -902,9 +933,9 @@ const AdminDashboard: React.FC = () => {
                                                                 )}
                                                                 <button
                                                                     type="button"
-                                                                    disabled={updatingId === biz.id}
+                                                                    disabled={updatingId === biz.id || Boolean(paidLockLabel(biz))}
                                                                     onClick={() => extendTrialDays(biz, 14)}
-                                                                    className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl font-black text-[11px] cursor-pointer"
+                                                                    className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 disabled:opacity-40 text-amber-800 border border-amber-200 rounded-xl font-black text-[11px] cursor-pointer"
                                                                 >
                                                                     +14 ימי ניסיון
                                                                 </button>
@@ -924,9 +955,7 @@ const AdminDashboard: React.FC = () => {
                                                                     <button
                                                                         type="button"
                                                                         disabled={updatingId === biz.id}
-                                                                        onClick={() =>
-                                                                            handleUpdateSubscription(biz.id, { subscriptionStatus: 'SUSPENDED' })
-                                                                        }
+                                                                        onClick={() => requestSuspend(biz)}
                                                                         className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-xl font-black text-[11px] cursor-pointer"
                                                                     >
                                                                         השעה עסק
@@ -1013,7 +1042,16 @@ const AdminDashboard: React.FC = () => {
                                                     onChange={(e) => setQuotaEdits((prev) => ({ ...prev, [selectedSubBiz.id]: e.target.value }))}
                                                     className="w-20 px-2 py-1.5 border border-slate-200 rounded-lg font-black text-center"
                                                 />
-                                                <button type="button" disabled={updatingId === selectedSubBiz.id} onClick={() => handleUpdateSubscription(selectedSubBiz.id, { smsQuota: Number(quotaEdits[selectedSubBiz.id] ?? selectedSubBiz.smsQuota) })} className="px-2.5 py-1.5 bg-blue-50 text-blue-700 border border-blue-200 rounded-lg font-black text-[11px] cursor-pointer">עדכון מכסה</button>
+                                                <button type="button" disabled={updatingId === selectedSubBiz.id} onClick={() => {
+                                                    const nextQuota = Number(quotaEdits[selectedSubBiz.id] ?? selectedSubBiz.smsQuota);
+                                                    const floor = Number(selectedSubBiz.paidMonthlySmsQuota ?? 0);
+                                                    const lock = paidLockLabel(selectedSubBiz);
+                                                    if (lock && Number.isFinite(floor) && nextQuota < floor) {
+                                                        showToast(`מנוי משולם ומוגן עד ${lock}. לא ניתן להקטין את מכסת ה-SMS מתחת ל-${floor}.`);
+                                                        return;
+                                                    }
+                                                    handleUpdateSubscription(selectedSubBiz.id, { smsQuota: nextQuota });
+                                                }} className="px-2.5 py-1.5 bg-blue-50 text-blue-700 border border-blue-200 rounded-lg font-black text-[11px] cursor-pointer">עדכון מכסה</button>
                                                 <button type="button" disabled={updatingId === selectedSubBiz.id} onClick={() => handleUpdateSubscription(selectedSubBiz.id, { resetSmsCounter: true })} className="px-2.5 py-1.5 bg-slate-100 text-slate-700 rounded-lg font-black text-[11px] cursor-pointer">איפוס מונה</button>
                                             </div>
 
@@ -1044,6 +1082,12 @@ const AdminDashboard: React.FC = () => {
                                                                 ? '⛔ מושעה'
                                                                 : '⏳ תקופת ניסיון'}
                                                     </p>
+                                                    {paidLockLabel(selectedSubBiz) && (
+                                                        <p className="mt-2 text-[11px] font-black text-emerald-700">מנוי משולם ומוגן עד {paidLockLabel(selectedSubBiz)}</p>
+                                                    )}
+                                                    {selectedSubBiz.violationReason && (
+                                                        <p className="mt-2 text-[11px] font-bold text-red-700">הפרת תקנון: {selectedSubBiz.violationReason}</p>
+                                                    )}
                                                 </div>
                                                 <div className="bg-indigo-50/70 p-3.5 rounded-2xl border border-indigo-100">
                                                     <p className="text-[11px] font-bold text-indigo-600">זמן שנותר לתקופה</p>
@@ -1090,7 +1134,7 @@ const AdminDashboard: React.FC = () => {
                                                         <button
                                                             key={extraDays}
                                                             type="button"
-                                                            disabled={updatingId === selectedSubBiz.id}
+                                                            disabled={updatingId === selectedSubBiz.id || Boolean(paidLockLabel(selectedSubBiz))}
                                                             onClick={async () => {
                                                                 const baseTime =
                                                                     endDate && endDate.getTime() > Date.now()
@@ -1136,17 +1180,19 @@ const AdminDashboard: React.FC = () => {
                                 <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs">
                                     <p className="text-xs font-bold text-gray-400">הכנסה חודשית קבועה (MRR)</p>
                                     <p className="text-3xl font-black text-indigo-600 mt-2">
-                                        ₪{financialData.summary.totalMonthlyRevenue.toLocaleString()}
+                                        <span dir="ltr" className="inline-block">{formatIls(financialData.summary.totalMonthlyRevenue)}</span>
                                     </p>
                                     <p className="text-[11px] text-gray-500 mt-1">
-                                        מתוך {financialData.summary.activeSubscribersCount} מנויים פעילים משלמים
+                                        {financialData.summary.usesCollectedRevenue
+                                            ? 'תקבולי מנויים שנרשמו החודש'
+                                            : `מתוך ${financialData.summary.activeSubscribersCount} מנויים פעילים משלמים`}
                                     </p>
                                 </div>
 
                                 <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs">
                                     <p className="text-xs font-bold text-gray-400">עלות הודעות יוצאות החודש</p>
                                     <p className="text-3xl font-black text-red-500 mt-2">
-                                        -₪{financialData.summary.totalMonthlySmsCost.toLocaleString()}
+                                        <span dir="ltr" className="inline-block">{formatIls(-Number(financialData.summary.totalMonthlySmsCost || 0), 2)}</span>
                                     </p>
                                     <p className="text-[11px] text-gray-500 mt-1">
                                         לפי תעריף ₪{financialData.smsUnitCost} להודעת תזכורת
@@ -1156,7 +1202,7 @@ const AdminDashboard: React.FC = () => {
                                 <div className="bg-emerald-600 text-white p-6 rounded-3xl shadow-lg">
                                     <p className="text-xs font-bold text-emerald-100">רווח נקי חודשי (נטו)</p>
                                     <p className="text-3xl font-black mt-2">
-                                        ₪{financialData.summary.totalMonthlyNetProfit.toLocaleString()}
+                                        <span dir="ltr" className="inline-block">{formatIls(financialData.summary.totalMonthlyNetProfit)}</span>
                                     </p>
                                     <p className="text-[11px] text-emerald-100 mt-1">
                                         לאחר קיזוז מלא של עלויות הודעות יוצאות
@@ -1166,7 +1212,7 @@ const AdminDashboard: React.FC = () => {
                                 <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs">
                                     <p className="text-xs font-bold text-gray-400">תחזית הכנסה שנתית (ARR)</p>
                                     <p className="text-3xl font-black text-gray-900 mt-2">
-                                        ₪{(financialData.summary.totalMonthlyNetProfit * 12).toLocaleString()}
+                                        <span dir="ltr" className="inline-block">{formatIls(financialData.summary.totalMonthlyNetProfit * 12)}</span>
                                     </p>
                                     <p className="text-[11px] text-gray-500 mt-1">
                                         רווח נקי שנתי צפוי בקצב הפעילות הנוכחי
@@ -1228,35 +1274,35 @@ const AdminDashboard: React.FC = () => {
                                 </div>
 
                                 {(() => {
+                                    const history = financialData.monthlyHistory || [];
                                     const maxVal = Math.max(
-                                        100,
-                                        ...financialData.monthlyHistory.map((m: any) => Math.max(m.revenue, m.netProfit, 0))
+                                        1,
+                                        ...history.map((m: any) => Math.max(Number(m.revenue) || 0, Number(m.netProfit) || 0, Number(m.smsCost) || 0))
                                     );
+                                    const plot = 148;
                                     return (
-                                        <div className="overflow-x-auto">
-                                        <div className="grid grid-cols-6 gap-3 sm:gap-6 items-end h-52 pt-6 px-2 border-b border-gray-100 min-w-[520px]">
-                                            {financialData.monthlyHistory.map((m: any) => {
-                                                const revHeight = Math.max(4, Math.round((m.revenue / maxVal) * 100));
-                                                const netHeight = Math.max(4, Math.round((Math.max(0, m.netProfit) / maxVal) * 100));
+                                        <div className="overflow-x-auto pt-24">
+                                        <div className="grid grid-cols-6 gap-2 sm:gap-4 items-end px-1 border-b border-gray-100 min-w-[560px]">
+                                            {history.map((m: any) => {
+                                                const revenue = Number(m.revenue) || 0;
+                                                const net = Number(m.netProfit) || 0;
+                                                const sms = Number(m.smsCost) || 0;
+                                                const revPx = revenue > 0 ? Math.max(8, Math.round((revenue / maxVal) * plot)) : 0;
+                                                const netPx = net > 0 ? Math.max(8, Math.round((net / maxVal) * plot)) : 0;
                                                 return (
-                                                    <div key={m.monthKey} className="flex flex-col items-center h-full justify-end group">
-                                                        <div className="text-[10px] font-black text-gray-600 mb-1.5">
-                                                            ₪{m.netProfit.toLocaleString()}
+                                                    <div key={m.monthKey} className="relative flex flex-col items-center group">
+                                                        <div className="pointer-events-none absolute bottom-full mb-2 z-20 hidden w-44 rounded-2xl bg-slate-900 p-3 text-[11px] font-bold text-white shadow-xl group-hover:block">
+                                                            <p className="font-black mb-1">{m.monthLabel}</p>
+                                                            <p>הכנסות <span dir="ltr" className="inline-block">{formatIls(revenue, 2)}</span></p>
+                                                            <p>עלות SMS <span dir="ltr" className="inline-block">{formatIls(sms, 2)}</span></p>
+                                                            <p>רווח נקי <span dir="ltr" className="inline-block">{formatIls(net, 2)}</span></p>
                                                         </div>
-                                                        <div className="w-full flex items-end justify-center gap-1.5 h-36">
-                                                            <div
-                                                                style={{ height: `${revHeight}%` }}
-                                                                title={`הכנסות: ₪${m.revenue}`}
-                                                                className="w-4 sm:w-6 bg-indigo-500/85 hover:bg-indigo-600 rounded-t-lg transition-all"
-                                                            />
-                                                            <div
-                                                                style={{ height: `${netHeight}%` }}
-                                                                title={`רווח נקי: ₪${m.netProfit}`}
-                                                                className="w-4 sm:w-6 bg-emerald-500 hover:bg-emerald-600 rounded-t-lg transition-all"
-                                                            />
+                                                        <div className="flex h-[148px] w-full items-end justify-center gap-1.5">
+                                                            <div style={{ height: `${revPx}px` }} className="w-4 rounded-t-lg bg-indigo-500 sm:w-6" />
+                                                            <div style={{ height: `${netPx}px` }} className="w-4 rounded-t-lg bg-emerald-500 sm:w-6" />
                                                         </div>
-                                                        <span className="text-[11px] font-bold text-gray-500 mt-2 text-center truncate w-full">
-                                                            {m.monthLabel.split(' ')[0]}
+                                                        <span className="mt-2 w-full truncate text-center text-[11px] font-bold text-gray-500">
+                                                            {String(m.monthLabel || '').split(' ')[0]}
                                                         </span>
                                                     </div>
                                                 );
@@ -1308,19 +1354,19 @@ const AdminDashboard: React.FC = () => {
                                                         </span>
                                                     </td>
                                                     <td className="py-3.5 px-4 font-black text-indigo-600">
-                                                        ₪{item.revenue.toLocaleString()}
+                                                        <span dir="ltr" className="inline-block">{formatIls(item.revenue)}</span>
                                                     </td>
                                                     <td className="py-3.5 px-4 text-gray-700 font-bold">
                                                         {item.smsUsedThisMonth} הודעות
                                                     </td>
                                                     <td className="py-3.5 px-4 font-bold text-red-500">
-                                                        -₪{item.smsCost.toFixed(2)}
+                                                        <span dir="ltr" className="inline-block">{formatIls(-Number(item.smsCost || 0), 2)}</span>
                                                     </td>
                                                     <td
                                                         className={`py-3.5 px-4 font-black text-sm ${item.netProfit >= 0 ? 'text-emerald-600' : 'text-red-600'
                                                             }`}
                                                     >
-                                                        ₪{item.netProfit.toFixed(2)}
+                                                        <span dir="ltr" className="inline-block">{formatIls(Number(item.netProfit || 0), 2)}</span>
                                                     </td>
                                                 </tr>
                                             ))}
@@ -1351,13 +1397,13 @@ const AdminDashboard: React.FC = () => {
                                                     <td className="py-3.5 px-4 font-black text-gray-900">{m.monthLabel}</td>
                                                     <td className="py-3.5 px-4 font-bold text-gray-700">{m.activeCount} עסקים</td>
                                                     <td className="py-3.5 px-4 font-black text-indigo-600">
-                                                        ₪{m.revenue.toLocaleString()}
+                                                        <span dir="ltr" className="inline-block">{formatIls(Number(m.revenue || 0), 2)}</span>
                                                     </td>
                                                     <td className="py-3.5 px-4 font-bold text-red-500">
-                                                        -₪{m.smsCost.toFixed(2)}
+                                                        <span dir="ltr" className="inline-block">{formatIls(-Number(m.smsCost || 0), 2)}</span>
                                                     </td>
                                                     <td className="py-3.5 px-4 font-black text-emerald-600 text-sm">
-                                                        ₪{m.netProfit.toFixed(2)}
+                                                        <span dir="ltr" className="inline-block">{formatIls(Number(m.netProfit || 0), 2)}</span>
                                                     </td>
                                                 </tr>
                                             ))}
@@ -1369,6 +1415,39 @@ const AdminDashboard: React.FC = () => {
                     )}
                 </div>
             </div>
+            {violationBiz && (
+                <div className="fixed inset-0 z-[60] bg-slate-900/50 flex items-center justify-center p-4" dir="rtl" onClick={() => setViolationBiz(null)}>
+                    <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
+                        <h3 className="text-base font-black text-gray-900">השעיה בגלל הפרת תקנון</h3>
+                        <p className="text-xs text-gray-500">מנוי משולם ומוגן עד {paidLockLabel(violationBiz)}. ההשעיה נשמרת רק עם סיבה מפורשת.</p>
+                        <textarea
+                            value={violationReason}
+                            onChange={(e) => setViolationReason(e.target.value)}
+                            rows={4}
+                            placeholder="פרטו את הפרת התקנון"
+                            className="w-full px-3 py-2 border border-gray-200 rounded-2xl text-sm font-bold"
+                        />
+                        <div className="flex justify-end gap-2">
+                            <button type="button" onClick={() => setViolationBiz(null)} className="px-4 py-2 bg-gray-100 text-gray-700 text-xs font-black rounded-xl cursor-pointer">ביטול</button>
+                            <button
+                                type="button"
+                                disabled={violationReason.trim().length < 8}
+                                onClick={async () => {
+                                    const target = violationBiz;
+                                    setViolationBiz(null);
+                                    await handleUpdateSubscription(target.id, {
+                                        subscriptionStatus: 'SUSPENDED',
+                                        violationReason: violationReason.trim(),
+                                    });
+                                }}
+                                className="px-4 py-2 bg-red-600 disabled:bg-gray-300 text-white text-xs font-black rounded-xl cursor-pointer"
+                            >
+                                השעיית העסק
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };
