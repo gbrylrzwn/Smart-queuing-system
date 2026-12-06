@@ -38,6 +38,7 @@ model User {
   email            String?        @unique // כתובת אימייל ייחודית (לא יכולה לחזור על עצמה)
   password         String // סיסמה מוצפנת (תוצפן בשרת באמצעות bcrypt)
   phone            String         @unique // מספר טלפון
+  secondaryPhone   String? // טלפון שני / מספר תמיכה. אם הוגדר אצל מנהל המערכת, פניות וואטסאפ ומסרון יופנו אליו
   role             Role           @default(CLIENT) // תפקיד המשתמש, ברירת המחדל היא לקוח
   createdAt        DateTime       @default(now()) // חותמת זמן אוטומטית לרגע ההרשמה
   updatedAt        DateTime       @updatedAt // חותמת זמן המתעדכנת אוטומטית בכל שינוי
@@ -54,6 +55,7 @@ model User {
   clientPackages   ClientPackage[]
   waitlist         Waitlist[]
     staffProfile     Staff?         @relation("StaffUserAccount")
+  supportMessages  SupportMessage[] @relation("SupportMessageSender")
 
 
 }
@@ -111,8 +113,44 @@ model Business {
     servicePackages ServicePackage[]
 clientPackages  ClientPackage[]
   waitlist        Waitlist[]
+  supportThreads  SupportThread[]
 
 
+}
+
+enum SupportStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+}
+
+// שרשור פנייה של בעל עסק אל מנהל המערכת
+model SupportThread {
+  id         Int              @id @default(autoincrement())
+  businessId Int
+  business   Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  status     SupportStatus    @default(OPEN)
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+  messages   SupportMessage[]
+
+  @@index([businessId, updatedAt])
+  @@index([status])
+}
+
+model SupportMessage {
+  id          Int           @id @default(autoincrement())
+  threadId    Int
+  thread      SupportThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  senderId    Int
+  sender      User          @relation("SupportMessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  body        String
+  readByAdmin Boolean       @default(false)
+  readByOwner Boolean       @default(false)
+  createdAt   DateTime      @default(now())
+
+  @@index([threadId, createdAt])
+  @@index([readByAdmin])
 }
 
 model Staff {

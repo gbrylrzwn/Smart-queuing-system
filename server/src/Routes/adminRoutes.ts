@@ -11,6 +11,11 @@ router.put('/businesses/:id', authMiddleware, roleMiddleware(['SUPER_ADMIN']), A
 router.get('/businesses/:id/packages', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.getBusinessPackages);
 router.put('/packages/:id', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.updatePackageStatus);
 router.put('/support/read', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.markSupportRead);
+router.get('/support/unread-count', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.getSupportUnreadCount);
+router.get('/support/threads', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.listSupportThreads);
+router.post('/support/threads/:id/reply', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.replyToSupportThread);
+router.put('/support/threads/:id/status', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.updateSupportThreadStatus);
+router.put('/support/threads/:id/read', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.markSupportThreadRead);
 router.get('/financial-report', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.getFinancialReport);
 router.get('/settings', AdminController.getSystemSettings);
 

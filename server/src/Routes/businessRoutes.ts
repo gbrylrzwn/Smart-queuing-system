@@ -49,6 +49,13 @@ router.post(
 );
 
 router.get(
+  '/support-thread',
+  authMiddleware,
+  roleMiddleware(['BUSINESS_OWNER']),
+  BusinessController.getSupportThread
+);
+
+router.get(
   '/clearing-settings',
   authMiddleware,
   roleMiddleware(['BUSINESS_OWNER']),

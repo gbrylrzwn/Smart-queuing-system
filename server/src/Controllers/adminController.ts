@@ -1,6 +1,14 @@
 import { Request, Response, NextFunction } from 'express';
 import prisma from '../Config/db';
 import { syncTierPrices } from '../Services/paymentGatewayService';
+import { NotificationService } from '../Services/notificationService';
+import {
+  countAdminUnread,
+  listSupportThreads,
+  normalizeDefaultBusinessStatus,
+  resolvePlatformSupportContact,
+  type SupportStatusValue,
+} from '../Utils/supportDesk';
 
 const BUSINESS_CATEGORIES = ['HAIR_SALON', 'CLINIC', 'BEAUTY_SALON', 'SPA', 'FITNESS_STUDIO'];
 
@@ -36,7 +44,7 @@ export class AdminController {
       if (!AdminController.verifySuperAdmin(req, res)) return;
 
       const adminId = Number((req as any).user?.userId || (req as any).user?.id);
-      const [businesses, totalClients, totalAppointments, supportMessages] = await Promise.all([
+      const [businesses, totalClients, totalAppointments, totalStaff, supportMessages, supportUnread] = await Promise.all([
         prisma.business.findMany({
           include: {
             owner: { select: { id: true, name: true, email: true, phone: true } },
@@ -46,12 +54,14 @@ export class AdminController {
         }),
         prisma.user.count({ where: { role: 'CLIENT' } }),
         prisma.appointment.count(),
+        prisma.staff.count(),
         prisma.notification.findMany({
           where: { userId: adminId, type: 'SUPPORT' },
           orderBy: { createdAt: 'desc' },
           take: 15,
           select: { id: true, title: true, message: true, createdAt: true, isRead: true },
-        })
+        }),
+        countAdminUnread(),
       ]);
 
       const safeBusinesses = businesses.map(withoutClearingSecrets);
@@ -62,7 +72,9 @@ export class AdminController {
           trialBusinesses: safeBusinesses.filter(b => b.subscriptionStatus === 'TRIAL').length,
           suspendedBusinesses: safeBusinesses.filter(b => b.subscriptionStatus === 'SUSPENDED').length,
           totalClients,
-          totalAppointments
+          totalAppointments,
+          totalStaff,
+          supportUnread,
         },
         businesses: safeBusinesses,
         supportMessages
@@ -259,7 +271,14 @@ export class AdminController {
               data: { id: 1, supportPhone: '972500000000' },
             });
           }
-          res.status(200).json({ settings });
+          const contact = await resolvePlatformSupportContact();
+          res.status(200).json({
+            settings: {
+              ...settings,
+              supportPhone: contact.phone || settings.supportPhone,
+              supportEmail: contact.email || null,
+            },
+          });
         } catch (error) {
           next(error);
         }
@@ -274,93 +293,87 @@ export class AdminController {
           if (!AdminController.verifySuperAdmin(req, res)) return;
     
           const existing = await prisma.systemSettings.findUnique({ where: { id: 1 } });
-          let formattedPhone = existing?.supportPhone || '972500000000';
+          const data: Record<string, string | number | boolean> = {};
     
           if (req.body.supportPhone !== undefined) {
             const rawPhone = String(req.body.supportPhone || '').replace(/\D/g, '');
-            formattedPhone = rawPhone.startsWith('0') ? '972' + rawPhone.slice(1) : rawPhone;
-    
+            const formattedPhone = rawPhone.startsWith('0') ? '972' + rawPhone.slice(1) : rawPhone;
             if (!formattedPhone || formattedPhone.length < 9) {
               res.status(400).json({ error: 'יש להזין מספר טלפון תקין.' });
               return;
             }
+            data.supportPhone = formattedPhone;
           }
     
-          const maintenanceMode =
-            req.body.maintenanceMode !== undefined
-              ? Boolean(req.body.maintenanceMode)
-              : (existing?.maintenanceMode ?? false);
+          if (req.body.maintenanceMode !== undefined) {
+            data.maintenanceMode = Boolean(req.body.maintenanceMode);
+          }
     
-          const launchFreezeMode =
-            req.body.launchFreezeMode !== undefined
-              ? Boolean(req.body.launchFreezeMode)
-              : (existing?.launchFreezeMode ?? false);
+          if (req.body.launchFreezeMode !== undefined) {
+            data.launchFreezeMode = Boolean(req.body.launchFreezeMode);
+          }
     
-          const defaultBusinessStatus =
-            req.body.defaultBusinessStatus && ['TRIAL', 'SUSPENDED'].includes(req.body.defaultBusinessStatus)
-              ? String(req.body.defaultBusinessStatus)
-              : (existing?.defaultBusinessStatus ?? 'TRIAL');
+          if (req.body.defaultBusinessStatus !== undefined) {
+            const normalized = normalizeDefaultBusinessStatus(req.body.defaultBusinessStatus);
+            if (!normalized) {
+              res.status(400).json({ error: 'סטטוס ברירת מחדל לא חוקי. יש לבחור תקופת ניסיון או חסימה עד אישור.' });
+              return;
+            }
+            data.defaultBusinessStatus = normalized;
+          }
     
-          const defaultTrialDays =
-            req.body.defaultTrialDays !== undefined && Number(req.body.defaultTrialDays) >= 1
-              ? Number(req.body.defaultTrialDays)
-              : (existing?.defaultTrialDays ?? 14);
+          if (req.body.defaultTrialDays !== undefined) {
+            const days = Number(req.body.defaultTrialDays);
+            if (!Number.isFinite(days) || days < 1 || days > 365) {
+              res.status(400).json({ error: 'יש להזין מספר ימי ניסיון בין 1 ל-365.' });
+              return;
+            }
+            data.defaultTrialDays = Math.floor(days);
+          }
 
-          const readPrice = (value: unknown, fallback: number) => {
+          const readPrice = (value: unknown) => {
             const parsed = Number(value);
             if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100000) return null;
             return parsed;
           };
-          const ownGatewayMonthlyPrice =
-            req.body.ownGatewayMonthlyPrice !== undefined
-              ? readPrice(req.body.ownGatewayMonthlyPrice, existing?.ownGatewayMonthlyPrice ?? 99)
-              : (existing?.ownGatewayMonthlyPrice ?? 99);
-          const managedGatewayMonthlyPrice =
-            req.body.managedGatewayMonthlyPrice !== undefined
-              ? readPrice(req.body.managedGatewayMonthlyPrice, existing?.managedGatewayMonthlyPrice ?? 149)
-              : (existing?.managedGatewayMonthlyPrice ?? 149);
-          const waitingRoomAddonPrice =
-            req.body.waitingRoomAddonPrice !== undefined
-              ? readPrice(req.body.waitingRoomAddonPrice, existing?.waitingRoomAddonPrice ?? 49)
-              : (existing?.waitingRoomAddonPrice ?? 49);
-          const kioskAddonPrice =
-            req.body.kioskAddonPrice !== undefined
-              ? readPrice(req.body.kioskAddonPrice, existing?.kioskAddonPrice ?? 39)
-              : (existing?.kioskAddonPrice ?? 39);
-          if (
-            ownGatewayMonthlyPrice === null ||
-            managedGatewayMonthlyPrice === null ||
-            waitingRoomAddonPrice === null ||
-            kioskAddonPrice === null
-          ) {
-            res.status(400).json({ error: 'יש להזין תעריף חודשי תקין.' });
+          const priceFields = [
+            ['ownGatewayMonthlyPrice', existing?.ownGatewayMonthlyPrice ?? 99],
+            ['managedGatewayMonthlyPrice', existing?.managedGatewayMonthlyPrice ?? 149],
+            ['waitingRoomAddonPrice', existing?.waitingRoomAddonPrice ?? 49],
+            ['kioskAddonPrice', existing?.kioskAddonPrice ?? 39],
+          ] as const;
+          for (const [field] of priceFields) {
+            if (req.body[field] === undefined) continue;
+            const parsed = readPrice(req.body[field]);
+            if (parsed === null) {
+              res.status(400).json({ error: 'יש להזין תעריף חודשי תקין.' });
+              return;
+            }
+            data[field] = parsed;
+          }
+
+          if (Object.keys(data).length === 0) {
+            res.status(400).json({ error: 'לא נשלחו הגדרות לעדכון.' });
             return;
           }
+
+          const ownGatewayMonthlyPrice = Number(data.ownGatewayMonthlyPrice ?? existing?.ownGatewayMonthlyPrice ?? 99);
+          const managedGatewayMonthlyPrice = Number(data.managedGatewayMonthlyPrice ?? existing?.managedGatewayMonthlyPrice ?? 149);
     
           const settings = await prisma.systemSettings.upsert({
             where: { id: 1 },
-            update: {
-              supportPhone: formattedPhone,
-              maintenanceMode,
-              launchFreezeMode,
-              defaultBusinessStatus,
-              defaultTrialDays,
-              ownGatewayMonthlyPrice,
-              managedGatewayMonthlyPrice,
-              waitingRoomAddonPrice,
-              kioskAddonPrice,
-            },
+            update: data,
             create: {
               id: 1,
-              supportPhone: formattedPhone,
-              maintenanceMode,
-              launchFreezeMode,
-              defaultBusinessStatus,
-              defaultTrialDays,
+              supportPhone: String(data.supportPhone || existing?.supportPhone || '972500000000'),
+              maintenanceMode: Boolean(data.maintenanceMode ?? existing?.maintenanceMode ?? false),
+              launchFreezeMode: Boolean(data.launchFreezeMode ?? existing?.launchFreezeMode ?? false),
+              defaultBusinessStatus: String(data.defaultBusinessStatus || existing?.defaultBusinessStatus || 'TRIAL'),
+              defaultTrialDays: Number(data.defaultTrialDays ?? existing?.defaultTrialDays ?? 14),
               ownGatewayMonthlyPrice,
               managedGatewayMonthlyPrice,
-              waitingRoomAddonPrice,
-              kioskAddonPrice,
+              waitingRoomAddonPrice: Number(data.waitingRoomAddonPrice ?? existing?.waitingRoomAddonPrice ?? 49),
+              kioskAddonPrice: Number(data.kioskAddonPrice ?? existing?.kioskAddonPrice ?? 39),
             },
           });
 
@@ -368,10 +381,15 @@ export class AdminController {
           if (req.body.ownGatewayMonthlyPrice !== undefined || req.body.managedGatewayMonthlyPrice !== undefined) {
             syncedBusinesses = await syncTierPrices({ ownGatewayMonthlyPrice, managedGatewayMonthlyPrice });
           }
-    
+
+          const contact = await resolvePlatformSupportContact();
           res.status(200).json({
             message: 'הגדרות המערכת עודכנו בהצלחה.',
-            settings,
+            settings: {
+              ...settings,
+              supportPhone: contact.phone || settings.supportPhone,
+              supportEmail: contact.email || null,
+            },
             syncedBusinesses,
           });
         } catch (error) {
@@ -587,6 +605,129 @@ export class AdminController {
         data: { isRead: true },
       });
       res.status(200).json({ message: 'הפניות סומנו כנקראו.' });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async getSupportUnreadCount(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const unreadCount = await countAdminUnread();
+      res.status(200).json({ unreadCount });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async listSupportThreads(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const [threads, unreadCount] = await Promise.all([listSupportThreads(), countAdminUnread()]);
+      res.status(200).json({ threads, unreadCount });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async markSupportThreadRead(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const threadId = Number(req.params.id);
+      if (!threadId || Number.isNaN(threadId)) {
+        res.status(400).json({ error: 'מזהה פנייה לא תקין.' });
+        return;
+      }
+      await prisma.supportMessage.updateMany({
+        where: { threadId, readByAdmin: false },
+        data: { readByAdmin: true },
+      });
+      const unreadCount = await countAdminUnread();
+      res.status(200).json({ message: 'הפנייה סומנה כנקראה.', unreadCount });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async updateSupportThreadStatus(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const threadId = Number(req.params.id);
+      const status = String(req.body?.status || '').trim().toUpperCase();
+      if (!threadId || Number.isNaN(threadId)) {
+        res.status(400).json({ error: 'מזהה פנייה לא תקין.' });
+        return;
+      }
+      if (!['OPEN', 'IN_PROGRESS', 'RESOLVED'].includes(status)) {
+        res.status(400).json({ error: 'סטטוס פנייה לא חוקי.' });
+        return;
+      }
+      const updated = await prisma.supportThread.update({
+        where: { id: threadId },
+        data: { status: status as SupportStatusValue },
+      });
+      res.status(200).json({
+        message: 'סטטוס הפנייה עודכן.',
+        thread: { id: updated.id, status: updated.status, updatedAt: updated.updatedAt },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async replyToSupportThread(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const threadId = Number(req.params.id);
+      const adminId = Number((req as any).user?.userId || (req as any).user?.id);
+      const body = String(req.body?.message || '').trim();
+      if (!threadId || Number.isNaN(threadId) || !adminId) {
+        res.status(400).json({ error: 'מזהה פנייה לא תקין.' });
+        return;
+      }
+      if (body.length < 1 || body.length > 1000) {
+        res.status(400).json({ error: 'יש לכתוב תשובה עד 1000 תווים.' });
+        return;
+      }
+
+      const thread = await prisma.supportThread.findUnique({
+        where: { id: threadId },
+        include: { business: { select: { ownerId: true, name: true } } },
+      });
+      if (!thread) {
+        res.status(404).json({ error: 'הפנייה לא נמצאה.' });
+        return;
+      }
+
+      await prisma.supportMessage.create({
+        data: {
+          threadId,
+          senderId: adminId,
+          body,
+          readByAdmin: true,
+          readByOwner: false,
+        },
+      });
+
+      const nextStatus: SupportStatusValue = thread.status === 'RESOLVED' || thread.status === 'OPEN' ? 'IN_PROGRESS' : thread.status;
+      await prisma.supportThread.update({
+        where: { id: threadId },
+        data: { status: nextStatus },
+      });
+
+      if (thread.business?.ownerId) {
+        await NotificationService.notifyUser({
+          userId: thread.business.ownerId,
+          title: 'תשובה ממרכז התמיכה',
+          message: body,
+          type: 'SUPPORT',
+          skipExternal: true,
+        });
+      }
+
+      const threads = await listSupportThreads();
+      const updated = threads.find((item) => item.id === threadId) || null;
+      res.status(200).json({ message: 'התשובה נשלחה לבעל העסק.', thread: updated, unreadCount: await countAdminUnread() });
     } catch (error) {
       next(error);
     }

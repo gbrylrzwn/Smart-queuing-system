@@ -118,6 +118,7 @@ export const verifyOtp = async (req: Request, res: Response, next: NextFunction)
         name: user.name,
         email: user.email,
         phone: user.phone,
+        secondaryPhone: user.secondaryPhone || null,
         role: user.role,
         businessId: businessProfile ? businessProfile.id : null
       }
@@ -289,6 +290,7 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
         name: user.name,
         email: user.email,
         phone: user.phone,
+        secondaryPhone: user.secondaryPhone || null,
         role: user.role,
         businessId: businessProfile ? businessProfile.id : null
       }
@@ -591,10 +593,42 @@ export const deleteMyAccount = async (req: Request, res: Response, _next: NextFu
   }
 };
 
+export const getMe = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const userId = Number((req as any).user?.userId || (req as any).user?.id);
+    if (!userId || Number.isNaN(userId)) {
+      res.status(401).json({ error: 'משתמש לא מורשה במערכת.' });
+      return;
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        phone: true,
+        secondaryPhone: true,
+        role: true,
+        createdAt: true,
+      },
+    });
+    if (!user) {
+      res.status(404).json({ error: 'החשבון לא נמצא.' });
+      return;
+    }
+
+    res.status(200).json({ user });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const updateProfile = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const userId = Number((req as any).user?.userId || (req as any).user?.id);
     const { name, phone, email } = req.body;
+    const role = String((req as any).user?.role || '');
 
     if (!userId || isNaN(userId)) {
       res.status(401).json({ error: 'משתמש לא מורשה במערכת.' });
@@ -611,6 +645,20 @@ export const updateProfile = async (req: Request, res: Response, next: NextFunct
       dataToUpdate.email = email && String(email).trim() !== '' ? String(email).trim().toLowerCase() : null;
     }
 
+    if (role === 'SUPER_ADMIN' && Object.prototype.hasOwnProperty.call(req.body, 'secondaryPhone')) {
+      const trimmed = String(req.body.secondaryPhone || '').trim();
+      if (!trimmed) {
+        dataToUpdate.secondaryPhone = null;
+      } else {
+        const digits = trimmed.replace(/\D/g, '');
+        if (digits.length < 9 || digits.length > 15) {
+          res.status(400).json({ error: 'מספר הטלפון השני אינו תקין.' });
+          return;
+        }
+        dataToUpdate.secondaryPhone = trimmed.slice(0, 20);
+      }
+    }
+
     const updatedUser = await prisma.user.update({
       where: { id: userId },
       data: dataToUpdate,
@@ -619,9 +667,26 @@ export const updateProfile = async (req: Request, res: Response, next: NextFunct
         name: true,
         email: true,
         phone: true,
+        secondaryPhone: true,
         role: true
       }
     });
+
+    if (updatedUser.role === 'SUPER_ADMIN') {
+      try {
+        const { resolvePlatformSupportContact } = await import('../Utils/supportDesk');
+        const contact = await resolvePlatformSupportContact();
+        if (contact.phone) {
+          await prisma.systemSettings.upsert({
+            where: { id: 1 },
+            update: { supportPhone: contact.phone },
+            create: { id: 1, supportPhone: contact.phone },
+          });
+        }
+      } catch (syncError) {
+        console.error('support phone sync failed:', syncError);
+      }
+    }
 
     const jwtSecret = process.env.JWT_SECRET;
     if (!jwtSecret) {

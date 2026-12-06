@@ -7,6 +7,12 @@ import { CloudinaryService } from '../Services/cloudinaryService';
 import { NotificationService } from '../Services/notificationService';
 import { AvailabilityCache } from '../Services/availabilityCache';
 import { QueueService } from '../Services/queueService';
+import {
+  appendOwnerMessage,
+  loadBusinessConversation,
+  markOwnerSupportRead,
+  resolvePlatformSupportContact,
+} from '../Utils/supportDesk';
 
 export class BusinessController {
 
@@ -442,7 +448,8 @@ export class BusinessController {
       const coords = await BusinessController.geocodeAddress(address);
       const uploadedBusinessImage = await CloudinaryService.uploadImageIfNeeded(imageUrl, 'smart-queue/businesses');
       const sysSettings = await prisma.systemSettings.findUnique({ where: { id: 1 } });
-      const initialStatus = sysSettings?.defaultBusinessStatus || 'TRIAL';
+      const normalizedDefault = String(sysSettings?.defaultBusinessStatus || 'TRIAL').trim().toUpperCase();
+      const initialStatus = normalizedDefault === 'SUSPENDED' ? 'SUSPENDED' : 'TRIAL';
       const trialDays = sysSettings?.defaultTrialDays ?? 14;
       const trialEndsAt =
         initialStatus === 'TRIAL'
@@ -1492,7 +1499,7 @@ export class BusinessController {
 
       const admins = await prisma.user.findMany({
         where: { role: 'SUPER_ADMIN' },
-        select: { id: true, email: true, phone: true },
+        select: { id: true, email: true, phone: true, secondaryPhone: true },
       });
 
       const body = [
@@ -1505,6 +1512,9 @@ export class BusinessController {
         message,
       ].join('\n');
 
+      const conversation = await appendOwnerMessage(business.id, ownerId, message);
+      const contact = await resolvePlatformSupportContact();
+
       await Promise.all(
         admins.map((admin) =>
           NotificationService.notifyUser({
@@ -1513,12 +1523,52 @@ export class BusinessController {
             message: body,
             type: 'SUPPORT',
             email: admin.email,
-            phone: admin.phone,
+            phone: admin.secondaryPhone || admin.phone,
           })
         )
       );
 
-      res.status(200).json({ message: 'הפנייה נשלחה למנהל המערכת.' });
+      res.status(200).json({
+        message: 'הפנייה נשלחה למנהל המערכת.',
+        contact: { phone: contact.phone, email: contact.email, name: contact.name },
+        ...conversation,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * שרשור התמיכה של בעל העסק מול מנהל המערכת, כולל פרטי הקשר החיצוניים.
+   * GET /api/business/support-thread
+   */
+  public static async getSupportThread(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
+      if (!ownerId || isNaN(ownerId)) {
+        res.status(401).json({ error: 'יש להתחבר כדי לצפות בפניות.' });
+        return;
+      }
+
+      const business = await prisma.business.findFirst({
+        where: { ownerId },
+        select: { id: true },
+      });
+      if (!business) {
+        res.status(404).json({ error: 'לא נמצא עסק משויך לחשבון.' });
+        return;
+      }
+
+      await markOwnerSupportRead(business.id);
+      const [conversation, contact] = await Promise.all([
+        loadBusinessConversation(business.id),
+        resolvePlatformSupportContact(),
+      ]);
+
+      res.status(200).json({
+        contact: { phone: contact.phone, email: contact.email, name: contact.name },
+        ...conversation,
+      });
     } catch (error) {
       next(error);
     }

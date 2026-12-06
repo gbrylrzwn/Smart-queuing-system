@@ -1,23 +1,44 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
 import { showToast } from '../components/common/GlobalAlertModal';
 import OnboardingTour from '../components/common/OnboardingTour';
 
+const toInternationalPhone = (raw?: string | null) => {
+    const digits = String(raw || '').replace(/\D/g, '');
+    if (!digits) return '';
+    if (digits.startsWith('00')) return digits.slice(2);
+    if (digits.startsWith('0')) return `972${digits.slice(1)}`;
+    return digits;
+};
+
+const supportStatusLabel = (status?: string | null) => {
+    if (status === 'IN_PROGRESS') return 'בטיפול';
+    if (status === 'RESOLVED') return 'טופלה';
+    if (status === 'OPEN') return 'פתוחה';
+    return 'ללא סטטוס';
+};
+
 const AdminDashboard: React.FC = () => {
     const { user } = useAuth();
     const navigate = useNavigate();
 
 
-    const [activeTab, setActiveTab] = useState<'BUSINESSES' | 'FINANCIAL'>('BUSINESSES');
+    const [searchParams, setSearchParams] = useSearchParams();
+    const tabQuery = (searchParams.get('tab') || '').toLowerCase();
+    const activeTab: 'BUSINESSES' | 'FINANCIAL' | 'SUPPORT' =
+        tabQuery === 'financial' ? 'FINANCIAL' : tabQuery === 'support' ? 'SUPPORT' : 'BUSINESSES';
+    const setActiveTab = (tab: 'BUSINESSES' | 'FINANCIAL' | 'SUPPORT') => {
+        const next = tab === 'FINANCIAL' ? 'financial' : tab === 'SUPPORT' ? 'support' : 'businesses';
+        setSearchParams(next === 'businesses' ? {} : { tab: next }, { replace: true });
+    };
     const [stats, setStats] = useState<any>(null);
     const [businesses, setBusinesses] = useState<any[]>([]);
     const [financialData, setFinancialData] = useState<any>(null);
     const [feeEdits, setFeeEdits] = useState<{ [businessId: number]: string }>({});
     const [quotaEdits, setQuotaEdits] = useState<{ [businessId: number]: string }>({});
-    const [supportPhone, setSupportPhone] = useState<string>('');
     const [maintenanceMode, setMaintenanceMode] = useState<boolean>(false);
     const [launchFreezeMode, setLaunchFreezeMode] = useState<boolean>(false);
     const [defaultBusinessStatus, setDefaultBusinessStatus] = useState<'TRIAL' | 'SUSPENDED'>('TRIAL');
@@ -32,6 +53,11 @@ const AdminDashboard: React.FC = () => {
 
     const [loading, setLoading] = useState<boolean>(true);
     const [supportMessages, setSupportMessages] = useState<any[]>([]);
+    const [supportThreads, setSupportThreads] = useState<any[]>([]);
+    const [supportUnread, setSupportUnread] = useState<number>(0);
+    const [selectedThreadId, setSelectedThreadId] = useState<number | null>(null);
+    const [replyDraft, setReplyDraft] = useState<string>('');
+    const [replySending, setReplySending] = useState<boolean>(false);
     const [showReadSupport, setShowReadSupport] = useState<boolean>(false);
     const [updatingId, setUpdatingId] = useState<number | null>(null);
     const [bizPackages, setBizPackages] = useState<any[]>([]);
@@ -49,7 +75,9 @@ const AdminDashboard: React.FC = () => {
             setStats(overviewRes.data.stats);
             setBusinesses(bizList);
             setSupportMessages(overviewRes.data.supportMessages || []);
+            setSupportUnread(Number(overviewRes.data.stats?.supportUnread || 0));
             setFinancialData(financeRes.data);
+            loadSupportThreads().catch(() => undefined);
 
             const initialFees: { [id: number]: string } = {};
             bizList.forEach((b: any) => {
@@ -64,9 +92,6 @@ const AdminDashboard: React.FC = () => {
 
             const settingsRes = await axiosClient.get('/admin/settings');
             if (settingsRes.data?.settings) {
-                if (settingsRes.data.settings.supportPhone) {
-                    setSupportPhone(settingsRes.data.settings.supportPhone);
-                }
                 setMaintenanceMode(Boolean(settingsRes.data.settings.maintenanceMode));
                 setLaunchFreezeMode(Boolean(settingsRes.data.settings.launchFreezeMode));
                 if (settingsRes.data.settings.defaultBusinessStatus) {
@@ -98,6 +123,14 @@ const AdminDashboard: React.FC = () => {
         }
         fetchAllAdminData();
     }, [user?.id, user?.role]);
+
+    useEffect(() => {
+        if (user?.role !== 'SUPER_ADMIN' || activeTab !== 'SUPPORT') return;
+        const timer = window.setInterval(() => {
+            loadSupportThreads().catch(() => undefined);
+        }, 8000);
+        return () => window.clearInterval(timer);
+    }, [user?.role, activeTab]);
 
     const applyBusinessUpdate = (updated: any) => {
         setBusinesses((prev) => {
@@ -189,17 +222,64 @@ const AdminDashboard: React.FC = () => {
     };
 
     
-    const handleSaveSupportPhone = async () => {
-        try {
-            setSavingSettings(true);
-            await axiosClient.put('/admin/settings', { supportPhone });
-            showToast('מספר הוואטסאפ לתמיכה ושדרוג מנויים נשמר בהצלחה!');
-        } catch (err: any) {
-            showToast(err.response?.data?.error || 'נכשלנו בשמירת מספר הטלפון.');
-        } finally {
-            setSavingSettings(false);
+    const loadSupportThreads = async (preferId?: number) => {
+        const res = await axiosClient.get('/admin/support/threads');
+        const list = Array.isArray(res.data?.threads) ? res.data.threads : [];
+        setSupportThreads(list);
+        setSupportUnread(Number(res.data?.unreadCount || 0));
+        setSelectedThreadId((current) => {
+            const preferred = preferId || current;
+            if (preferred && list.some((item: any) => item.id === preferred)) return preferred;
+            return list[0]?.id ?? null;
+        });
+    };
+
+    const openSupportThread = async (id: number) => {
+        setSelectedThreadId(id);
+        const thread = supportThreads.find((item) => item.id === id);
+        if (thread?.unreadCount > 0) {
+            await axiosClient.put(`/admin/support/threads/${id}/read`);
+            await loadSupportThreads(id);
         }
     };
+
+    const sendSupportReply = async () => {
+        if (!selectedThreadId || replyDraft.trim().length < 1) {
+            showToast('כתבו תשובה לבעל העסק.');
+            return;
+        }
+        try {
+            setReplySending(true);
+            await axiosClient.post(`/admin/support/threads/${selectedThreadId}/reply`, { message: replyDraft.trim() });
+            setReplyDraft('');
+            await loadSupportThreads(selectedThreadId);
+            showToast('התשובה נשלחה לבעל העסק.');
+        } catch (err: any) {
+            showToast(err.response?.data?.error || 'שליחת התשובה נכשלה.');
+        } finally {
+            setReplySending(false);
+        }
+    };
+
+    const updateThreadStatus = async (id: number, status: string) => {
+        try {
+            await axiosClient.put(`/admin/support/threads/${id}/status`, { status });
+            await loadSupportThreads(id);
+            showToast('סטטוס הפנייה עודכן.');
+        } catch (err: any) {
+            showToast(err.response?.data?.error || 'עדכון הסטטוס נכשל.');
+        }
+    };
+
+    const extendTrialDays = async (biz: any, days: number) => {
+        const endRaw = biz.trialEndsAt ? new Date(biz.trialEndsAt) : null;
+        const base = endRaw && !Number.isNaN(endRaw.getTime()) && endRaw.getTime() > Date.now() ? endRaw.getTime() : Date.now();
+        await handleUpdateSubscription(biz.id, {
+            subscriptionStatus: 'TRIAL',
+            trialEndsAt: new Date(base + days * 24 * 60 * 60 * 1000).toISOString(),
+        });
+    };
+
     const handleToggleLaunchFreeze = async () => {
         try {
             setSavingSettings(true);
@@ -233,11 +313,24 @@ const AdminDashboard: React.FC = () => {
             const days = Math.max(1, Number(defaultTrialDays) || 14);
 
             if (policyTargetBizId === 'NEW_ONLY') {
-                await axiosClient.put('/admin/settings', {
+                const res = await axiosClient.put('/admin/settings', {
                     defaultBusinessStatus,
                     defaultTrialDays: days,
                 });
-                showToast('מדיניות ברירת המחדל לעסקים חדשים שנרשמים נשמרה בהצלחה!');
+                const savedStatus = String(res.data?.settings?.defaultBusinessStatus || '').trim().toUpperCase();
+                if (savedStatus !== 'TRIAL' && savedStatus !== 'SUSPENDED') {
+                    showToast('שמירת מדיניות ברירת המחדל נכשלה.');
+                    return;
+                }
+                setDefaultBusinessStatus(savedStatus);
+                if (res.data?.settings?.defaultTrialDays !== undefined) {
+                    setDefaultTrialDays(String(res.data.settings.defaultTrialDays));
+                }
+                showToast(
+                    savedStatus === 'SUSPENDED'
+                        ? 'ברירת המחדל נשמרה: עסקים חדשים ייווצרו במצב חסימה עד אישור ותשלום.'
+                        : 'מדיניות ברירת המחדל לעסקים חדשים שנרשמים נשמרה בהצלחה!'
+                );
             } else {
                 const targetId = Number(policyTargetBizId);
                 const trialEndsAt =
@@ -291,48 +384,67 @@ const AdminDashboard: React.FC = () => {
         );
     }
     return (
-        <div className="min-h-screen bg-gray-50" dir="rtl">
+        <div className="min-h-screen bg-gray-50 overflow-x-hidden" dir="rtl">
             <Navbar />
-            <div className="py-8 px-4 sm:px-6 lg:px-8">
-                <div className="max-w-7xl mx-auto space-y-6">
-                    <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-white p-6 rounded-3xl shadow-xs border border-gray-100">
-                        <div>
+            <div className="py-6 sm:py-8 px-3 sm:px-6 lg:px-8">
+                <div className="max-w-7xl w-full mx-auto min-w-0 space-y-5 sm:space-y-6">
+                    <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 bg-white p-4 sm:p-6 rounded-3xl shadow-xs border border-gray-100 min-w-0">
+                        <div className="min-w-0">
                             <span className="px-3 py-1 bg-indigo-50 text-indigo-700 text-xs font-black rounded-full">
                                 👑 מרכז שליטה ראשי (Super Admin)
                             </span>
-                            <h1 className="text-2xl font-black text-gray-900 mt-2">
+                            <h1 className="text-xl sm:text-2xl font-black text-gray-900 mt-2 break-words">
                                 {activeTab === 'BUSINESSES'
                                     ? 'ניהול עסקים, תמחור מנויים ומכסות SMS'
-                                    : 'דוח הכנסות ורווחיות פלטפורמה'}
+                                    : activeTab === 'SUPPORT'
+                                        ? 'מרכז פניות ותמיכה'
+                                        : 'דוח הכנסות ורווחיות פלטפורמה'}
                             </h1>
-                            <p className="text-xs text-gray-500 mt-1">
+                            <p className="text-xs text-gray-500 mt-1 break-words">
                                 {activeTab === 'BUSINESSES'
                                     ? 'בקרה מלאה על כל העסקים בפלטפורמה, התאמת תעריף מנוי אישי ומניעת חריגות הודעות.'
-                                    : 'מעקב הכנסות קבועות ממנויים פעילים, קיזוז עלויות הודעות יוצאות וחישוב רווח נקי לפי עסק וחודש.'}
+                                    : activeTab === 'SUPPORT'
+                                        ? 'צפייה בשרשורי פניות, מענה באפליקציה וקישור ישיר לוואטסאפ, מסרון ואימייל.'
+                                        : 'מעקב הכנסות קבועות ממנויים פעילים, קיזוז עלויות הודעות יוצאות וחישוב רווח נקי לפי עסק וחודש.'}
                             </p>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2">
-                            <div className="bg-gray-100 p-1 rounded-2xl flex items-center gap-1">
+                        <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto min-w-0">
+                            <div className="bg-gray-100 p-1 rounded-2xl flex flex-wrap items-center gap-1 max-w-full">
                                 <button
                                     type="button"
                                     onClick={() => setActiveTab('BUSINESSES')}
-                                    className={`px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${activeTab === 'BUSINESSES'
+                                    className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${activeTab === 'BUSINESSES'
                                         ? 'bg-white text-gray-900 shadow-xs'
                                         : 'text-gray-500 hover:text-gray-800'
                                         }`}
                                 >
-                                    🏢 ניהול עסקים ומנויים
+                                    ניהול עסקים ומנויים
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('SUPPORT')}
+                                    className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer inline-flex items-center gap-1.5 ${activeTab === 'SUPPORT'
+                                        ? 'bg-amber-500 text-white shadow-xs'
+                                        : 'text-gray-500 hover:text-gray-800'
+                                        }`}
+                                >
+                                    מרכז פניות ותמיכה
+                                    {supportUnread > 0 && (
+                                        <span className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-black flex items-center justify-center ${activeTab === 'SUPPORT' ? 'bg-white text-amber-700' : 'bg-red-500 text-white'}`}>
+                                            {supportUnread > 99 ? '99+' : supportUnread}
+                                        </span>
+                                    )}
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => setActiveTab('FINANCIAL')}
-                                    className={`px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${activeTab === 'FINANCIAL'
+                                    className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${activeTab === 'FINANCIAL'
                                         ? 'bg-indigo-600 text-white shadow-xs'
                                         : 'text-gray-500 hover:text-gray-800'
                                         }`}
                                 >
-                                    💰 דוח הכנסות ורווחיות
+                                    דוח הכנסות ורווחיות
                                 </button>
                             </div>
                             <button
@@ -353,79 +465,7 @@ const AdminDashboard: React.FC = () => {
                             </button>
                         </div>
                     </div>
-                    <div className="bg-white p-4 sm:px-6 rounded-2xl border border-gray-100 shadow-xs">
-                        <div className="flex items-center justify-between gap-3 mb-3">
-                            <p className="text-xs font-black text-gray-900">פניות מבעלי עסקים</p>
-                            <span className="text-[10px] font-black text-gray-400">{supportMessages.length}</span>
-                        </div>
-                        {supportMessages.length === 0 ? (
-                            <p className="text-xs text-gray-400">אין פניות חדשות.</p>
-                        ) : (
-                            <div className="space-y-2">
-                                <div className="flex items-center justify-between">
-                                    <button
-                                        type="button"
-                                        onClick={() => setShowReadSupport((current) => !current)}
-                                        className="text-[11px] font-black text-indigo-700 cursor-pointer"
-                                    >
-                                        {showReadSupport ? 'הסתר פניות שנקראו' : 'הצג גם פניות שנקראו'}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => markSupportRead(supportMessages.filter((item) => !item.isRead).map((item) => item.id))}
-                                        className="text-[11px] font-black text-gray-500 cursor-pointer"
-                                    >
-                                        סמן הכל כנקרא
-                                    </button>
-                                </div>
-                                <div className="space-y-2 max-h-64 overflow-y-auto">
-                                    {supportMessages
-                                        .filter((item) => showReadSupport || !item.isRead)
-                                        .map((item) => (
-                                            <div key={item.id} className={`rounded-2xl border p-3 text-right ${item.isRead ? 'bg-white border-gray-100' : 'bg-amber-50 border-amber-100'}`}>
-                                                <div className="flex items-start justify-between gap-2">
-                                                    <p className="text-xs font-black text-gray-900">{item.title}</p>
-                                                    {!item.isRead && (
-                                                        <button type="button" onClick={() => markSupportRead([item.id])} className="text-[10px] font-black text-indigo-700 cursor-pointer shrink-0">
-                                                            סמן כנקרא
-                                                        </button>
-                                                    )}
-                                                </div>
-                                                <p className="text-[11px] text-gray-600 mt-1 whitespace-pre-line leading-relaxed line-clamp-4">{item.message}</p>
-                                                <p className="text-[10px] text-gray-400 mt-1">{new Date(item.createdAt).toLocaleString('he-IL')}</p>
-                                            </div>
-                                        ))}
-                                </div>
-                            </div>
-                        )}
-                    </div>
-                    <div className="bg-white p-4 sm:px-6 rounded-2xl border border-gray-100 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                        <div>
-                            <p className="text-xs font-black text-gray-900">📞 מספר וואטסאפ לתמיכה ושדרוג מנויים</p>
-                            <p className="text-[11px] text-gray-500">
-                                מספר הוואטסאפ מוצג לבעלי עסקים כשצריך להסדיר מנוי. פניות מתוך עמוד המנוי מופיעות בתיבת הפניות.
-                            </p>
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <input
-                                type="text"
-                                dir="ltr"
-                                value={supportPhone}
-                                onChange={(e) => setSupportPhone(e.target.value)}
-                                placeholder="050-0000000"
-                                className="px-3 py-2 border border-gray-200 rounded-xl text-xs font-black text-gray-900 w-40 text-center focus:outline-none focus:border-indigo-500"
-                            />
-                            <button
-                                type="button"
-                                disabled={savingSettings}
-                                onClick={handleSaveSupportPhone}
-                                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl transition-all cursor-pointer"
-                            >
-                                {savingSettings ? 'שומר...' : 'שמור מספר'}
-                            </button>
-                        </div>
-                    </div>
-                    <div className={`p-4 sm:px-6 rounded-2xl border shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${maintenanceMode ? 'bg-red-50 border-red-200' : 'bg-white border-gray-100'}`}>
+                    <div className={`p-4 sm:px-6 rounded-2xl border shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-w-0 ${maintenanceMode ? 'bg-red-50 border-red-200' : 'bg-white border-gray-100'}`}>
                         <div>
                             <p className="text-xs font-black text-gray-900">
                                 {maintenanceMode ? '🚨 מצב תחזוקה פעיל — המערכת מוקפאת כעת למשתמשים' : '🛡️ מתג הקפאה ראשי (מצב תחזוקה)'}
@@ -524,10 +564,175 @@ const AdminDashboard: React.FC = () => {
                     </div>
 
 
+                    {activeTab === 'SUPPORT' && (() => {
+                        const selectedThread = supportThreads.find((item) => item.id === selectedThreadId) || null;
+                        const ownerPhone = toInternationalPhone(selectedThread?.business?.owner?.phone);
+                        const ownerEmail = selectedThread?.business?.owner?.email || '';
+                        const outbound = replyDraft.trim() || `שלום ${selectedThread?.business?.owner?.name || ''}, בנוגע לפנייה של "${selectedThread?.business?.name || ''}".`;
+                        return (
+                            <div className="space-y-4 min-w-0">
+                                <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,280px)_minmax(0,1fr)] gap-4 min-w-0">
+                                    <div className="bg-white rounded-3xl border border-gray-100 shadow-xs min-w-0 max-h-[70vh] overflow-y-auto">
+                                        <div className="p-4 border-b border-gray-100">
+                                            <p className="text-sm font-black text-gray-900">פניות עסקים</p>
+                                            <p className="text-[11px] text-gray-400 mt-1">{supportThreads.length} שרשורים • {supportUnread} שלא נקראו</p>
+                                        </div>
+                                        {supportThreads.length === 0 ? (
+                                            <p className="p-4 text-xs text-gray-400">אין פניות עדיין.</p>
+                                        ) : supportThreads.map((thread) => (
+                                            <button
+                                                key={thread.id}
+                                                type="button"
+                                                onClick={() => openSupportThread(thread.id)}
+                                                className={`w-full text-right px-4 py-3 border-b border-gray-50 cursor-pointer ${selectedThreadId === thread.id ? 'bg-amber-50' : 'hover:bg-gray-50'}`}
+                                            >
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <p className="text-xs font-black text-gray-900 truncate">{thread.business?.name}</p>
+                                                    {thread.unreadCount > 0 && (
+                                                        <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-black flex items-center justify-center shrink-0">{thread.unreadCount}</span>
+                                                    )}
+                                                </div>
+                                                <p className="text-[10px] font-bold text-amber-700 mt-1">{supportStatusLabel(thread.status)}</p>
+                                                <p className="text-[11px] text-gray-500 mt-1 line-clamp-2 break-words">{thread.messages?.[thread.messages.length - 1]?.body || 'אין הודעות'}</p>
+                                            </button>
+                                        ))}
+                                    </div>
+
+                                    <div className="bg-white rounded-3xl border border-gray-100 shadow-xs min-w-0 p-4 sm:p-5 flex flex-col gap-4">
+                                        {!selectedThread ? (
+                                            <p className="text-sm font-bold text-gray-400">בחרו פנייה כדי להשיב.</p>
+                                        ) : (
+                                            <>
+                                                <div className="flex flex-wrap items-start justify-between gap-3 min-w-0">
+                                                    <div className="min-w-0">
+                                                        <p className="text-base font-black text-gray-900 break-words">{selectedThread.business?.name}</p>
+                                                        <p className="text-[11px] text-gray-500 break-words">
+                                                            {selectedThread.business?.owner?.name} • {selectedThread.business?.owner?.phone || 'ללא טלפון'} • {ownerEmail || 'ללא אימייל'}
+                                                        </p>
+                                                    </div>
+                                                    <select
+                                                        value={selectedThread.status}
+                                                        onChange={(e) => updateThreadStatus(selectedThread.id, e.target.value)}
+                                                        className="px-3 py-2 border border-gray-200 rounded-xl text-xs font-black bg-white max-w-full"
+                                                    >
+                                                        <option value="OPEN">פתוחה</option>
+                                                        <option value="IN_PROGRESS">בטיפול</option>
+                                                        <option value="RESOLVED">טופלה</option>
+                                                    </select>
+                                                </div>
+
+                                                <div className="flex flex-wrap gap-2">
+                                                    {ownerPhone && (
+                                                        <a
+                                                            href={`https://wa.me/${ownerPhone}?text=${encodeURIComponent(outbound)}`}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="px-3 py-2 rounded-xl bg-emerald-600 text-white text-[11px] font-black"
+                                                        >
+                                                            וואטסאפ
+                                                        </a>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        onClick={async () => {
+                                                            if (!ownerPhone) {
+                                                                showToast('לבעל העסק אין מספר טלפון.');
+                                                                return;
+                                                            }
+                                                            const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+                                                            if (!mobile) {
+                                                                try {
+                                                                    await navigator.clipboard.writeText(`${ownerPhone}\n${outbound}`);
+                                                                    showToast('המספר וההודעה הועתקו ללוח. אפשר להדביק אותם במסרון.');
+                                                                } catch {
+                                                                    showToast(`מספר הטלפון: ${ownerPhone}`);
+                                                                }
+                                                                return;
+                                                            }
+                                                            try { await navigator.clipboard.writeText(outbound); } catch { /* המסרון ייפתח גם בלי העתקה */ }
+                                                            window.location.href = `sms:+${ownerPhone}?body=${encodeURIComponent(outbound)}`;
+                                                        }}
+                                                        className="px-3 py-2 rounded-xl bg-slate-900 text-white text-[11px] font-black cursor-pointer"
+                                                    >
+                                                        מסרון (SMS)
+                                                    </button>
+                                                    {ownerEmail && (
+                                                        <a
+                                                            href={`mailto:${ownerEmail}?subject=${encodeURIComponent(`תשובה לפנייה - ${selectedThread.business?.name || ''}`)}&body=${encodeURIComponent(outbound)}`}
+                                                            className="px-3 py-2 rounded-xl bg-sky-600 text-white text-[11px] font-black"
+                                                        >
+                                                            אימייל
+                                                        </a>
+                                                    )}
+                                                </div>
+
+                                                <div className="space-y-2 max-h-80 overflow-y-auto min-w-0">
+                                                    {(selectedThread.messages || []).map((item: any) => (
+                                                        <div key={item.id} className={`rounded-2xl px-3 py-2 text-xs min-w-0 ${item.fromAdmin ? 'bg-indigo-50 border border-indigo-100' : 'bg-amber-50 border border-amber-100'}`}>
+                                                            <p className="font-black text-gray-900">{item.fromAdmin ? 'מנהל המערכת' : item.senderName || 'בעל העסק'}</p>
+                                                            <p className="text-gray-700 mt-1 whitespace-pre-line break-words leading-relaxed">{item.body}</p>
+                                                            <p className="text-[10px] text-gray-400 mt-1">{new Date(item.createdAt).toLocaleString('he-IL')}</p>
+                                                        </div>
+                                                    ))}
+                                                </div>
+
+                                                <div className="space-y-2">
+                                                    <textarea
+                                                        value={replyDraft}
+                                                        onChange={(e) => setReplyDraft(e.target.value)}
+                                                        rows={3}
+                                                        maxLength={1000}
+                                                        placeholder="תשובה לבעל העסק בתוך האפליקציה"
+                                                        className="w-full px-3 py-2 border border-gray-200 rounded-2xl text-sm font-semibold text-gray-800 focus:outline-none focus:border-indigo-500"
+                                                    />
+                                                    <button
+                                                        type="button"
+                                                        disabled={replySending}
+                                                        onClick={sendSupportReply}
+                                                        className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 text-white text-xs font-black rounded-xl cursor-pointer"
+                                                    >
+                                                        {replySending ? 'שולח...' : 'שליחת תשובה באפליקציה'}
+                                                    </button>
+                                                </div>
+                                            </>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {supportMessages.length > 0 && (
+                                    <details className="bg-white rounded-3xl border border-gray-100 shadow-xs p-4 min-w-0">
+                                        <summary className="text-xs font-black text-gray-700 cursor-pointer">פניות ישנות מההתראות ({supportMessages.length})</summary>
+                                        <div className="mt-3 space-y-2">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <button type="button" onClick={() => setShowReadSupport((current) => !current)} className="text-[11px] font-black text-indigo-700 cursor-pointer">
+                                                    {showReadSupport ? 'הסתר פניות שנקראו' : 'הצג גם פניות שנקראו'}
+                                                </button>
+                                                <button type="button" onClick={() => markSupportRead(supportMessages.filter((item) => !item.isRead).map((item) => item.id))} className="text-[11px] font-black text-gray-500 cursor-pointer">
+                                                    סמן הכל כנקרא
+                                                </button>
+                                            </div>
+                                            {supportMessages.filter((item) => showReadSupport || !item.isRead).map((item) => (
+                                                <div key={item.id} className={`rounded-2xl border p-3 text-right ${item.isRead ? 'bg-white border-gray-100' : 'bg-amber-50 border-amber-100'}`}>
+                                                    <div className="flex items-start justify-between gap-2">
+                                                        <p className="text-xs font-black text-gray-900">{item.title}</p>
+                                                        {!item.isRead && (
+                                                            <button type="button" onClick={() => markSupportRead([item.id])} className="text-[10px] font-black text-indigo-700 cursor-pointer shrink-0">סמן כנקרא</button>
+                                                        )}
+                                                    </div>
+                                                    <p className="text-[11px] text-gray-600 mt-1 whitespace-pre-line leading-relaxed break-words">{item.message}</p>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </details>
+                                )}
+                            </div>
+                        );
+                    })()}
+
                     {activeTab === 'BUSINESSES' && (
                         <>
                             {stats && (
-                                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                                <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3 min-w-0">
                                     <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-xs text-right">
                                         <p className="text-[11px] font-bold text-gray-400">סה״כ עסקים</p>
                                         <p className="text-2xl font-black text-gray-900 mt-1">{stats.totalBusinesses}</p>
@@ -548,16 +753,20 @@ const AdminDashboard: React.FC = () => {
                                         <p className="text-[11px] font-bold text-gray-400">לקוחות רשומים</p>
                                         <p className="text-2xl font-black text-blue-600 mt-1">{stats.totalClients}</p>
                                     </div>
-                                    <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-xs text-right">
+                                    <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-xs text-right min-w-0">
                                         <p className="text-[11px] font-bold text-gray-400">סה״כ תורים</p>
                                         <p className="text-2xl font-black text-indigo-600 mt-1">{stats.totalAppointments}</p>
+                                    </div>
+                                    <div className="bg-violet-50/70 p-4 rounded-2xl border border-violet-100 text-right min-w-0">
+                                        <p className="text-[11px] font-bold text-violet-700">סה״כ אנשי צוות</p>
+                                        <p className="text-2xl font-black text-violet-900 mt-1">{stats.totalStaff ?? 0}</p>
                                     </div>
                                 </div>
                             )}
 
-                            <div className="bg-white rounded-3xl shadow-xs border border-gray-100 overflow-hidden">
-                                <div className="p-5 border-b border-gray-100 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-                                    <h2 className="text-base font-black text-gray-900">
+                            <div className="bg-white rounded-3xl shadow-xs border border-gray-100 overflow-hidden min-w-0 max-w-full">
+                                <div className="p-4 sm:p-5 border-b border-gray-100 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 min-w-0">
+                                    <h2 className="text-base font-black text-gray-900 break-words">
                                         רשימת עסקים ותמחור מנויים ({filteredBusinesses.length} מתוך {businesses.length})
                                     </h2>
 
@@ -567,10 +776,10 @@ const AdminDashboard: React.FC = () => {
                                             value={searchTerm}
                                             onChange={(e) => setSearchTerm(e.target.value)}
                                             placeholder="🔍 חיפוש עסק, בעל עסק או טלפון..."
-                                            className="px-3.5 py-2 border border-gray-200 rounded-xl text-xs font-bold text-gray-800 w-60 focus:outline-none focus:border-indigo-500"
+                                            className="px-3.5 py-2 border border-gray-200 rounded-xl text-xs font-bold text-gray-800 w-full sm:w-60 max-w-full focus:outline-none focus:border-indigo-500"
                                         />
 
-                                        <div className="bg-gray-100 p-1 rounded-xl flex items-center gap-1 text-[11px] font-black">
+                                        <div className="bg-gray-100 p-1 rounded-xl flex flex-wrap items-center gap-1 text-[11px] font-black max-w-full">
                                             {[
                                                 { key: 'ALL', label: 'הכל' },
                                                 { key: 'ACTIVE', label: 'פעילים' },
@@ -594,8 +803,8 @@ const AdminDashboard: React.FC = () => {
                                 </div>
 
 
-                                <div className="overflow-x-auto">
-                                    <table className="w-full text-right text-xs">
+                                <div className="w-full max-w-full overflow-x-auto">
+                                    <table className="w-full min-w-[920px] text-right text-xs">
                                         <thead className="bg-gray-50 text-gray-500 font-black border-b">
                                             <tr>
                                                 <th className="py-3.5 px-4">שם העסק</th>
@@ -613,11 +822,22 @@ const AdminDashboard: React.FC = () => {
 
                                                 return (
                                                     <tr key={biz.id} className="hover:bg-gray-50/70 transition-colors">
-                                                        <td className="py-4 px-4">
+                                                        <td className="py-4 px-4 align-top">
                                                             <p className="font-black text-gray-900 text-sm">{biz.name}</p>
                                                             <p className="text-[11px] text-gray-400">
                                                                 {biz.category} • {biz.address || biz.city}
                                                             </p>
+                                                            <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                                                                {biz.hasWaitingRoomAddon && (
+                                                                    <span className="px-1.5 py-0.5 rounded-md bg-sky-50 text-sky-700 border border-sky-100 text-[10px] font-black">אולם המתנה</span>
+                                                                )}
+                                                                {biz.hasKioskAddon && (
+                                                                    <span className="px-1.5 py-0.5 rounded-md bg-violet-50 text-violet-700 border border-violet-100 text-[10px] font-black">קיוסק</span>
+                                                                )}
+                                                                <span className="px-1.5 py-0.5 rounded-md bg-slate-50 text-slate-600 border border-slate-100 text-[10px] font-black">
+                                                                    SMS נותרו {Math.max(0, Number(biz.smsQuota || 0) - Number(biz.smsUsedThisMonth || 0))}
+                                                                </span>
+                                                            </div>
                                                         </td>
                                                         <td className="py-4 px-4">
                                                             <p className="font-bold text-gray-800">{biz.owner?.name}</p>
@@ -661,14 +881,32 @@ const AdminDashboard: React.FC = () => {
                                                             </div>
                                                         </td>
 
-                                                        <td className="py-4 px-4">
-                                                            <div className="flex items-center gap-2">
+                                                        <td className="py-4 px-4 align-top">
+                                                            <div className="flex flex-wrap items-center gap-1.5 max-w-[320px]">
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => openBusinessDetails(biz)}
                                                                     className="px-3 py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl font-black text-[11px] cursor-pointer"
                                                                 >
                                                                     פרטי עסק
+                                                                </button>
+                                                                {toInternationalPhone(biz.owner?.phone) && (
+                                                                    <a
+                                                                        href={`https://wa.me/${toInternationalPhone(biz.owner?.phone)}`}
+                                                                        target="_blank"
+                                                                        rel="noopener noreferrer"
+                                                                        className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl font-black text-[11px]"
+                                                                    >
+                                                                        וואטסאפ
+                                                                    </a>
+                                                                )}
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={updatingId === biz.id}
+                                                                    onClick={() => extendTrialDays(biz, 14)}
+                                                                    className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl font-black text-[11px] cursor-pointer"
+                                                                >
+                                                                    +14 ימי ניסיון
                                                                 </button>
                                                                 {!isActive && (
                                                                     <button
@@ -995,7 +1233,8 @@ const AdminDashboard: React.FC = () => {
                                         ...financialData.monthlyHistory.map((m: any) => Math.max(m.revenue, m.netProfit, 0))
                                     );
                                     return (
-                                        <div className="grid grid-cols-6 gap-3 sm:gap-6 items-end h-52 pt-6 px-2 border-b border-gray-100">
+                                        <div className="overflow-x-auto">
+                                        <div className="grid grid-cols-6 gap-3 sm:gap-6 items-end h-52 pt-6 px-2 border-b border-gray-100 min-w-[520px]">
                                             {financialData.monthlyHistory.map((m: any) => {
                                                 const revHeight = Math.max(4, Math.round((m.revenue / maxVal) * 100));
                                                 const netHeight = Math.max(4, Math.round((Math.max(0, m.netProfit) / maxVal) * 100));
@@ -1023,6 +1262,7 @@ const AdminDashboard: React.FC = () => {
                                                 );
                                             })}
                                         </div>
+                                        </div>
                                     );
                                 })()}
                             </div>
@@ -1033,8 +1273,8 @@ const AdminDashboard: React.FC = () => {
                                         רווחיות חודשית לפי עסק (הכנסת מנוי מול עלות הודעות)
                                     </h2>
                                 </div>
-                                <div className="overflow-x-auto">
-                                    <table className="w-full text-right text-xs">
+                                <div className="w-full max-w-full overflow-x-auto">
+                                    <table className="w-full min-w-[760px] text-right text-xs">
                                         <thead className="bg-gray-50 text-gray-500 font-black border-b">
                                             <tr>
                                                 <th className="py-3.5 px-4">שם העסק</th>
@@ -1094,8 +1334,8 @@ const AdminDashboard: React.FC = () => {
                                         סיכום הכנסות ורווח נקי לפי חודש (6 חודשים אחרונים)
                                     </h2>
                                 </div>
-                                <div className="overflow-x-auto">
-                                    <table className="w-full text-right text-xs">
+                                <div className="w-full max-w-full overflow-x-auto">
+                                    <table className="w-full min-w-[640px] text-right text-xs">
                                         <thead className="bg-gray-50 text-gray-500 font-black border-b">
                                             <tr>
                                                 <th className="py-3.5 px-4">חודש</th>

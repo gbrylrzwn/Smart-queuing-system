@@ -17,6 +17,7 @@ const UserProfile: React.FC = () => {
 
   const [name, setName] = useState<string>('');
   const [phone, setPhone] = useState<string>('');
+  const [secondaryPhone, setSecondaryPhone] = useState<string>('');
   const [email, setEmail] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
   
@@ -61,9 +62,25 @@ const UserProfile: React.FC = () => {
     if (user) {
       setName(user.name || '');
       setPhone(user.phone || '');
+      setSecondaryPhone(user.secondaryPhone || '');
       setEmail(user.email || '');
     }
   }, [user]);
+
+  useEffect(() => {
+    if (user?.role !== 'SUPER_ADMIN') return;
+    let active = true;
+    axiosClient
+      .get('/auth/me')
+      .then((res) => {
+        if (!active) return;
+        setSecondaryPhone(res.data?.user?.secondaryPhone || '');
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [user?.id, user?.role]);
 
   useEffect(() => {
     if (user?.role !== 'BUSINESS_OWNER') return;
@@ -112,9 +129,11 @@ const UserProfile: React.FC = () => {
     setLoading(true);
 
     try {
-      const response = await axiosClient.put('/auth/update-profile', { name, phone });
-      if (response.data.user) {
-        updateUser(response.data.user, response.data.token);
+      const payload: { name: string; phone: string; secondaryPhone?: string } = { name, phone };
+      if (user?.role === 'SUPER_ADMIN') payload.secondaryPhone = secondaryPhone.trim();
+      const response = await axiosClient.put('/auth/update-profile', payload);
+      if (response.data.user && user) {
+        updateUser({ ...user, ...response.data.user }, response.data.token);
       }
       setShowSuccessModal(true);
     } catch (err: any) {
@@ -303,6 +322,23 @@ const UserProfile: React.FC = () => {
                 required
               />
             </div>
+
+            {user?.role === 'SUPER_ADMIN' && (
+              <div className="text-right">
+                <label className="block text-xs font-bold text-gray-500 mb-1.5 text-right">טלפון שני / מספר תמיכה</label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  value={secondaryPhone}
+                  onChange={(e) => setSecondaryPhone(e.target.value)}
+                  placeholder="050-0000000"
+                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-semibold text-gray-800 text-left bg-gray-50/50"
+                />
+                <p className="text-[11px] text-gray-400 font-bold mt-1.5 leading-relaxed">
+                  פניות וואטסאפ ומסרון מבעלי עסקים יופנו למספר הזה. אם השדה ריק, ישמש הטלפון הראשי.
+                </p>
+              </div>
+            )}
 
             <div className="text-right opacity-60">
               <label className="block text-xs font-bold text-gray-500 mb-1.5 text-right">כתובת אימייל (לא ניתן לשינוי)</label>

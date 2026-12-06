@@ -23,6 +23,7 @@ export interface User {
   name: string;
   email: string;
   phone: string;
+  secondaryPhone?: string | null;
   role: UserRole;
   createdAt: string;
   updatedAt: string;

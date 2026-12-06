@@ -5,6 +5,7 @@ import {
   login,
   deleteMyAccount,
   requestAccountDeletionOtp,
+  getMe,
   updateProfile,
   updatePassword,
   sendOtp,
@@ -26,6 +27,7 @@ router.post('/verify-otp', verifyOtp);
 router.post('/forgot-password', requestPasswordReset);
 router.post('/reset-password', confirmPasswordReset);
 
+router.get('/me', authMiddleware, getMe);
 router.post('/request-account-deletion-otp', authMiddleware, requestAccountDeletionOtp);
 router.delete('/delete-my-account', authMiddleware, deleteMyAccount);
 router.put('/update-profile', authMiddleware, updateProfile);

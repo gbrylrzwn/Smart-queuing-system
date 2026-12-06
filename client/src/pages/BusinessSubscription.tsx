@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import Navbar from '../components/layout/Navbar';
@@ -15,6 +15,10 @@ const BusinessSubscription: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
+  const [supportContact, setSupportContact] = useState<{ phone: string; email: string; name: string } | null>(null);
+  const [supportMessages, setSupportMessages] = useState<any[]>([]);
+  const [supportStatus, setSupportStatus] = useState<string | null>(null);
+  const threadEndRef = useRef<HTMLDivElement | null>(null);
   const [savingClearing, setSavingClearing] = useState(false);
   const [addonSaving, setAddonSaving] = useState<string | null>(null);
   const [addonPrices, setAddonPrices] = useState({ waitingRoomAddonPrice: 49, kioskAddonPrice: 39 });
@@ -52,6 +56,35 @@ const BusinessSubscription: React.FC = () => {
       .catch(() => setBusiness(null))
       .finally(() => setLoading(false));
   }, []);
+
+  const applySupportPayload = (data: any) => {
+    if (!data) return;
+    if (data.contact) setSupportContact(data.contact);
+    if (Array.isArray(data.messages)) setSupportMessages(data.messages);
+    setSupportStatus(data.status || null);
+  };
+
+  useEffect(() => {
+    let active = true;
+    const loadThread = () => {
+      axiosClient
+        .get('/business/support-thread')
+        .then((res) => {
+          if (active) applySupportPayload(res.data);
+        })
+        .catch(() => undefined);
+    };
+    loadThread();
+    const timer = window.setInterval(loadThread, 8000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    threadEndRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [supportMessages.length]);
 
   const quota = Number(business?.smsQuota || 0);
   const sent = Number(business?.smsUsedThisMonth || 0);
@@ -134,7 +167,8 @@ const BusinessSubscription: React.FC = () => {
     }
     try {
       setSending(true);
-      await axiosClient.post('/business/contact-admin', { message: message.trim() });
+      const res = await axiosClient.post('/business/contact-admin', { message: message.trim() });
+      applySupportPayload(res.data);
       setMessage('');
       showToast('הפנייה נשלחה למנהל המערכת.');
     } catch (err: any) {
@@ -321,15 +355,101 @@ const BusinessSubscription: React.FC = () => {
               </form>
             </section>
 
-            <section className="bg-white rounded-3xl border border-gray-100 shadow-sm p-6">
-              <h2 className="text-base font-black text-gray-900">פנייה למנהל המערכת</h2>
-              <p className="text-xs text-gray-500 mt-1 mb-4">ההודעה נשלחת ישירות למנהל המערכת, כולל סטטוס המנוי ומכסת התזכורות.</p>
+            <section className="bg-white rounded-3xl border border-gray-100 shadow-sm p-4 sm:p-6 space-y-4 min-w-0">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-base font-black text-gray-900">יצירת קשר עם מנהל המערכת</h2>
+                  <p className="text-xs text-gray-500 mt-1">ארבעה ערוצים. ההתכתבות באפליקציה נשמרת כשרשור, כולל תשובות המנהל.</p>
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-black shrink-0">
+                  {supportStatus === 'RESOLVED' ? 'טופלה' : supportStatus === 'IN_PROGRESS' ? 'בטיפול' : supportStatus === 'OPEN' ? 'פתוחה' : 'אין פנייה פתוחה'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => document.getElementById('in-app-support')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                  className="min-w-0 px-3 py-3 rounded-2xl bg-indigo-600 text-white text-xs font-black cursor-pointer"
+                >
+                  התכתבות באפליקציה
+                </button>
+                <a
+                  href={supportContact?.phone ? `https://wa.me/${supportContact.phone}?text=${encodeURIComponent(message.trim() || `שלום, אני פונה בנוגע לעסק "${business.name}".`)}` : undefined}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(event) => {
+                    if (!supportContact?.phone) {
+                      event.preventDefault();
+                      showToast('לא הוגדר מספר תמיכה.');
+                    }
+                  }}
+                  className="min-w-0 px-3 py-3 rounded-2xl bg-emerald-600 text-white text-xs font-black text-center"
+                >
+                  וואטסאפ
+                </a>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!supportContact?.phone) {
+                      showToast('לא הוגדר מספר תמיכה.');
+                      return;
+                    }
+                    const body = message.trim() || `שלום, אני פונה בנוגע לעסק "${business.name}".`;
+                    const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+                    if (!mobile) {
+                      try {
+                        await navigator.clipboard.writeText(`${supportContact.phone}\n${body}`);
+                        showToast('המספר וההודעה הועתקו ללוח. אפשר להדביק אותם במסרון.');
+                      } catch {
+                        showToast(`מספר התמיכה: ${supportContact.phone}`);
+                      }
+                      return;
+                    }
+                    try {
+                      await navigator.clipboard.writeText(body);
+                    } catch {
+                      /* המסרון ייפתח גם בלי העתקה */
+                    }
+                    window.location.href = `sms:+${supportContact.phone}?body=${encodeURIComponent(body)}`;
+                  }}
+                  className="min-w-0 px-3 py-3 rounded-2xl bg-slate-900 text-white text-xs font-black cursor-pointer"
+                >
+                  מסרון (SMS)
+                </button>
+                <a
+                  href={supportContact?.email ? `mailto:${supportContact.email}?subject=${encodeURIComponent(`פנייה לתמיכה - ${business.name}`)}&body=${encodeURIComponent(message.trim() || `שלום, אני פונה בנוגע לעסק "${business.name}".`)}` : undefined}
+                  onClick={(event) => {
+                    if (!supportContact?.email) {
+                      event.preventDefault();
+                      showToast('למנהל המערכת אין כתובת אימייל.');
+                    }
+                  }}
+                  className="min-w-0 px-3 py-3 rounded-2xl bg-sky-600 text-white text-xs font-black text-center"
+                >
+                  אימייל
+                </a>
+              </div>
+
+              <div id="in-app-support" className="rounded-2xl border border-gray-100 bg-gray-50/70 p-3 space-y-2 max-h-80 overflow-y-auto min-w-0">
+                {supportMessages.length === 0 ? (
+                  <p className="text-xs text-gray-400 font-bold text-center py-6">עדיין אין הודעות. כתבו כאן ותראו את תשובת המנהל באותו שרשור.</p>
+                ) : supportMessages.map((item) => (
+                  <div key={item.id} className={`rounded-2xl px-3 py-2 text-xs min-w-0 ${item.fromAdmin ? 'bg-indigo-50 border border-indigo-100' : 'bg-white border border-gray-100'}`}>
+                    <p className="font-black text-gray-900">{item.fromAdmin ? 'מנהל המערכת' : 'אתם'}</p>
+                    <p className="text-gray-700 mt-1 whitespace-pre-line break-words leading-relaxed">{item.body}</p>
+                    <p className="text-[10px] text-gray-400 mt-1">{new Date(item.createdAt).toLocaleString('he-IL')}</p>
+                  </div>
+                ))}
+                <div ref={threadEndRef} />
+              </div>
+
               <form onSubmit={sendToAdmin} className="space-y-3">
                 <textarea
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
                   maxLength={1000}
-                  rows={5}
+                  rows={4}
                   placeholder="לדוגמה: אשמח להפעיל מנוי חודשי או להרחיב את מכסת התזכורות."
                   className="w-full px-4 py-3 border border-gray-200 rounded-2xl text-sm font-semibold text-gray-800 bg-gray-50 focus:outline-none focus:border-blue-500"
                 />
@@ -338,7 +458,7 @@ const BusinessSubscription: React.FC = () => {
                   disabled={sending}
                   className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 text-white text-xs font-black rounded-xl cursor-pointer"
                 >
-                  {sending ? 'שולח...' : 'שליחת פנייה'}
+                  {sending ? 'שולח...' : 'שליחת הודעה'}
                 </button>
               </form>
             </section>
