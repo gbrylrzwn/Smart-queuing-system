@@ -113,7 +113,8 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, enforceCl
     return <Navigate to={user.role === 'STAFF' ? '/staff-dashboard' : '/'} replace />;
   }
 
-  const onSubscriptionPage = location.pathname.replace(/\/+$/, '') === '/business-subscription';
+  const billingPath = location.pathname.replace(/\/+$/, '');
+  const onSubscriptionPage = billingPath === '/business-subscription' || billingPath === '/business-checkout';
 
   if (user.role === 'STAFF' && staffSuspended) {
     return (

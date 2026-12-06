@@ -40,18 +40,9 @@ const BusinessSubscription: React.FC = () => {
   const [searchParams] = useSearchParams();
   const [business, setBusiness] = useState<any>(null);
   const [billingConfig, setBillingConfig] = useState<any>(null);
-  const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
-  const [payMethod, setPayMethod] = useState<'CREDIT' | 'BANK_TRANSFER' | 'BIT_PAYBOX' | ''>('');
   const [smsBundle, setSmsBundle] = useState<'NONE' | 'SMS_100' | 'SMS_500'>('NONE');
   const [payWaiting, setPayWaiting] = useState(false);
   const [payKiosk, setPayKiosk] = useState(false);
-  const [payerName, setPayerName] = useState('');
-  const [payerBusinessId, setPayerBusinessId] = useState('');
-  const [transferDate, setTransferDate] = useState('');
-  const [transferredAmount, setTransferredAmount] = useState('');
-  const [referenceNumber, setReferenceNumber] = useState('');
-  const [senderPhone, setSenderPhone] = useState('');
-  const [proofData, setProofData] = useState('');
   const [paying, setPaying] = useState(false);
   const [paymentState, setPaymentState] = useState<any>(null);
   const [receipt, setReceipt] = useState<any>(null);
@@ -145,7 +136,6 @@ const BusinessSubscription: React.FC = () => {
       setPaymentState(res.data?.payment || null);
       setReceipt(res.data?.receipt || null);
       if (res.data?.business) setBusiness((current: any) => (current ? { ...current, ...res.data.business } : res.data.business));
-      setWizardStep(3);
       if (res.data?.message) showToast(res.data.message);
     }).catch((err) => {
       if (active) showToast(err.response?.data?.error || 'לא הצלחנו לאמת את התשלום.');
@@ -156,7 +146,7 @@ const BusinessSubscription: React.FC = () => {
   }, [searchParams]);
 
   useEffect(() => {
-    if (wizardStep !== 3 || !paymentState?.id) return;
+    if (!paymentState?.id) return;
     if (paymentState.status !== 'PENDING_APPROVAL' && paymentState.status !== 'PENDING') return;
     const timer = window.setInterval(() => {
       axiosClient.get('/business/subscription-billing').then((res) => {
@@ -174,7 +164,7 @@ const BusinessSubscription: React.FC = () => {
       }).catch(() => undefined);
     }, 8000);
     return () => window.clearInterval(timer);
-  }, [wizardStep, paymentState?.id, paymentState?.status]);
+  }, [paymentState?.id, paymentState?.status]);
 
   const quota = Number(business?.smsQuota || 0);
   const sent = Number(business?.smsUsedThisMonth || 0);
@@ -203,33 +193,39 @@ const BusinessSubscription: React.FC = () => {
   const baseDue = cycleLocked ? 0 : baseRate;
   const smsDue = smsBundle === 'SMS_100' ? sms100Price : smsBundle === 'SMS_500' ? sms500Price : 0;
   const dueTotal = Number((baseDue + waitingDue + kioskDue + smsDue).toFixed(2));
-  const receiving = billingConfig?.receiving || {};
+  const scheduleWaiting = cycleLocked && Boolean(business?.paidWaitingRoomAddon) && !payWaiting;
+  const scheduleKiosk = cycleLocked && Boolean(business?.paidKioskAddon) && !payKiosk;
+  const canScheduleRemoval = dueTotal <= 0 && (scheduleWaiting || scheduleKiosk);
 
-  const copyValue = async (value: string, label: string) => {
-    if (!value) {
-      showToast('הפרט עדיין לא הוגדר.');
+  const goToCheckout = () => {
+    if (dueTotal <= 0) {
+      showToast('אין סכום לתשלום במחזור הנוכחי.');
       return;
     }
-    try {
-      await navigator.clipboard.writeText(value);
-      showToast(`${label} הועתק.`);
-    } catch {
-      showToast(value);
-    }
+    const params = new URLSearchParams({
+      waiting: payWaiting ? '1' : '0',
+      kiosk: payKiosk ? '1' : '0',
+      sms: smsBundle,
+    });
+    navigate(`/business-checkout?${params.toString()}`);
   };
 
-  const readProof = (file?: File) => {
-    if (!file) {
-      setProofData('');
-      return;
+  const scheduleRemoval = async () => {
+    try {
+      setPaying(true);
+      const res = await axiosClient.post('/business/subscription-payment', {
+        method: 'BANK_TRANSFER',
+        includeWaitingRoom: payWaiting,
+        includeKiosk: payKiosk,
+        smsBundle,
+      });
+      if (res.data?.business) setBusiness((current: any) => (current ? { ...current, ...res.data.business } : res.data.business));
+      showToast(res.data?.message || 'הסרת התוסף תיכנס לתוקף בסוף המחזור.');
+    } catch (err: any) {
+      showToast(err.response?.data?.error || 'לא הצלחנו לשמור את ההסרה.');
+    } finally {
+      setPaying(false);
     }
-    if (!file.type.startsWith('image/') || file.size > 5 * 1024 * 1024) {
-      showToast('אפשר להעלות צילום אישור עד 5MB.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => setProofData(String(reader.result || ''));
-    reader.readAsDataURL(file);
   };
 
   const downloadReceipt = (currentReceipt: any) => {
@@ -247,50 +243,6 @@ const BusinessSubscription: React.FC = () => {
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
-  };
-
-  const submitPayment = async () => {
-    if (payMethod === 'CREDIT' && (payerName.trim().length < 2 || payerBusinessId.trim().length < 5)) {
-      showToast('יש להזין שם מלא של המשלם וח.פ או עוסק מורשה.');
-      return;
-    }
-    if (payMethod === 'BANK_TRANSFER' && (!transferDate || !referenceNumber.trim() || !transferredAmount)) {
-      showToast('יש למלא תאריך העברה, סכום שהועבר ומספר אסמכתא.');
-      return;
-    }
-    if (payMethod === 'BIT_PAYBOX' && (senderPhone.replace(/\D/g, '').length < 9 || !referenceNumber.trim())) {
-      showToast('יש למלא מספר טלפון מעביר ומספר אסמכתא.');
-      return;
-    }
-    try {
-      setPaying(true);
-      const res = await axiosClient.post('/business/subscription-payment', {
-        method: payMethod,
-        includeWaitingRoom: payWaiting,
-        includeKiosk: payKiosk,
-        smsBundle,
-        payerName: payerName.trim(),
-        payerBusinessId: payerBusinessId.trim(),
-        transferDate: transferDate || null,
-        transferredAmount: Number(transferredAmount),
-        referenceNumber: referenceNumber.trim(),
-        senderPhone: senderPhone.trim(),
-        proofImage: proofData || undefined,
-      });
-      if (res.data?.paymentUrl && !res.data?.activated) {
-        window.location.href = res.data.paymentUrl;
-        return;
-      }
-      if (res.data?.business) setBusiness((current: any) => (current ? { ...current, ...res.data.business } : res.data.business));
-      setPaymentState(res.data?.payment || null);
-      setReceipt(res.data?.receipt || null);
-      setWizardStep(3);
-      showToast(res.data?.message || 'התשלום עודכן.');
-    } catch (err: any) {
-      showToast(err.response?.data?.error || 'לא הצלחנו לשלוח את התשלום.');
-    } finally {
-      setPaying(false);
-    }
   };
 
   const toggleAddon = async (key: 'hasWaitingRoomAddon' | 'hasKioskAddon', next: boolean) => {
@@ -504,24 +456,29 @@ const BusinessSubscription: React.FC = () => {
 
             <section id="subscription-wizard" className="bg-white rounded-3xl border border-gray-100 shadow-sm p-6 space-y-4">
               <div>
-                <h2 className="text-base font-black text-gray-900">אשף תשלום מנוי</h2>
-                <p className="text-xs text-gray-500 mt-1">שלושה שלבים: סיכום, בחירת אופן תשלום, ואז סטטוס או קבלה.</p>
-              </div>
-              <div className="grid grid-cols-3 gap-2 text-[11px] font-black">
-                {['סיכום חבילה ותוספים לתשלום', 'בחירת אופן תשלום ומילוי פרטים', 'סטטוס וקבלה'].map((label, index) => (
-                  <button
-                    key={label}
-                    type="button"
-                    onClick={() => setWizardStep((index + 1) as 1 | 2 | 3)}
-                    className={`px-2 py-2 rounded-xl cursor-pointer ${wizardStep === index + 1 ? 'bg-slate-900 text-white' : 'bg-gray-100 text-gray-600'}`}
-                  >
-                    {index + 1}. {label}
-                  </button>
-                ))}
+                <h2 className="text-base font-black text-gray-900">סיכום חבילה ותוספים לתשלום</h2>
+                <p className="text-xs text-gray-500 mt-1">בחרו את התוספים וחבילת ה-SMS, ואז המשיכו לקופה המאובטחת להשלמת התשלום.</p>
               </div>
 
-              {wizardStep === 1 && (
-                <div className="space-y-3">
+              {(paymentState || receipt) && (
+                paymentState?.status === 'PAID' || receipt ? (
+                  <div className="rounded-2xl bg-emerald-50 border border-emerald-100 p-4 space-y-2">
+                    <p className="text-sm font-black text-emerald-800">מנוי משולם ומוגן עד {formatPaidUntil(business?.subscriptionPaidUntil || receipt?.paidUntil)}</p>
+                    <p className="text-xs text-emerald-700">קבלה {receipt?.number || paymentState?.receiptNumber || ''}</p>
+                    <button type="button" onClick={() => downloadReceipt(receipt || { number: paymentState?.receiptNumber, businessName: business?.name, amount: paymentState?.amount, paidUntil: business?.subscriptionPaidUntil, lines: [] })} className="px-4 py-2 bg-emerald-700 text-white text-xs font-black rounded-xl cursor-pointer">
+                      הורדת קבלה
+                    </button>
+                  </div>
+                ) : (
+                  <div className="rounded-2xl bg-amber-50 border border-amber-100 p-4">
+                    <p className="text-sm font-black text-amber-800">ממתין לאימות קופה</p>
+                    <p className="text-xs text-amber-700 mt-1">הדיווח נשמר. המנוי יינעל ל-30 יום אחרי אישור מנהל המערכת.</p>
+                    {paymentState?.referenceNumber && <p className="text-xs font-bold text-amber-900 mt-2">אסמכתא: {paymentState.referenceNumber}</p>}
+                  </div>
+                )
+              )}
+
+              <div className="space-y-3">
                   <div className="rounded-2xl border border-gray-100 divide-y divide-gray-100">
                     <div className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
                       <span className="font-black text-gray-900">{baseLabel}</span>
@@ -569,133 +526,22 @@ const BusinessSubscription: React.FC = () => {
                     <span className="text-xs font-bold">סה״כ לתשלום</span>
                     <span dir="ltr" className="inline-block text-xl font-black">{formatIls(dueTotal)}</span>
                   </div>
-                  <div className="flex justify-end">
-                    <button type="button" onClick={() => setWizardStep(2)} className="px-5 py-2.5 bg-slate-900 text-white text-xs font-black rounded-xl cursor-pointer">
-                      המשך לבחירת תשלום
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-2">
+                    {canScheduleRemoval && (
+                      <button type="button" disabled={paying} onClick={scheduleRemoval} className="px-5 py-3 bg-white border border-gray-200 text-gray-800 text-sm font-black rounded-2xl cursor-pointer">
+                        {paying ? 'שומר...' : 'אישור הסרה בסוף המחזור'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={goToCheckout}
+                      disabled={dueTotal <= 0}
+                      className="px-6 py-3.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 text-white text-sm font-black rounded-2xl shadow-md cursor-pointer"
+                    >
+                      מעבר לקופת תשלום מאובטחת
                     </button>
                   </div>
                 </div>
-              )}
-
-              {wizardStep === 2 && (
-                <div className="space-y-4">
-                  <div className="grid gap-2">
-                    {[
-                      { id: 'CREDIT', label: 'כרטיס אשראי (תשלום אונליין מיידי — Meshulam / Grow)' },
-                      { id: 'BANK_TRANSFER', label: 'העברה בנקאית' },
-                      { id: 'BIT_PAYBOX', label: 'ביט / פייבוקס (Bit / PayBox)' },
-                    ].map((option) => (
-                      <button
-                        key={option.id}
-                        type="button"
-                        onClick={() => {
-                          setPayMethod(option.id as 'CREDIT' | 'BANK_TRANSFER' | 'BIT_PAYBOX');
-                          if (!transferredAmount) setTransferredAmount(String(dueTotal));
-                        }}
-                        className={`px-4 py-3 rounded-2xl text-xs font-black text-right cursor-pointer ${payMethod === option.id ? 'bg-indigo-600 text-white' : 'bg-gray-50 text-gray-800 border border-gray-100'}`}
-                      >
-                        {option.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {payMethod === 'CREDIT' && (
-                    <div className="grid sm:grid-cols-2 gap-3">
-                      <label className="block text-[11px] font-black text-gray-700">
-                        שם מלא של המשלם
-                        <input value={payerName} onChange={(e) => setPayerName(e.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm font-bold" />
-                      </label>
-                      <label className="block text-[11px] font-black text-gray-700">
-                        ח.פ / עוסק מורשה
-                        <input value={payerBusinessId} onChange={(e) => setPayerBusinessId(e.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm font-bold" dir="ltr" />
-                      </label>
-                    </div>
-                  )}
-
-                  {payMethod === 'BANK_TRANSFER' && (
-                    <div className="space-y-3">
-                      <div className="rounded-2xl bg-slate-50 border border-slate-100 p-4 space-y-2 text-sm">
-                        {[
-                          ['בנק', receiving.bankName],
-                          ['סניף', receiving.branch],
-                          ['חשבון', receiving.account],
-                          ['שם מוטב', receiving.beneficiary],
-                        ].map(([label, value]) => (
-                          <div key={label} className="flex items-center justify-between gap-2">
-                            <span className="font-bold text-gray-600">{label}: <span className="font-black text-gray-900">{value || 'לא הוגדר'}</span></span>
-                            <button type="button" onClick={() => copyValue(String(value || ''), String(label))} className="px-2 py-1 rounded-lg bg-white border border-gray-200 text-[11px] font-black cursor-pointer">העתק</button>
-                          </div>
-                        ))}
-                      </div>
-                      <div className="grid sm:grid-cols-3 gap-3">
-                        <label className="block text-[11px] font-black text-gray-700">תאריך העברה
-                          <input type="date" value={transferDate} onChange={(e) => setTransferDate(e.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm font-bold" />
-                        </label>
-                        <label className="block text-[11px] font-black text-gray-700">סכום שהועבר
-                          <input type="number" min={0} value={transferredAmount} onChange={(e) => setTransferredAmount(e.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm font-bold" />
-                        </label>
-                        <label className="block text-[11px] font-black text-gray-700">מספר אסמכתא
-                          <input value={referenceNumber} onChange={(e) => setReferenceNumber(e.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm font-bold" />
-                        </label>
-                      </div>
-                      <label className="block text-[11px] font-black text-gray-700">העלאת צילום אישור העברה
-                        <input type="file" accept="image/*" onChange={(e) => readProof(e.target.files?.[0])} className="mt-1 block w-full text-xs" />
-                      </label>
-                    </div>
-                  )}
-
-                  {payMethod === 'BIT_PAYBOX' && (
-                    <div className="space-y-3">
-                      <div className="rounded-2xl bg-slate-50 border border-slate-100 p-4 flex items-center justify-between gap-3">
-                        <div>
-                          <p className="text-[11px] font-bold text-gray-500">מספר ביט / פייבוקס</p>
-                          <p className="text-sm font-black text-gray-900" dir="ltr">{receiving.bitPhone || 'לא הוגדר'}</p>
-                        </div>
-                        <button type="button" onClick={() => copyValue(String(receiving.bitPhone || ''), 'מספר ביט / פייבוקס')} className="px-3 py-2 rounded-xl bg-white border border-gray-200 text-[11px] font-black cursor-pointer">העתק</button>
-                      </div>
-                      <div className="grid sm:grid-cols-2 gap-3">
-                        <label className="block text-[11px] font-black text-gray-700">מספר טלפון מעביר
-                          <input value={senderPhone} onChange={(e) => setSenderPhone(e.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm font-bold" dir="ltr" />
-                        </label>
-                        <label className="block text-[11px] font-black text-gray-700">מספר אסמכתא
-                          <input value={referenceNumber} onChange={(e) => setReferenceNumber(e.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm font-bold" />
-                        </label>
-                      </div>
-                      <label className="block text-[11px] font-black text-gray-700">צילום אישור
-                        <input type="file" accept="image/*" onChange={(e) => readProof(e.target.files?.[0])} className="mt-1 block w-full text-xs" />
-                      </label>
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap justify-between gap-2">
-                    <button type="button" onClick={() => setWizardStep(1)} className="px-4 py-2.5 bg-gray-100 text-gray-800 text-xs font-black rounded-xl cursor-pointer">חזרה לסיכום</button>
-                    <button type="button" disabled={!payMethod || paying || dueTotal < 0} onClick={submitPayment} className="px-5 py-2.5 bg-indigo-600 disabled:bg-gray-300 text-white text-xs font-black rounded-xl cursor-pointer">
-                      {paying ? 'שולח...' : payMethod === 'CREDIT' ? 'לתשלום מיידי' : 'שליחת דיווח לאימות'}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {wizardStep === 3 && (
-                <div className="space-y-3">
-                  {paymentState?.status === 'PAID' || receipt ? (
-                    <div className="rounded-2xl bg-emerald-50 border border-emerald-100 p-4 space-y-2">
-                      <p className="text-sm font-black text-emerald-800">מנוי משולם ומוגן עד {formatPaidUntil(business?.subscriptionPaidUntil || receipt?.paidUntil)}</p>
-                      <p className="text-xs text-emerald-700">קבלה {receipt?.number || paymentState?.receiptNumber || ''}</p>
-                      <button type="button" onClick={() => downloadReceipt(receipt || { number: paymentState?.receiptNumber, businessName: business?.name, amount: paymentState?.amount, paidUntil: business?.subscriptionPaidUntil, lines: [] })} className="px-4 py-2 bg-emerald-700 text-white text-xs font-black rounded-xl cursor-pointer">
-                        הורדת קבלה
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="rounded-2xl bg-amber-50 border border-amber-100 p-4">
-                      <p className="text-sm font-black text-amber-800">ממתין לאימות קופה</p>
-                      <p className="text-xs text-amber-700 mt-1">הדיווח נשמר. המנוי יינעל ל-30 יום אחרי אישור מנהל המערכת.</p>
-                      {paymentState?.referenceNumber && <p className="text-xs font-bold text-amber-900 mt-2">אסמכתא: {paymentState.referenceNumber}</p>}
-                    </div>
-                  )}
-                  <button type="button" onClick={() => setWizardStep(1)} className="px-4 py-2.5 bg-gray-100 text-gray-800 text-xs font-black rounded-xl cursor-pointer">תשלום נוסף</button>
-                </div>
-              )}
             </section>
 
             <section className="bg-white rounded-3xl border border-gray-100 shadow-sm p-6 space-y-4">

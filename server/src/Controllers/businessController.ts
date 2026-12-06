@@ -9,6 +9,7 @@ import {
   buildSubscriptionQuote,
   isPaidCycleActive,
   jerusalemMonthKey,
+  packPaymentNotes,
   parsePendingDowngrade,
   parseSmsBundle,
   selectionFromPayment,
@@ -1877,7 +1878,7 @@ export class BusinessController {
   }
 
   /**
-   * אשף תשלום מנוי: אשראי מיידי, או דיווח העברה / ביט שממתין לאישור.
+   * קופת תשלום מנוי: אשראי מיידי, או דיווח העברה / ביט / צ׳ק שממתין לאישור.
    * POST /api/business/subscription-payment
    */
   public static async submitSubscriptionPayment(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -1886,7 +1887,7 @@ export class BusinessController {
       if (!business) return;
 
       const method = String(req.body?.method || '').toUpperCase();
-      if (!['CREDIT', 'BANK_TRANSFER', 'BIT_PAYBOX'].includes(method)) {
+      if (!['CREDIT', 'BANK_TRANSFER', 'BIT_PAYBOX', 'CHECK'].includes(method)) {
         res.status(400).json({ error: 'יש לבחור אופן תשלום.' });
         return;
       }
@@ -1920,19 +1921,32 @@ export class BusinessController {
         return;
       }
 
-      const referenceNumber = String(req.body?.referenceNumber || '').trim();
+      let referenceNumber = String(req.body?.referenceNumber || '').trim();
       let transferDate: Date | null = null;
+      let dueDate: Date | null = null;
       let senderPhone: string | null = null;
       let payerName: string | null = null;
       let payerBusinessId: string | null = null;
+      let installments = 1;
+      let notes = 'תשלום מנוי';
 
       if (method === 'CREDIT') {
         payerName = String(req.body?.payerName || '').trim();
-        payerBusinessId = String(req.body?.payerBusinessId || '').trim();
+        payerBusinessId = String(req.body?.payerBusinessId || '').replace(/\D/g, '');
+        const requested = Number(req.body?.installments);
+        installments = Number.isFinite(requested) ? Math.min(12, Math.max(1, Math.round(requested))) : 1;
+        const cardLast4 = String(req.body?.cardLast4 || referenceNumber).replace(/\D/g, '').slice(-4);
         if (payerName.length < 2 || payerBusinessId.length < 5) {
-          res.status(400).json({ error: 'יש להזין שם מלא של המשלם וח.פ או עוסק מורשה.' });
+          res.status(400).json({ error: 'יש להזין שם מלא של בעל הכרטיס ות.ז או ח.פ.' });
           return;
         }
+        referenceNumber = cardLast4.length === 4 ? cardLast4 : '';
+        notes = packPaymentNotes('תשלום אשראי למנוי', {
+          payerName,
+          payerBusinessId,
+          cardLast4,
+          installments: String(installments),
+        });
       }
       if (method === 'BANK_TRANSFER') {
         const declared = Number(req.body?.transferredAmount);
@@ -1950,6 +1964,11 @@ export class BusinessController {
           return;
         }
         transferDate = parsedDate;
+        notes = packPaymentNotes('דיווח העברה בנקאית מבעל העסק', {
+          transferDate: parsedDate.toISOString().slice(0, 10),
+          transferredAmount: declared.toFixed(2),
+          referenceNumber,
+        });
       }
       if (method === 'BIT_PAYBOX') {
         senderPhone = String(req.body?.senderPhone || '').trim();
@@ -1961,6 +1980,53 @@ export class BusinessController {
           res.status(400).json({ error: 'יש להזין מספר אסמכתא.' });
           return;
         }
+        notes = packPaymentNotes('דיווח ביט / פייבוקס מבעל העסק', {
+          senderPhone,
+          referenceNumber,
+        });
+      }
+      if (method === 'CHECK') {
+        payerName = String(req.body?.checkDrawer || '').trim();
+        const checkBank = String(req.body?.checkBank || '').trim();
+        const checkBranch = String(req.body?.checkBranch || '').trim();
+        const checkAccount = String(req.body?.checkAccount || '').trim();
+        const checkNumber = String(req.body?.checkNumber || '').trim();
+        const dueInput = String(req.body?.checkDueDate || '').slice(0, 10);
+        const parsedDue = new Date(`${dueInput}T12:00:00`);
+        if (payerName.length < 2) {
+          res.status(400).json({ error: 'יש להזין את שם המושך על גבי הצ׳ק.' });
+          return;
+        }
+        if (checkBank.length < 2) {
+          res.status(400).json({ error: 'יש להזין את שם הבנק.' });
+          return;
+        }
+        if (checkBranch.replace(/\D/g, '').length < 1) {
+          res.status(400).json({ error: 'יש להזין מספר סניף.' });
+          return;
+        }
+        if (checkAccount.replace(/\D/g, '').length < 2) {
+          res.status(400).json({ error: 'יש להזין מספר חשבון.' });
+          return;
+        }
+        if (checkNumber.length < 2) {
+          res.status(400).json({ error: 'יש להזין מספר צ׳ק.' });
+          return;
+        }
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dueInput) || Number.isNaN(parsedDue.getTime())) {
+          res.status(400).json({ error: 'יש להזין תאריך פירעון.' });
+          return;
+        }
+        referenceNumber = checkNumber;
+        dueDate = parsedDue;
+        notes = packPaymentNotes('תשלום בצ׳ק מבעל העסק', {
+          checkDrawer: payerName,
+          checkBank,
+          checkBranch,
+          checkAccount,
+          checkNumber,
+          checkDueDate: dueInput,
+        });
       }
 
       let proofUrl: string | null = null;
@@ -1981,6 +2047,7 @@ export class BusinessController {
           referenceNumber: referenceNumber || null,
           status: method === 'CREDIT' ? 'PENDING_GATEWAY' : 'PENDING_APPROVAL',
           billingMonth: jerusalemMonthKey(new Date()),
+          dueDate,
           transferDate,
           senderPhone,
           payerName,
@@ -1989,11 +2056,7 @@ export class BusinessController {
           smsBundle: selection.smsBundle,
           lineItemsJson: JSON.stringify(quote.lines),
           submittedBy: 'OWNER',
-          notes: method === 'BANK_TRANSFER'
-            ? 'דיווח העברה בנקאית מבעל העסק'
-            : method === 'BIT_PAYBOX'
-              ? 'דיווח ביט / פייבוקס מבעל העסק'
-              : 'תשלום אשראי למנוי',
+          notes,
         },
       });
 
@@ -2015,6 +2078,7 @@ export class BusinessController {
           payerName: payerName || business.owner?.name || business.name,
           payerPhone: business.owner?.phone,
           payerEmail: business.owner?.email,
+          installments,
         });
         if (!link.immediate) {
           await prisma.platformPayment.update({

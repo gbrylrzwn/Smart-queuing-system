@@ -9,6 +9,7 @@ import {
   paymentMonthKey,
   selectionFromPayment,
   settleAllExpiredPaidCycles,
+  unpackPaymentNotes,
 } from '../Services/subscriptionCycle';
 import {
   countAdminUnread,
@@ -500,7 +501,14 @@ export class AdminController {
 
       res.status(200).json({
         summary: { totalCollected, totalPending, totalFailed },
-        payments,
+        payments: payments.map((payment) => {
+          const unpacked = unpackPaymentNotes(payment.notes);
+          return {
+            ...payment,
+            methodDetails: unpacked.details,
+            notesHeadline: unpacked.headline,
+          };
+        }),
       });
     } catch (error) {
       next(error);

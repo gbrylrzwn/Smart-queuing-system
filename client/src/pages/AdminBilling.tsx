@@ -5,6 +5,34 @@ import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
 import { showToast } from '../components/common/GlobalAlertModal';
 
+const DETAIL_FIELDS: { key: string; label: string }[] = [
+  { key: 'payerName', label: 'שם בעל הכרטיס' },
+  { key: 'payerBusinessId', label: 'ת.ז / ח.פ' },
+  { key: 'cardLast4', label: '4 ספרות אחרונות' },
+  { key: 'installments', label: 'תשלומים' },
+  { key: 'senderPhone', label: 'טלפון מעביר' },
+  { key: 'referenceNumber', label: 'מספר אישור עסקה' },
+  { key: 'transferDate', label: 'תאריך העברה' },
+  { key: 'transferredAmount', label: 'סכום שהועבר' },
+  { key: 'checkDrawer', label: 'שם המושך' },
+  { key: 'checkBank', label: 'בנק' },
+  { key: 'checkBranch', label: 'סניף' },
+  { key: 'checkAccount', label: 'חשבון' },
+  { key: 'checkNumber', label: 'מספר צ׳ק' },
+  { key: 'checkDueDate', label: 'תאריך פירעון' },
+];
+
+const formatDetailValue = (key: string, value: string) => {
+  if (key === 'cardLast4') return `•••• ${value}`;
+  if (key === 'installments') return value === '1' ? 'תשלום אחד' : `${value} תשלומים`;
+  if (key === 'transferredAmount' && Number.isFinite(Number(value))) return `₪${Number(value).toLocaleString('he-IL')}`;
+  if ((key === 'transferDate' || key === 'checkDueDate') && /^\d{4}-\d{2}-\d{2}/.test(value)) {
+    const date = new Date(value);
+    if (!Number.isNaN(date.getTime())) return date.toLocaleDateString('he-IL');
+  }
+  return value;
+};
+
 const AdminBilling: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -517,26 +545,40 @@ const AdminBilling: React.FC = () => {
                             ? '📱 ביט / פייבוקס'
                             : '💳 אשראי'}
                         </td>
-                        <td className="py-3.5 px-4 text-gray-600 font-bold">
+                        <td className="py-3.5 px-4 text-gray-600 font-bold align-top">
                           {p.referenceNumber || '-'}
+                          {p.receiptNumber && (
+                            <span className="block text-[10px] text-emerald-700 mt-1">קבלה: {p.receiptNumber}</span>
+                          )}
                           {p.dueDate && (
                             <span className="block text-[10px] text-amber-700">
                               פירעון: {new Date(p.dueDate).toLocaleDateString('he-IL')}
                             </span>
                           )}
-                          {(p.payerName || p.senderPhone || p.transferDate || p.proofUrl) && (
+                          {p.notesHeadline && (
+                            <span className="block text-[10px] text-gray-500 mt-1">{p.notesHeadline}</span>
+                          )}
+                          {p.methodDetails && (
+                            <span className="block text-[10px] text-gray-600 mt-1 leading-relaxed">
+                              {DETAIL_FIELDS.filter((field) => p.methodDetails[field.key]).map((field) => (
+                                <span key={field.key} className="block">
+                                  {field.label}: {formatDetailValue(field.key, String(p.methodDetails[field.key]))}
+                                </span>
+                              ))}
+                            </span>
+                          )}
+                          {!p.methodDetails && (p.payerName || p.senderPhone || p.transferDate) && (
                             <span className="block text-[10px] text-gray-500 mt-1 leading-relaxed">
                               {p.payerName ? `משלם: ${p.payerName}` : ''}
-                              {p.payerBusinessId ? ` • ח.פ ${p.payerBusinessId}` : ''}
+                              {p.payerBusinessId ? ` • ת.ז / ח.פ ${p.payerBusinessId}` : ''}
                               {p.senderPhone ? ` • טלפון מעביר: ${p.senderPhone}` : ''}
                               {p.transferDate ? ` • תאריך העברה: ${new Date(p.transferDate).toLocaleDateString('he-IL')}` : ''}
-                              {p.proofUrl ? (
-                                <>
-                                  {' '}
-                                  <a href={p.proofUrl} target="_blank" rel="noopener noreferrer" className="text-indigo-700 font-black">צילום אישור</a>
-                                </>
-                              ) : null}
                             </span>
+                          )}
+                          {p.proofUrl && (
+                            <a href={p.proofUrl} target="_blank" rel="noopener noreferrer" className="block text-[10px] text-indigo-700 font-black mt-1">
+                              {p.paymentMethod === 'CHECK' ? 'צילום צ׳ק' : 'צילום אישור'}
+                            </a>
                           )}
                         </td>
                         <td className="py-3.5 px-4 font-black text-indigo-600 text-sm">

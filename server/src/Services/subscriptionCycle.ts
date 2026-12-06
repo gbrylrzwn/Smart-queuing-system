@@ -280,6 +280,47 @@ export const selectionFromPayment = (payment: any, business: any): QuoteSelectio
   };
 };
 
+const SENSITIVE_DETAIL_KEY = /cardnumber|card_number|cvv|cvc|pan|expiry|expir|fullcard/i;
+
+export const packPaymentNotes = (
+  headline: string,
+  details?: Record<string, string | number | null | undefined>,
+) => {
+  const clean: Record<string, string> = {};
+  if (details) {
+    for (const [key, value] of Object.entries(details)) {
+      if (SENSITIVE_DETAIL_KEY.test(key)) continue;
+      if (value === null || value === undefined) continue;
+      const text = String(value).trim();
+      if (!text) continue;
+      clean[key] = text.slice(0, 120);
+    }
+  }
+  if (Object.keys(clean).length === 0) return headline;
+  return `${headline}\n@@DETAILS@@${JSON.stringify(clean)}`;
+};
+
+export const unpackPaymentNotes = (notes?: string | null) => {
+  const raw = String(notes || '');
+  const marker = '@@DETAILS@@';
+  const index = raw.indexOf(marker);
+  if (index < 0) return { headline: raw.trim(), details: null as Record<string, string> | null };
+  let details: Record<string, string> | null = null;
+  try {
+    const parsed = JSON.parse(raw.slice(index + marker.length));
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      details = Object.fromEntries(
+        Object.entries(parsed)
+          .filter(([key]) => !SENSITIVE_DETAIL_KEY.test(key))
+          .map(([key, value]) => [key, String(value ?? '').slice(0, 120)]),
+      );
+    }
+  } catch {
+    details = null;
+  }
+  return { headline: raw.slice(0, index).trim(), details };
+};
+
 export const buildPaymentReceipt = (payment: any, business: any) => {
   let lines: any[] = [];
   try {

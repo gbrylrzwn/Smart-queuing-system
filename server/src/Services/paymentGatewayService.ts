@@ -170,9 +170,11 @@ export async function createPlatformSubscriptionLink(input: {
   payerName: string;
   payerPhone?: string | null;
   payerEmail?: string | null;
+  installments?: number;
 }): Promise<PaymentLinkResult & { immediate: boolean }> {
+  const installments = Math.min(12, Math.max(1, Math.round(Number(input.installments) || 1)));
   const resolution = resolveClearing({ id: 0 });
-  const successUrl = `${clientBase()}/business-subscription?subscriptionPayment=${input.paymentId}`;
+  const successUrl = `${clientBase()}/business-checkout?subscriptionPayment=${input.paymentId}`;
   if (resolution.mode === 'SANDBOX' || resolution.sandbox || !resolution.apiKey || !resolution.pageCode) {
     return {
       paymentUrl: successUrl,
@@ -190,13 +192,13 @@ export async function createPlatformSubscriptionLink(input: {
   body.set('userId', resolution.apiKey);
   body.set('sum', input.amount.toFixed(2));
   body.set('description', `מנוי SmartQueue #${input.paymentId}`.slice(0, 180));
-  body.set('paymentNum', '1');
-  body.set('maxPaymentNum', '1');
+  body.set('paymentNum', String(installments));
+  body.set('maxPaymentNum', String(installments));
   body.set('pageField[fullName]', input.payerName);
   if (input.payerPhone) body.set('pageField[phone]', input.payerPhone);
   if (input.payerEmail) body.set('pageField[email]', input.payerEmail);
   body.set('successUrl', successUrl);
-  body.set('cancelUrl', `${clientBase()}/business-subscription?subscriptionPayment=${input.paymentId}&cancel=1`);
+  body.set('cancelUrl', `${clientBase()}/business-checkout?subscriptionPayment=${input.paymentId}&cancel=1`);
   body.set('notifyUrl', notifyUrl);
   body.set('cField1', String(input.paymentId));
 
