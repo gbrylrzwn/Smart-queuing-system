@@ -147,6 +147,14 @@ export async function listPlatformActivity(filters: { q?: string; from?: string;
   });
 }
 
+export async function dismissAllPlatformActivity() {
+  const result = await prisma.platformActivityLog.updateMany({
+    where: { dismissed: false },
+    data: { dismissed: true },
+  });
+  return result.count;
+}
+
 export async function dismissPlatformActivity(id: number) {
   const existing = await prisma.platformActivityLog.findUnique({ where: { id } });
   if (!existing || existing.dismissed) return null;

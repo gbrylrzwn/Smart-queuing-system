@@ -452,6 +452,27 @@ export async function listSupportConversations() {
   return conversations;
 }
 
+const SMS_TOP_UP_AMOUNTS = new Set([100, 250, 500]);
+
+export function pendingSmsQuotaRequest(
+  messages: Array<{ body?: string; fromPlatform?: boolean; fromAdmin?: boolean; isAutoReply?: boolean }>
+): number | null {
+  let pending: number | null = null;
+  for (const message of messages) {
+    const body = String(message.body || '');
+    const request = body.match(/בקשת תוספת מכסת SMS:\s*\+(\d+)/);
+    if (request && !message.fromPlatform && !message.fromAdmin && !message.isAutoReply) {
+      const amount = Number(request[1]);
+      if (SMS_TOP_UP_AMOUNTS.has(amount)) pending = amount;
+    }
+    const approved = body.match(/אושרה תוספת של\s+(\d+)\s+הודעות SMS/);
+    if (approved && message.fromPlatform && !message.isAutoReply && pending === Number(approved[1])) {
+      pending = null;
+    }
+  }
+  return pending;
+}
+
 export async function deleteBusinessSupportThread(businessId: number) {
   const result = await prisma.supportThread.deleteMany({ where: { businessId } });
   return result.count;

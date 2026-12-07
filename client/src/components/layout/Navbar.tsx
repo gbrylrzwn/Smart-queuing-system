@@ -773,7 +773,7 @@ const Navbar: React.FC = () => {
                                     </>
                                 )}
 
-                                {user?.role !== 'STAFF' && user?.role !== 'SUPER_ADMIN' && (
+                                {(String(user?.role || '') === 'BUSINESS_OWNER' || String(user?.role || '') === 'ADMIN') && (
                                 <button
                                     type="button"
                                     onClick={() => {

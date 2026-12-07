@@ -2441,4 +2441,106 @@ export class BusinessController {
     }
   }
 
+  /**
+   * מחיקת כל היסטוריית התורים הקודמים של העסק. תורים עתידיים פעילים נשארים.
+   * DELETE /api/business/history
+   */
+  public static async clearBusinessHistory(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
+      if (!ownerId || Number.isNaN(ownerId)) {
+        res.status(401).json({ error: 'יש להתחבר כדי למחוק היסטוריה.' });
+        return;
+      }
+      const business = await prisma.business.findFirst({ where: { ownerId }, select: { id: true } });
+      if (!business) {
+        res.status(404).json({ error: 'לא נמצא עסק משויך לחשבון.' });
+        return;
+      }
+      const startOfToday = new Date();
+      startOfToday.setHours(0, 0, 0, 0);
+      const removed = await prisma.appointment.deleteMany({
+        where: {
+          businessId: business.id,
+          OR: [
+            { status: { in: ['PAID', 'CANCELED', 'NO_SHOW'] } },
+            { isUnpaid: true, date: { lt: startOfToday } },
+          ],
+        },
+      });
+      res.status(200).json({ message: 'היסטוריית התורים נמחקה.', removed: removed.count });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * בקשת תוספת מכסת SMS אל מרכז התמיכה של מנהל המערכת.
+   * POST /api/business/sms-quota-request
+   */
+  public static async requestSmsQuota(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
+      const amount = Number(req.body?.amount);
+      if (!ownerId || Number.isNaN(ownerId)) {
+        res.status(401).json({ error: 'יש להתחבר כדי לשלוח בקשה.' });
+        return;
+      }
+      if (![100, 250, 500].includes(amount)) {
+        res.status(400).json({ error: 'יש לבחור תוספת של 100, 250 או 500 הודעות.' });
+        return;
+      }
+
+      const business = await prisma.business.findFirst({
+        where: { ownerId },
+        include: { owner: { select: { name: true, phone: true, email: true } } },
+      });
+      if (!business) {
+        res.status(404).json({ error: 'לא נמצא עסק משויך לחשבון.' });
+        return;
+      }
+
+      const message = [
+        `בקשת תוספת מכסת SMS: +${amount}`,
+        `עסק: ${business.name} (#${business.id})`,
+        `מכסה נוכחית: ${business.smsQuota}`,
+        `נוצלו החודש: ${business.smsUsedThisMonth}`,
+        `נותרו: ${Math.max(0, Number(business.smsQuota || 0) - Number(business.smsUsedThisMonth || 0))}`,
+      ].join('\n');
+
+      const admins = await prisma.user.findMany({
+        where: { role: 'SUPER_ADMIN' },
+        select: { id: true, phone: true, secondaryPhone: true, secondaryEmail: true },
+      });
+
+      await appendOwnerMessage(business.id, ownerId, message);
+      await createOwnerSupportAutoReply(business.id, message);
+      const [conversation, contact] = await Promise.all([
+        loadBusinessConversation(business.id),
+        resolvePlatformSupportContact(),
+      ]);
+
+      await Promise.all(
+        admins.map((admin) =>
+          NotificationService.notifyUser({
+            userId: admin.id,
+            title: 'בקשת תוספת מכסת SMS',
+            message,
+            type: 'SUPPORT',
+            email: admin.secondaryEmail || undefined,
+            phone: admin.secondaryPhone || admin.phone,
+          })
+        )
+      );
+
+      res.status(200).json({
+        message: 'הבקשה לתוספת מכסת SMS נשלחה למנהל המערכת.',
+        contact: publicSupportContact(contact),
+        ...conversation,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
 }

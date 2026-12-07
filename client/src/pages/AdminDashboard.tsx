@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
-import { showToast } from '../components/common/GlobalAlertModal';
+import { showConfirm, showToast } from '../components/common/GlobalAlertModal';
 import HebrewDatePicker from '../components/common/HebrewDatePicker';
 import { formatHebrewFullDate } from '../utils/hebrewCalendar';
 
@@ -48,6 +48,23 @@ const formatIls = (value: number, digits = 0) => {
 const legacyBusinessId = (message?: string | null) => {
     const match = String(message || '').match(/#(\d+)/);
     return match ? Number(match[1]) : null;
+};
+
+const pendingSmsAmount = (messages?: any[]) => {
+    let pending: number | null = null;
+    for (const message of messages || []) {
+        const body = String(message?.body || '');
+        const request = body.match(/בקשת תוספת מכסת SMS:\s*\+(\d+)/);
+        if (request && !message.fromPlatform && !message.fromAdmin && !message.isAutoReply) {
+            const amount = Number(request[1]);
+            if (amount === 100 || amount === 250 || amount === 500) pending = amount;
+        }
+        const approved = body.match(/אושרה תוספת של\s+(\d+)\s+הודעות SMS/);
+        if (approved && message.fromPlatform && !message.isAutoReply && pending === Number(approved[1])) {
+            pending = null;
+        }
+    }
+    return pending;
 };
 
 const activityTypeLabel = (type?: string) => {
@@ -130,6 +147,8 @@ const AdminDashboard: React.FC = () => {
     const [activityFrom, setActivityFrom] = useState('');
     const [activityTo, setActivityTo] = useState('');
     const [activityLoading, setActivityLoading] = useState(false);
+    const [clearingActivity, setClearingActivity] = useState(false);
+    const [approvingSms, setApprovingSms] = useState(false);
     const [replyDraft, setReplyDraft] = useState<string>('');
     const [replySending, setReplySending] = useState<boolean>(false);
     const [aiDrafting, setAiDrafting] = useState<boolean>(false);
@@ -407,14 +426,59 @@ const AdminDashboard: React.FC = () => {
         }
     };
 
+    const confirmHistoryDelete = (message: string) => showConfirm({
+        title: 'מחיקה לצמיתות',
+        message,
+        confirmText: 'כן, מחק לצמיתות',
+        cancelText: 'ביטול',
+        isDanger: true,
+    });
+
     const deleteActivity = async (id: number) => {
-        if (!window.confirm('למחוק את רשומת הפעילות הזו מההיסטוריה?')) return;
+        const ok = await confirmHistoryDelete('למחוק את רשומת הפעילות הזו מההיסטוריה?');
+        if (!ok) return;
         try {
             await axiosClient.delete(`/admin/activity/${id}`);
             setActivityRows((prev) => prev.filter((row) => row.id !== id));
             showToast('הרשומה נמחקה מההיסטוריה.');
         } catch (err: any) {
             showToast(err.response?.data?.error || 'מחיקת הרשומה נכשלה.');
+        }
+    };
+
+    const clearAllActivity = async () => {
+        const ok = await confirmHistoryDelete('למחוק את כל היסטוריית הפעילות של המערכת? הפעולה אינה ניתנת לשחזור.');
+        if (!ok) return;
+        try {
+            setClearingActivity(true);
+            const res = await axiosClient.delete('/admin/activity');
+            setActivityRows([]);
+            showToast(res.data?.message || 'היסטוריית הפעילות נמחקה.');
+        } catch (err: any) {
+            showToast(err.response?.data?.error || 'מחיקת ההיסטוריה נכשלה.');
+        } finally {
+            setClearingActivity(false);
+        }
+    };
+
+    const approveSmsQuota = async (amount: number) => {
+        if (!selectedBusinessId || approvingSms) return;
+        try {
+            setApprovingSms(true);
+            const res = await axiosClient.post(`/admin/support/businesses/${selectedBusinessId}/approve-sms-quota`, { amount });
+            if (res.data?.conversation) setActiveConversation(res.data.conversation);
+            if (res.data?.business?.id) {
+                const updated = res.data.business;
+                setBusinesses((prev) => prev.map((biz) => biz.id === updated.id ? { ...biz, smsQuota: updated.smsQuota, smsUsedThisMonth: updated.smsUsedThisMonth ?? biz.smsUsedThisMonth } : biz));
+                setQuotaEdits((prev) => ({ ...prev, [updated.id]: String(updated.smsQuota ?? prev[updated.id] ?? 150) }));
+                setSelectedSubBiz((prev: any) => prev && prev.id === updated.id ? { ...prev, smsQuota: updated.smsQuota } : prev);
+            }
+            await loadSupportConversations();
+            showToast(res.data?.message || 'מכסת ה-SMS עודכנה.');
+        } catch (err: any) {
+            showToast(err.response?.data?.error || 'אישור מכסת ה-SMS נכשל.');
+        } finally {
+            setApprovingSms(false);
         }
     };
 
@@ -928,6 +992,16 @@ const AdminDashboard: React.FC = () => {
                                                         className="w-full px-3 py-2 border border-gray-200 rounded-2xl text-sm font-semibold text-gray-800 focus:outline-none focus:border-emerald-600"
                                                     />
                                                     <div className="flex flex-wrap gap-2">
+                                                        {pendingSmsAmount(activeConversation?.messages) ? (
+                                                            <button
+                                                                type="button"
+                                                                disabled={approvingSms}
+                                                                onClick={() => approveSmsQuota(pendingSmsAmount(activeConversation?.messages) || 0)}
+                                                                className="px-4 py-2.5 bg-blue-700 hover:bg-blue-800 disabled:bg-gray-300 text-white text-xs font-black rounded-xl cursor-pointer"
+                                                            >
+                                                                {approvingSms ? 'מוסיף מכסה...' : 'אשר והוסף מכסת SMS לעסק'}
+                                                            </button>
+                                                        ) : null}
                                                         <button
                                                             type="button"
                                                             disabled={aiDrafting}
@@ -1771,6 +1845,17 @@ const AdminDashboard: React.FC = () => {
                                     {activityLoading ? 'טוען...' : 'הצג היסטוריה'}
                                 </button>
                             </form>
+                            <div className="px-4 sm:px-5 py-3 border-b border-gray-100 flex items-center justify-between gap-3">
+                                <p className="text-xs font-black text-gray-800">יומן פעילות המערכת</p>
+                                <button
+                                    type="button"
+                                    onClick={clearAllActivity}
+                                    disabled={clearingActivity}
+                                    className="px-3 py-2 bg-red-600 hover:bg-red-700 disabled:bg-gray-300 text-white text-[11px] font-black rounded-xl cursor-pointer"
+                                >
+                                    {clearingActivity ? 'מוחק...' : 'מחיקת כל ההיסטוריה'}
+                                </button>
+                            </div>
                             <div className="overflow-x-auto">
                                 <table className="w-full min-w-[760px] text-right text-xs">
                                     <thead className="bg-gray-50 text-gray-500 font-black">

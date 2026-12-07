@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import axiosClient from '../../api/axiosClient';
 import { useAuth } from '../../context/AuthContext';
-import { showToast } from './GlobalAlertModal';
+import { showConfirm, showToast } from './GlobalAlertModal';
 
 interface ChatMessage {
   sender: 'USER' | 'ASSISTANT';
@@ -14,6 +14,15 @@ interface AttachedImage {
   mimeType: string;
   data: string;
   preview: string;
+}
+
+interface SavedThread {
+  id: number | null;
+  localKey: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: ChatMessage[];
 }
 
 type SpeechRec = {
@@ -32,13 +41,6 @@ interface SmartQueueAssistantProps {
   onClose: () => void;
 }
 
-const CLIENT_QUESTIONS = [
-  'אילו עסקים וטיפולים יש?',
-  'מה התורים הקרובים שלי?',
-  'איך קובעים או מבטלים תור?',
-  'אילו עסקים פתוחים עכשיו?',
-];
-
 const BUSINESS_OWNER_QUESTIONS = [
   'נסח הודעת מבצע בוואטסאפ ללקוחות',
   'מה מצב התורים וההכנסות שלי?',
@@ -52,54 +54,221 @@ const ADMIN_QUESTIONS = [
   'הצג סיכום פעילות יומי בפלטפורמה',
 ];
 
+const storageKey = (userId: number) => `smartqueue-ai-conversations:${userId}`;
+
+const stripMessages = (messages: ChatMessage[]) =>
+  messages
+    .filter((message) => message.text)
+    .slice(-40)
+    .map((message) => ({ sender: message.sender, text: message.text }));
+
+const threadTitle = (messages: ChatMessage[], current?: string) => {
+  const firstUser = messages.find((message) => message.sender === 'USER')?.text || '';
+  const compact = firstUser.replace(/\s+/g, ' ').replace('[תמונה מצורפת]', '').trim().slice(0, 48);
+  if (compact) return compact;
+  return current && current !== 'שיחה חדשה' ? current : 'שיחה חדשה';
+};
+
+const formatThreadDate = (value: string) => {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString('he-IL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+};
+
+const makeDraft = (welcome: string): SavedThread => ({
+  id: null,
+  localKey: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+  title: 'שיחה חדשה',
+  createdAt: new Date().toISOString(),
+  updatedAt: new Date().toISOString(),
+  messages: [{ sender: 'ASSISTANT', text: welcome }],
+});
+
+const mapServerThread = (item: any): SavedThread => ({
+  id: Number(item.id),
+  localKey: `srv-${item.id}`,
+  title: String(item.title || 'שיחה חדשה'),
+  createdAt: String(item.createdAt || new Date().toISOString()),
+  updatedAt: String(item.updatedAt || item.createdAt || new Date().toISOString()),
+  messages: Array.isArray(item.messages)
+    ? item.messages
+        .filter((message: any) => message?.sender === 'USER' || message?.sender === 'ASSISTANT')
+        .slice(-40)
+        .map((message: any) => ({ sender: message.sender, text: String(message.text || '') }))
+    : [],
+});
+
+const readLocalThreads = (userId: number): SavedThread[] => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(storageKey(userId)) || '[]');
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .map((item: any, index: number) => ({
+        id: null,
+        localKey: String(item.localKey || `local-${index}`),
+        title: String(item.title || 'שיחה חדשה').slice(0, 80),
+        createdAt: String(item.createdAt || new Date().toISOString()),
+        updatedAt: String(item.updatedAt || new Date().toISOString()),
+        messages: Array.isArray(item.messages)
+          ? item.messages
+              .filter((message: any) => message?.sender === 'USER' || message?.sender === 'ASSISTANT')
+              .slice(-40)
+              .map((message: any) => ({ sender: message.sender, text: String(message.text || '') }))
+          : [],
+      }))
+      .filter((item: SavedThread) => item.messages.length > 0);
+  } catch {
+    return [];
+  }
+};
+
+const compressImageFile = (file: File): Promise<AttachedImage> =>
+  new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => {
+      const maxWidth = 1024;
+      const scale = image.width > maxWidth ? maxWidth / image.width : 1;
+      const width = Math.max(1, Math.round(image.width * scale));
+      const height = Math.max(1, Math.round(image.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext('2d');
+      if (!context) {
+        URL.revokeObjectURL(url);
+        reject(new Error('canvas'));
+        return;
+      }
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, width, height);
+      context.drawImage(image, 0, 0, width, height);
+      const preview = canvas.toDataURL('image/jpeg', 0.78);
+      URL.revokeObjectURL(url);
+      const data = preview.includes(',') ? preview.split(',')[1] : '';
+      if (!data) {
+        reject(new Error('empty'));
+        return;
+      }
+      resolve({ mimeType: 'image/jpeg', data, preview });
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('load'));
+    };
+    image.src = url;
+  });
+
 export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen, onClose }) => {
   const { user } = useAuth();
-  const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/';
-  const isOwner =
-    user?.role === 'BUSINESS_OWNER' ||
-    ['/dashboard', '/business-home', '/business-invoices', '/financial-analytics'].some((p) =>
-      currentPath.startsWith(p)
-    );
-  const isAdmin = user?.role === 'SUPER_ADMIN' || currentPath.startsWith('/admin');
+  const role = String(user?.role || '');
+  const canUseAssistant = role === 'BUSINESS_OWNER' || role === 'SUPER_ADMIN' || role === 'ADMIN';
+  const isAdmin = role === 'SUPER_ADMIN' || role === 'ADMIN';
 
-  const quickQuestions = isAdmin
-    ? ADMIN_QUESTIONS
-    : isOwner
-    ? BUSINESS_OWNER_QUESTIONS
-    : CLIENT_QUESTIONS;
-
+  const quickQuestions = isAdmin ? ADMIN_QUESTIONS : BUSINESS_OWNER_QUESTIONS;
   const welcomeMessage = isAdmin
     ? 'שלום מנהל המערכת! אפשר לשאול אותי על נתוני הפלטפורמה, עסקים רשומים, מנויים ותפעול המערכת.'
-    : isOwner
-    ? 'שלום! אני היועץ העסקי החכם שלך. אפשר לבקש ממני לנסח הודעות שיווק בוואטסאפ, לנתח את היומן וההכנסות שלך או לקבל רעיונות להגדלת התפוסה.'
-    : 'שלום! אני העוזר החכם של SmartQueue. אפשר לשאול אותי על עסקים, מחירים, זמינות, התורים שלך או תפעול האפליקציה.';
+    : 'שלום! אני היועץ העסקי החכם שלך. אפשר לבקש ממני לנסח הודעות שיווק בוואטסאפ, לנתח את היומן וההכנסות שלך או לקבל רעיונות להגדלת התפוסה.';
 
   const [question, setQuestion] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
   const [minimized, setMinimized] = useState<boolean>(false);
-  const [expanded, setExpanded] = useState<boolean>(false);
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    { sender: 'ASSISTANT', text: welcomeMessage },
-  ]);
+  const [expanded, setExpanded] = useState<boolean>(true);
+  const [messages, setMessages] = useState<ChatMessage[]>([{ sender: 'ASSISTANT', text: welcomeMessage }]);
+  const [threads, setThreads] = useState<SavedThread[]>([]);
+  const [activeKey, setActiveKey] = useState('');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [historyReady, setHistoryReady] = useState(false);
   const [listening, setListening] = useState(false);
   const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
   const [attachedImage, setAttachedImage] = useState<AttachedImage | null>(null);
   const recognitionRef = useRef<SpeechRec | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const threadsRef = useRef<SavedThread[]>([]);
+  const activeKeyRef = useRef('');
+  const remoteRef = useRef(true);
+  const dirtyRef = useRef(false);
 
   useEffect(() => {
-    setMessages([{ sender: 'ASSISTANT', text: welcomeMessage }]);
-  }, [isOwner, isAdmin]);
+    threadsRef.current = threads;
+  }, [threads]);
 
   useEffect(() => {
-    if (!minimized) {
+    activeKeyRef.current = activeKey;
+  }, [activeKey]);
+
+  useEffect(() => {
+    setHistoryReady(false);
+    dirtyRef.current = false;
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (!canUseAssistant || !user?.id || !isOpen || historyReady) return;
+    let cancelled = false;
+    const welcome = welcomeMessage;
+    const applyLoaded = (loaded: SavedThread[]) => {
+      if (dirtyRef.current) return;
+      if (loaded.length === 0) {
+        const draft = makeDraft(welcome);
+        setThreads([draft]);
+        setActiveKey(draft.localKey);
+        setMessages(draft.messages);
+        return;
+      }
+      setThreads(loaded);
+      setActiveKey(loaded[0].localKey);
+      setMessages(loaded[0].messages.length ? loaded[0].messages : [{ sender: 'ASSISTANT', text: welcome }]);
+    };
+
+    (async () => {
+      try {
+        const res = await axiosClient.get('/ai/conversations');
+        if (cancelled) return;
+        remoteRef.current = true;
+        applyLoaded((res.data?.conversations || []).map(mapServerThread));
+      } catch (err: any) {
+        if (cancelled || err?.response?.status === 403) return;
+        remoteRef.current = false;
+        applyLoaded(readLocalThreads(user.id));
+      } finally {
+        if (!cancelled) setHistoryReady(true);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [canUseAssistant, user?.id, isOpen, historyReady, welcomeMessage]);
+
+  useEffect(() => {
+    if (!user?.id || !historyReady || remoteRef.current) return;
+    localStorage.setItem(
+      storageKey(user.id),
+      JSON.stringify(
+        threads.map((thread) => ({
+          localKey: thread.localKey,
+          title: thread.title,
+          createdAt: thread.createdAt,
+          updatedAt: thread.updatedAt,
+          messages: stripMessages(thread.messages),
+        }))
+      )
+    );
+  }, [threads, user?.id, historyReady]);
+
+  useEffect(() => {
+    if (!minimized && isOpen) {
       bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [messages, loading, minimized]);
+  }, [messages, loading, minimized, isOpen]);
 
-  if (!isOpen) return null;
+  useEffect(() => () => {
+    window.speechSynthesis?.cancel();
+    recognitionRef.current?.stop();
+  }, []);
+
+  if (!canUseAssistant || !isOpen) return null;
 
   const stopSpeaking = () => {
     window.speechSynthesis?.cancel();
@@ -158,27 +327,61 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
     recognition.start();
   };
 
-  const onPickImage = (file?: File | null) => {
+  const onPickImage = async (file?: File | null) => {
     if (!file) return;
     if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
       showToast('אפשר לצרף JPG, PNG, WEBP או GIF.');
       return;
     }
-    if (file.size > 4 * 1024 * 1024) {
-      showToast('התמונה גדולה מדי. אפשר לצרף עד 4MB.');
+    if (file.size > 8 * 1024 * 1024) {
+      showToast('התמונה גדולה מדי. אפשר לצרף עד 8MB לפני הכיווץ.');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result || '');
-      const data = result.includes(',') ? result.split(',')[1] : '';
-      if (!data) {
-        showToast('לא הצלחנו לקרוא את התמונה.');
+    try {
+      const compressed = await compressImageFile(file);
+      if (Math.ceil((compressed.data.length * 3) / 4) > 4 * 1024 * 1024) {
+        showToast('גם אחרי הכיווץ התמונה גדולה מדי.');
         return;
       }
-      setAttachedImage({ mimeType: file.type, data, preview: result });
-    };
-    reader.readAsDataURL(file);
+      setAttachedImage(compressed);
+    } catch {
+      showToast('לא הצלחנו לכווץ את התמונה.');
+    }
+  };
+
+  const persistThread = async (thread: SavedThread): Promise<SavedThread> => {
+    const body = { title: thread.title, messages: stripMessages(thread.messages) };
+    if (!remoteRef.current) return thread;
+    try {
+      if (thread.id) {
+        await axiosClient.put(`/ai/conversations/${thread.id}`, body);
+        return thread;
+      }
+      const res = await axiosClient.post('/ai/conversations', body);
+      const id = Number(res.data?.conversation?.id);
+      if (!id) return thread;
+      return {
+        ...thread,
+        id,
+        localKey: `srv-${id}`,
+        title: String(res.data?.conversation?.title || thread.title),
+      };
+    } catch (err: any) {
+      if (err?.response?.status === 403) throw err;
+      remoteRef.current = false;
+      return thread;
+    }
+  };
+
+  const storeThread = (previousKey: string, saved: SavedThread, nextMessages: ChatMessage[]) => {
+    const nextThread = { ...saved, messages: nextMessages };
+    setThreads((prev) => {
+      const exists = prev.some((thread) => thread.localKey === previousKey);
+      return exists
+        ? prev.map((thread) => (thread.localKey === previousKey ? nextThread : thread))
+        : [nextThread, ...prev];
+    });
+    if (saved.localKey !== previousKey) setActiveKey(saved.localKey);
   };
 
   const sendQuestion = async (textToAsk: string, imageFile?: AttachedImage | null) => {
@@ -194,8 +397,14 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
     setAttachedImage(null);
     setLoading(true);
     setMinimized(false);
+    setDrawerOpen(false);
+    dirtyRef.current = true;
     stopSpeaking();
 
+    let assistantMessage: ChatMessage = {
+      sender: 'ASSISTANT',
+      text: 'לא הצלחתי להתחבר כרגע. נסה לשאול שוב בעוד רגע.',
+    };
     try {
       const res = await axiosClient.post('/ai/assistant', {
         question: display === 'מה מופיע בתמונה?' && !clean ? '' : display,
@@ -203,63 +412,182 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
         history: updatedHistory.slice(-6).map((message) => ({ sender: message.sender, text: message.text })),
         currentPath: window.location.pathname,
       });
-      setMessages((prev) => [
-        ...prev,
-        {
+      assistantMessage = {
+        sender: 'ASSISTANT',
+        text: res.data?.answer || 'לא התקבלה תשובה כרגע.',
+        offerCopy: Boolean(res.data?.offerCopy),
+      };
+    } catch (err: any) {
+      if (err?.response?.status === 403) {
+        assistantMessage = {
           sender: 'ASSISTANT',
-          text: res.data?.answer || 'לא התקבלה תשובה כרגע.',
-          offerCopy: Boolean(res.data?.offerCopy),
-        },
-      ]);
-    } catch {
-      setMessages((prev) => [
-        ...prev,
-        {
-          sender: 'ASSISTANT',
-          text: 'לא הצלחתי להתחבר כרגע. נסה לשאול שוב בעוד רגע.',
-        },
-      ]);
+          text: 'העוזר החכם זמין לבעלי עסקים ולמנהלי המערכת בלבד.',
+        };
+      }
     } finally {
       setLoading(false);
     }
+
+    const nextMessages = [...updatedHistory, assistantMessage];
+    setMessages(nextMessages);
+    const current = threadsRef.current.find((thread) => thread.localKey === activeKeyRef.current) || makeDraft(welcomeMessage);
+    const updated: SavedThread = {
+      ...current,
+      title: threadTitle(nextMessages, current.title),
+      updatedAt: new Date().toISOString(),
+      messages: nextMessages.map((message) => ({ sender: message.sender, text: message.text, offerCopy: message.offerCopy })),
+    };
+    try {
+      const saved = await persistThread(updated);
+      storeThread(current.localKey, { ...saved, messages: nextMessages }, nextMessages);
+    } catch {
+      showToast('לא הצלחנו לשמור את השיחה.');
+    }
   };
+
+  const startNewChat = () => {
+    const current = threadsRef.current.find((thread) => thread.localKey === activeKeyRef.current);
+    if (current && !current.messages.some((message) => message.sender === 'USER')) {
+      setDrawerOpen(false);
+      setMessages(current.messages.length ? current.messages : [{ sender: 'ASSISTANT', text: welcomeMessage }]);
+      return;
+    }
+    const draft = makeDraft(welcomeMessage);
+    setThreads((prev) => [draft, ...prev]);
+    setActiveKey(draft.localKey);
+    setMessages(draft.messages);
+    setQuestion('');
+    setAttachedImage(null);
+    setDrawerOpen(false);
+    stopSpeaking();
+  };
+
+  const openThread = (thread: SavedThread) => {
+    setActiveKey(thread.localKey);
+    setMessages(thread.messages.length ? thread.messages : [{ sender: 'ASSISTANT', text: welcomeMessage }]);
+    setDrawerOpen(false);
+    setQuestion('');
+    setAttachedImage(null);
+    stopSpeaking();
+  };
+
+  const removeThread = async (thread: SavedThread) => {
+    const ok = await showConfirm({
+      title: 'מחיקת שיחה',
+      message: `למחוק את השיחה "${thread.title}"?`,
+      confirmText: 'כן, מחק לצמיתות',
+      cancelText: 'ביטול',
+      isDanger: true,
+    });
+    if (!ok) return;
+    try {
+      if (remoteRef.current && thread.id) await axiosClient.delete(`/ai/conversations/${thread.id}`);
+    } catch (err: any) {
+      if (err?.response?.status !== 404) {
+        showToast(err.response?.data?.error || 'מחיקת השיחה נכשלה.');
+        return;
+      }
+    }
+    const remaining = threadsRef.current.filter((item) => item.localKey !== thread.localKey);
+    if (remaining.length === 0) {
+      const draft = makeDraft(welcomeMessage);
+      setThreads([draft]);
+      setActiveKey(draft.localKey);
+      setMessages(draft.messages);
+      return;
+    }
+    setThreads(remaining);
+    if (activeKeyRef.current === thread.localKey) {
+      setActiveKey(remaining[0].localKey);
+      setMessages(remaining[0].messages);
+    }
+  };
+
+  const removeAllThreads = async () => {
+    const ok = await showConfirm({
+      title: 'מחיקת כל השיחות',
+      message: 'למחוק את כל שיחות העוזר החכם? הפעולה אינה ניתנת לשחזור.',
+      confirmText: 'כן, מחק לצמיתות',
+      cancelText: 'ביטול',
+      isDanger: true,
+    });
+    if (!ok) return;
+    try {
+      if (remoteRef.current) await axiosClient.delete('/ai/conversations');
+    } catch (err: any) {
+      if (err?.response?.status !== 404) {
+        remoteRef.current = false;
+      }
+    }
+    if (user?.id) localStorage.removeItem(storageKey(user.id));
+    const draft = makeDraft(welcomeMessage);
+    setThreads([draft]);
+    setActiveKey(draft.localKey);
+    setMessages(draft.messages);
+    setDrawerOpen(false);
+    stopSpeaking();
+  };
+
+  const clearCurrent = async () => {
+    const fresh: ChatMessage[] = [{ sender: 'ASSISTANT', text: 'השיחה נוקתה. במה אוכל לעזור לך עכשיו?' }];
+    setMessages(fresh);
+    stopSpeaking();
+    const current = threadsRef.current.find((thread) => thread.localKey === activeKeyRef.current);
+    if (!current) return;
+    const updated: SavedThread = { ...current, title: 'שיחה חדשה', messages: fresh, updatedAt: new Date().toISOString() };
+    try {
+      const saved = await persistThread(updated);
+      storeThread(current.localKey, saved, fresh);
+    } catch {
+      storeThread(current.localKey, updated, fresh);
+    }
+  };
+
   return (
     <div
       className={`fixed bottom-3 left-3 z-40 transition-all duration-200 pointer-events-auto ${
-        isAdmin
-          ? expanded
-            ? 'w-[calc(100vw-1.5rem)] max-w-[680px]'
-            : 'w-[calc(100vw-1.5rem)] max-w-[460px]'
-          : expanded
-            ? 'w-[calc(100vw-1.5rem)] max-w-[520px]'
-            : 'w-[calc(100vw-1.5rem)] max-w-[340px]'
+        expanded
+          ? 'w-[calc(100vw-1.5rem)] max-w-[860px]'
+          : 'w-[calc(100vw-1.5rem)] max-w-[680px]'
       }`}
       dir="rtl"
     >
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
+      <div className="relative bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
         <div className="bg-gradient-to-r from-blue-600 to-indigo-700 text-white px-3.5 py-2.5 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-white/15 flex items-center justify-center">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
               <svg className="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
               </svg>
             </div>
-            <div>
-              <p className="text-xs font-black">
-                {isAdmin ? 'עוזר מנהל המערכת' : isOwner ? 'היועץ העסקי החכם' : 'העוזר החכם של SmartQueue'}
-              </p>
+            <div className="min-w-0">
+              <p className="text-xs font-black truncate">{isAdmin ? 'עוזר מנהל המערכת' : 'היועץ העסקי החכם'}</p>
               <p className="text-[10px] text-blue-100">מחובר לנתונים של התפקיד שלך בלבד</p>
             </div>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
             {!minimized && (
               <>
                 <button
                   type="button"
+                  title="שיחות שמורות"
+                  onClick={() => setDrawerOpen((prev) => !prev)}
+                  className="px-2 h-6 rounded-md bg-white/10 hover:bg-white/20 text-white text-[10px] font-bold cursor-pointer"
+                >
+                  שיחות
+                </button>
+                <button
+                  type="button"
+                  title="שיחה חדשה"
+                  onClick={startNewChat}
+                  className="px-2 h-6 rounded-md bg-white/10 hover:bg-white/20 text-white text-[10px] font-bold cursor-pointer"
+                >
+                  שיחה חדשה +
+                </button>
+                <button
+                  type="button"
                   title="נקה שיחה"
-                  onClick={() =>
-                    setMessages([{ sender: 'ASSISTANT', text: 'השיחה נוקתה. במה אוכל לעזור לך עכשיו?' }])
-                  }
+                  onClick={clearCurrent}
                   className="px-2 h-6 rounded-md bg-white/10 hover:bg-white/20 text-white text-[10px] font-bold cursor-pointer"
                 >
                   נקה
@@ -295,16 +623,9 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
 
         {!minimized && (
           <>
-            <div
-              className={`p-3 overflow-y-auto space-y-2.5 bg-slate-50/70 transition-all duration-200 ${
-                isAdmin ? (expanded ? 'h-[28rem]' : 'h-80') : expanded ? 'h-80' : 'h-48'
-              }`}
-            >
+            <div className={`relative p-3 overflow-y-auto space-y-2.5 bg-slate-50/70 transition-all duration-200 ${expanded ? 'h-[32rem]' : 'h-80'}`}>
               {messages.map((msg, idx) => (
-                <div
-                  key={idx}
-                  className={`flex ${msg.sender === 'USER' ? 'justify-start' : 'justify-end'}`}
-                >
+                <div key={`${activeKey}-${idx}`} className={`flex ${msg.sender === 'USER' ? 'justify-start' : 'justify-end'}`}>
                   <div
                     className={`max-w-[88%] px-3 py-2 rounded-2xl leading-relaxed whitespace-pre-line ${
                       expanded ? 'text-sm' : 'text-xs'
@@ -318,8 +639,8 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
                       <img src={msg.imagePreview} alt="תמונה שנשלחה" className="mb-2 max-h-36 rounded-xl object-cover" />
                     )}
                     {msg.text}
-                    {isAdmin && msg.sender === 'ASSISTANT' && (
-                      <div className="mt-1.5 pt-1 border-t border-slate-100 flex justify-end">
+                    {msg.sender === 'ASSISTANT' && (
+                      <div className="mt-1.5 pt-1 border-t border-slate-100 flex justify-end gap-3">
                         <button
                           type="button"
                           onClick={() => speakReply(msg.text, idx)}
@@ -327,20 +648,18 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
                         >
                           {speakingIndex === idx ? 'הפסק הקראה' : 'הקרא'}
                         </button>
-                      </div>
-                    )}
-                    {msg.sender === 'ASSISTANT' && msg.offerCopy && (
-                      <div className="mt-1.5 pt-1 border-t border-slate-100 flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(msg.text);
-                            showToast('התשובה הועתקה ללוח!');
-                          }}
-                          className="text-[10px] font-bold text-slate-400 hover:text-blue-600 cursor-pointer"
-                        >
-                          📋 העתק טקסט
-                        </button>
+                        {msg.offerCopy && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(msg.text);
+                              showToast('התשובה הועתקה ללוח!');
+                            }}
+                            className="text-[10px] font-bold text-slate-400 hover:text-blue-600 cursor-pointer"
+                          >
+                            📋 העתק טקסט
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -356,6 +675,35 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
                 </div>
               )}
               <div ref={bottomRef} />
+
+              {drawerOpen && (
+                <div className="absolute inset-0 z-10 bg-white flex flex-col">
+                  <div className="px-3 py-2 border-b border-slate-100 flex items-center justify-between gap-2">
+                    <p className="text-sm font-black text-slate-900">שיחות שמורות</p>
+                    <button type="button" onClick={startNewChat} className="px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-black cursor-pointer">
+                      שיחה חדשה +
+                    </button>
+                  </div>
+                  <div className="flex-1 overflow-y-auto">
+                    {threads.length === 0 ? (
+                      <p className="p-4 text-xs text-slate-400">אין שיחות שמורות עדיין.</p>
+                    ) : threads.map((thread) => (
+                      <div key={thread.localKey} className={`flex items-center gap-2 px-3 py-2.5 border-b border-slate-50 ${thread.localKey === activeKey ? 'bg-blue-50' : ''}`}>
+                        <button type="button" onClick={() => openThread(thread)} className="flex-1 min-w-0 text-right cursor-pointer">
+                          <p className="text-xs font-black text-slate-900 truncate">{thread.title}</p>
+                          <p className="text-[10px] font-bold text-slate-400 mt-0.5">{formatThreadDate(thread.updatedAt || thread.createdAt)}</p>
+                        </button>
+                        <button type="button" onClick={() => removeThread(thread)} className="text-[10px] font-black text-red-600 cursor-pointer shrink-0">
+                          מחק
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <button type="button" onClick={removeAllThreads} className="m-3 px-3 py-2 rounded-xl bg-red-50 text-red-700 border border-red-100 text-[11px] font-black cursor-pointer">
+                    מחיקת כל השיחות
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="px-2.5 py-1.5 bg-white border-t border-slate-100 flex gap-1.5 overflow-x-auto">
@@ -374,69 +722,59 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                sendQuestion(question, isAdmin ? attachedImage : null);
+                sendQuestion(question, attachedImage);
               }}
               className="p-2 bg-white border-t border-slate-100 space-y-1.5"
             >
-              {isAdmin && attachedImage && (
+              {attachedImage && (
                 <div className="flex items-center gap-2 px-1">
                   <img src={attachedImage.preview} alt="תצוגה מקדימה" className="h-10 w-10 rounded-lg object-cover border border-slate-200" />
-                  <span className="text-[10px] font-bold text-slate-500">תמונה מוכנה לשליחה</span>
+                  <span className="text-[10px] font-bold text-slate-500">תמונה כווצה ומוכנה לשליחה</span>
                   <button type="button" onClick={() => setAttachedImage(null)} className="text-[10px] font-black text-red-600 cursor-pointer">הסר</button>
                 </div>
               )}
               <div className="flex items-center gap-1.5">
-              {isAdmin && (
-                <>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp,image/gif"
-                    className="hidden"
-                    onChange={(event) => {
-                      onPickImage(event.target.files?.[0]);
-                      event.target.value = '';
-                    }}
-                  />
-                  <button
-                    type="button"
-                    title="צרף תמונה"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-black cursor-pointer"
-                  >
-                    🖼️
-                  </button>
-                  <button
-                    type="button"
-                    title={listening ? 'עצור הכתבה' : 'הכתבה קולית'}
-                    onClick={toggleDictation}
-                    className={`w-8 h-8 rounded-xl text-sm font-black cursor-pointer ${listening ? 'bg-red-600 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'}`}
-                  >
-                    🎤
-                  </button>
-                </>
-              )}
-              <input
-                type="text"
-                maxLength={350}
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-                placeholder={
-                  isAdmin
-                    ? 'שאלה, הכתבה או תמונה למנהל המערכת...'
-                    : isOwner
-                    ? 'בקש ניסוח הודעה, ניתוח יומן או עזרה...'
-                    : 'שאל כל שאלה על העסקים או התורים...'
-                }
-                className="flex-1 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-blue-500"
-              />
-              <button
-                type="submit"
-                disabled={(!question.trim() && !(isAdmin && attachedImage)) || loading}
-                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-xs font-black rounded-xl transition-colors cursor-pointer"
-              >
-                שלח
-              </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  className="hidden"
+                  onChange={(event) => {
+                    onPickImage(event.target.files?.[0]);
+                    event.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  title="צרף תמונה"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-black cursor-pointer"
+                >
+                  🖼️
+                </button>
+                <button
+                  type="button"
+                  title={listening ? 'עצור הכתבה' : 'הכתבה קולית'}
+                  onClick={toggleDictation}
+                  className={`w-8 h-8 rounded-xl text-sm font-black cursor-pointer ${listening ? 'bg-red-600 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'}`}
+                >
+                  🎤
+                </button>
+                <input
+                  type="text"
+                  maxLength={350}
+                  value={question}
+                  onChange={(e) => setQuestion(e.target.value)}
+                  placeholder={isAdmin ? 'שאלה, הכתבה או תמונה למנהל המערכת...' : 'בקש ניסוח הודעה, ניתוח יומן או עזרה...'}
+                  className="flex-1 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-blue-500"
+                />
+                <button
+                  type="submit"
+                  disabled={(!question.trim() && !attachedImage) || loading}
+                  className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-xs font-black rounded-xl transition-colors cursor-pointer"
+                >
+                  שלח
+                </button>
               </div>
             </form>
           </>

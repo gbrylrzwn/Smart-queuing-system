@@ -51,6 +51,8 @@ const BusinessSubscription: React.FC = () => {
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
   const [requestingTrial, setRequestingTrial] = useState(false);
+  const [smsTopUp, setSmsTopUp] = useState<100 | 250 | 500>(100);
+  const [requestingSms, setRequestingSms] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   const [supportContact, setSupportContact] = useState<{
     phone: string;
@@ -376,6 +378,20 @@ const BusinessSubscription: React.FC = () => {
     }
   };
 
+  const requestSmsTopUp = async () => {
+    if (!business || requestingSms) return;
+    try {
+      setRequestingSms(true);
+      const res = await axiosClient.post('/business/sms-quota-request', { amount: smsTopUp });
+      applySupportPayload(res.data);
+      showToast(res.data?.message || 'הבקשה לתוספת מכסת SMS נשלחה למנהל המערכת.');
+    } catch (err: any) {
+      showToast(err.response?.data?.error || 'לא הצלחנו לשלוח את בקשת המכסה.');
+    } finally {
+      setRequestingSms(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col font-sans" dir="rtl">
       <Navbar />
@@ -427,6 +443,28 @@ const BusinessSubscription: React.FC = () => {
                   <p className="text-[11px] font-bold text-gray-400">תזכורות שנשלחו החודש</p>
                   <p className="text-lg font-black text-gray-900 mt-1">{sent}</p>
                   <p className="text-[11px] text-gray-500">מתוך {quota} • נותרו {remaining}</p>
+                  <div className="mt-3 pt-3 border-t border-gray-200 space-y-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {([100, 250, 500] as const).map((amount) => (
+                        <button
+                          key={amount}
+                          type="button"
+                          onClick={() => setSmsTopUp(amount)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer border ${smsTopUp === amount ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-gray-200'}`}
+                        >
+                          +{amount} SMS
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={requestSmsTopUp}
+                      disabled={requestingSms}
+                      className="w-full px-3 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 text-white text-[11px] font-black rounded-xl cursor-pointer"
+                    >
+                      {requestingSms ? 'שולח בקשה...' : 'בקש תוספת מכסת SMS ממנהל המערכת'}
+                    </button>
+                  </div>
                 </div>
                 <div className="rounded-2xl bg-gray-50 border border-gray-100 p-4">
                   <p className="text-[11px] font-bold text-gray-400">סיום תקופת הניסיון</p>

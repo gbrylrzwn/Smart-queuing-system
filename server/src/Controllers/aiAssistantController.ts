@@ -1,7 +1,10 @@
 import { Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
+import { Prisma } from '@prisma/client';
 import prisma from '../Config/db';
 import { AiService } from '../Services/aiService';
+
+const AI_ALLOWED_ROLES = new Set(['BUSINESS_OWNER', 'SUPER_ADMIN', 'ADMIN']);
 
 const CATEGORY_LABELS: Record<string, string> = {
   HAIR_SALON: 'מספרה ועיצוב שיער',
@@ -64,8 +67,27 @@ const startOfToday = () => {
 const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 
-const readAdminImage = (value: unknown, role: string): { mimeType: string; data: string } | null => {
-  if (!value || role !== 'SUPER_ADMIN' || typeof value !== 'object') return null;
+const requireAiUser = async (req: Request, res: Response): Promise<{ userId: number; role: string } | null> => {
+  const authUser = extractOptionalUser(req);
+  if (!authUser || !AI_ALLOWED_ROLES.has(authUser.role)) {
+    res.status(403).json({ error: 'העוזר החכם זמין לבעלי עסקים ולמנהלי המערכת בלבד.' });
+    return null;
+  }
+  const record = await prisma.user.findUnique({
+    where: { id: authUser.userId },
+    select: { role: true },
+  });
+  const dbRole = String(record?.role || '');
+  if (!record || dbRole === 'CLIENT' || dbRole === 'STAFF') {
+    res.status(403).json({ error: 'העוזר החכם זמין לבעלי עסקים ולמנהלי המערכת בלבד.' });
+    return null;
+  }
+  const role = dbRole === 'BUSINESS_OWNER' || dbRole === 'SUPER_ADMIN' ? dbRole : authUser.role;
+  return { userId: authUser.userId, role };
+};
+
+const readAttachedImage = (value: unknown): { mimeType: string; data: string } | null => {
+  if (!value || typeof value !== 'object') return null;
   const mimeType = String((value as { mimeType?: string }).mimeType || '').toLowerCase();
   const data = String((value as { data?: string }).data || '').replace(/\s/g, '');
   if (!mimeType && !data) return null;
@@ -81,11 +103,12 @@ const readAdminImage = (value: unknown, role: string): { mimeType: string; data:
 
 export const askAiAssistant = async (req: Request, res: Response): Promise<void> => {
   try {
-    const authUser = extractOptionalUser(req);
-    const role = authUser?.role || 'CLIENT';
+    const actor = await requireAiUser(req, res);
+    if (!actor) return;
+    const role = actor.role;
     let image: { mimeType: string; data: string } | null = null;
     try {
-      image = readAdminImage(req.body?.image, role);
+      image = readAttachedImage(req.body?.image);
     } catch (imageError: any) {
       res.status(400).json({ error: imageError?.message || 'התמונה אינה תקינה.' });
       return;
@@ -104,7 +127,7 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       return;
     }
 
-    const userId = authUser?.userId || null;
+    const userId = actor.userId;
     const currentPath = String(req.body?.currentPath || '/');
     const rawHistory = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
     const nowStr = new Date().toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' });
@@ -234,7 +257,7 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       ההקשר הבא שייך אך ורק לעסק של המשתמש המחובר. אין בו נתונים של עסקים אחרים.
       ${scopedContext}
       `.trim();
-    } else if (role === 'SUPER_ADMIN' && userId) {
+    } else if ((role === 'SUPER_ADMIN' || role === 'ADMIN') && userId) {
       const [totalBusinesses, activeSubs, trialSubs, suspendedSubs, totalAppointments, settings] = await Promise.all([
         prisma.business.count(),
         prisma.business.count({ where: { subscriptionStatus: 'ACTIVE' } }),
@@ -262,87 +285,12 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       })}
       `.trim();
     } else {
-      const businesses = await prisma.business.findMany({
-        where: { subscriptionStatus: { not: 'SUSPENDED' } },
-        select: {
-          name: true,
-          category: true,
-          address: true,
-          services: { select: { name: true, price: true, durationMinutes: true } },
-          workingHours: { select: { day: true, isOpen: true, openTime: true, closeTime: true } },
-        },
-        take: 30,
-      });
-
-      const businessesSummary = businesses.map((business) => ({
-        name: business.name,
-        category: CATEGORY_LABELS[business.category] || business.category,
-        address: business.address,
-        services: business.services,
-        workingHours: business.workingHours,
-      }));
-
-      let myAppointments: unknown = 'המשתמש אינו מחובר, ולכן אין תורים אישיים להצגה.';
-      let myWaitlist: unknown[] = [];
-      if (userId) {
-        const [apps, waiting] = await Promise.all([
-          prisma.appointment.findMany({
-            where: {
-              clientId: userId,
-              status: { in: ['CONFIRMED', 'PENDING'] },
-              date: { gte: today },
-            },
-            include: {
-              business: { select: { name: true, address: true } },
-              service: { select: { name: true, price: true } },
-            },
-            orderBy: { date: 'asc' },
-            take: 10,
-          }),
-          prisma.waitlist.findMany({
-            where: { clientId: userId, date: { gte: today } },
-            include: {
-              business: { select: { name: true } },
-              service: { select: { name: true } },
-            },
-            orderBy: { date: 'asc' },
-            take: 8,
-          }),
-        ]);
-
-        myAppointments =
-          apps.length > 0
-            ? apps.map((appointment) => ({
-                business: appointment.business?.name,
-                address: appointment.business?.address,
-                service: appointment.service?.name,
-                price: appointment.service?.price,
-                date: isoDate(appointment.date),
-                time: `${appointment.startTime}-${appointment.endTime}`,
-                staff: appointment.staffName || 'ללא העדפה',
-                status: appointment.status,
-              }))
-            : 'למשתמש המחובר אין תורים עתידיים פעילים כרגע.';
-        myWaitlist = waiting.map((item) => ({
-          business: item.business?.name,
-          service: item.service?.name,
-          date: isoDate(item.date),
-        }));
-      }
-
-      scopedContext = `
-      ${identity}
-      תפקיד העוזר: עוזר ללקוח הקצה. עזור בחיפוש עסק, במחירים, בשעות, בקביעה, בביטול, ברשימת המתנה ובהסבר על השימוש באפליקציה, וענה גם על שאלות פתוחות אחרות.
-      מותר להציג את קטלוג העסקים הפעילים (שם, קטגוריה, כתובת, שירותים, מחירים ושעות) ואת התורים ורשימת ההמתנה של המשתמש הזה בלבד.
-      אסור להציג תורים של לקוחות אחרים, טלפונים, הכנסות בעל עסק, הערות CRM או נתוני מנוי פנימיים.
-      עסקים פעילים: ${JSON.stringify(businessesSummary)}
-      התורים של המשתמש הנוכחי: ${JSON.stringify(myAppointments)}
-      רשימת ההמתנה של המשתמש הנוכחי: ${JSON.stringify(myWaitlist)}
-      `.trim();
+      res.status(403).json({ error: 'העוזר החכם זמין לבעלי עסקים ולמנהלי המערכת בלבד.' });
+      return;
     }
 
     const imageNote = image
-      ? '\n\nהמנהל צירף תמונה לשאלה. ענה לפי מה שנראה בתמונה ובהקשר של SmartQueue, ואל תמציא טקסט שאינו קריא בה.'
+      ? '\n\nהמשתמש צירף תמונה לשאלה. ענה לפי מה שנראה בתמונה ובהקשר של SmartQueue, ואל תמציא טקסט שאינו קריא בה.'
       : '';
     const systemInstruction = `${PLATFORM_GUIDE}\n\n${scopedContext}${imageNote}`;
     const conversationContents = rawHistory.map((message: any) => ({
@@ -375,5 +323,209 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       answer: 'לא הצלחתי לשלוף את נתוני החשבון כרגע. נסה לשאול שוב בעוד רגע.',
       offerCopy: false,
     });
+  }
+};
+
+type StoredAiMessage = { sender: 'USER' | 'ASSISTANT'; text: string };
+
+let aiStoreReady: Promise<void> | null = null;
+
+const ensureAiConversationStore = async () => {
+  if (!aiStoreReady) {
+    aiStoreReady = (async () => {
+      await prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS "AiConversation" (
+          "id" SERIAL PRIMARY KEY,
+          "userId" INTEGER NOT NULL,
+          "title" VARCHAR(120) NOT NULL,
+          "messages" TEXT NOT NULL,
+          "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+      await prisma.$executeRawUnsafe(`
+        CREATE INDEX IF NOT EXISTS "AiConversation_userId_updatedAt_idx"
+        ON "AiConversation" ("userId", "updatedAt")
+      `);
+    })().catch((error) => {
+      aiStoreReady = null;
+      throw error;
+    });
+  }
+  await aiStoreReady;
+};
+
+const parseStoredMessages = (raw: unknown): StoredAiMessage[] => {
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item) => item && (item.sender === 'USER' || item.sender === 'ASSISTANT'))
+      .map((item) => ({
+        sender: item.sender as 'USER' | 'ASSISTANT',
+        text: String(item.text || '').slice(0, 4000),
+      }))
+      .filter((item) => item.text.length > 0)
+      .slice(-40);
+  } catch {
+    return [];
+  }
+};
+
+const readIncomingMessages = (value: unknown): StoredAiMessage[] | null => {
+  if (!Array.isArray(value)) return [];
+  if (value.length > 40) return null;
+  const messages = value
+    .map((item) => ({
+      sender: item?.sender === 'USER' ? 'USER' as const : item?.sender === 'ASSISTANT' ? 'ASSISTANT' as const : null,
+      text: String(item?.text || '').trim().slice(0, 4000),
+    }))
+    .filter((item) => item.sender && item.text.length > 0) as StoredAiMessage[];
+  if (JSON.stringify(messages).length > 120000) return null;
+  return messages;
+};
+
+const conversationTitle = (requested: unknown, messages: StoredAiMessage[]) => {
+  const explicit = String(requested || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+  if (explicit) return explicit;
+  const firstUser = messages.find((message) => message.sender === 'USER')?.text || '';
+  const compact = firstUser.replace(/\s+/g, ' ').replace('[תמונה מצורפת]', '').trim().slice(0, 48);
+  return compact || 'שיחה חדשה';
+};
+
+const mapConversationRow = (row: { id: number | bigint; title: string; messages: string; createdAt: Date; updatedAt: Date }) => ({
+  id: Number(row.id),
+  title: row.title,
+  createdAt: new Date(row.createdAt).toISOString(),
+  updatedAt: new Date(row.updatedAt).toISOString(),
+  messages: parseStoredMessages(row.messages),
+});
+
+const aiStoreError = (res: Response, error: unknown) => {
+  console.error('ai conversation store error:', error);
+  res.status(503).json({ error: 'שמירת היסטוריית השיחות אינה זמינה כרגע.' });
+};
+
+export const listAiConversations = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const actor = await requireAiUser(req, res);
+    if (!actor) return;
+    await ensureAiConversationStore();
+    const rows = await prisma.$queryRaw<Array<{ id: number; title: string; messages: string; createdAt: Date; updatedAt: Date }>>(Prisma.sql`
+      SELECT id, title, messages, "createdAt", "updatedAt"
+      FROM "AiConversation"
+      WHERE "userId" = ${actor.userId}
+      ORDER BY "updatedAt" DESC
+      LIMIT 30
+    `);
+    res.status(200).json({ conversations: rows.map(mapConversationRow) });
+  } catch (error) {
+    aiStoreError(res, error);
+  }
+};
+
+export const createAiConversation = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const actor = await requireAiUser(req, res);
+    if (!actor) return;
+    const messages = readIncomingMessages(req.body?.messages);
+    if (!messages) {
+      res.status(400).json({ error: 'השיחה ארוכה מדי לשמירה.' });
+      return;
+    }
+    await ensureAiConversationStore();
+    const countRows = await prisma.$queryRaw<Array<{ count: number }>>(Prisma.sql`
+      SELECT COUNT(*)::int AS count FROM "AiConversation" WHERE "userId" = ${actor.userId}
+    `);
+    const count = Number(countRows[0]?.count || 0);
+    if (count >= 30) {
+      await prisma.$executeRaw(Prisma.sql`
+        DELETE FROM "AiConversation"
+        WHERE id IN (
+          SELECT id FROM "AiConversation"
+          WHERE "userId" = ${actor.userId}
+          ORDER BY "updatedAt" ASC
+          LIMIT ${count - 29}
+        )
+      `);
+    }
+    const title = conversationTitle(req.body?.title, messages);
+    const rows = await prisma.$queryRaw<Array<{ id: number; title: string; messages: string; createdAt: Date; updatedAt: Date }>>(Prisma.sql`
+      INSERT INTO "AiConversation" ("userId", title, messages, "createdAt", "updatedAt")
+      VALUES (${actor.userId}, ${title}, ${JSON.stringify(messages)}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+      RETURNING id, title, messages, "createdAt", "updatedAt"
+    `);
+    res.status(201).json({ conversation: mapConversationRow(rows[0]) });
+  } catch (error) {
+    aiStoreError(res, error);
+  }
+};
+
+export const updateAiConversation = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const actor = await requireAiUser(req, res);
+    if (!actor) return;
+    const id = Number(req.params.id);
+    if (!id || Number.isNaN(id)) {
+      res.status(400).json({ error: 'מזהה שיחה לא תקין.' });
+      return;
+    }
+    const messages = readIncomingMessages(req.body?.messages);
+    if (!messages) {
+      res.status(400).json({ error: 'השיחה ארוכה מדי לשמירה.' });
+      return;
+    }
+    await ensureAiConversationStore();
+    const title = conversationTitle(req.body?.title, messages);
+    const rows = await prisma.$queryRaw<Array<{ id: number; title: string; messages: string; createdAt: Date; updatedAt: Date }>>(Prisma.sql`
+      UPDATE "AiConversation"
+      SET title = ${title}, messages = ${JSON.stringify(messages)}, "updatedAt" = CURRENT_TIMESTAMP
+      WHERE id = ${id} AND "userId" = ${actor.userId}
+      RETURNING id, title, messages, "createdAt", "updatedAt"
+    `);
+    if (!rows[0]) {
+      res.status(404).json({ error: 'השיחה לא נמצאה.' });
+      return;
+    }
+    res.status(200).json({ conversation: mapConversationRow(rows[0]) });
+  } catch (error) {
+    aiStoreError(res, error);
+  }
+};
+
+export const deleteAiConversation = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const actor = await requireAiUser(req, res);
+    if (!actor) return;
+    const id = Number(req.params.id);
+    if (!id || Number.isNaN(id)) {
+      res.status(400).json({ error: 'מזהה שיחה לא תקין.' });
+      return;
+    }
+    await ensureAiConversationStore();
+    const removed = await prisma.$executeRaw(Prisma.sql`
+      DELETE FROM "AiConversation" WHERE id = ${id} AND "userId" = ${actor.userId}
+    `);
+    if (!Number(removed)) {
+      res.status(404).json({ error: 'השיחה לא נמצאה.' });
+      return;
+    }
+    res.status(200).json({ message: 'השיחה נמחקה.' });
+  } catch (error) {
+    aiStoreError(res, error);
+  }
+};
+
+export const deleteAllAiConversations = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const actor = await requireAiUser(req, res);
+    if (!actor) return;
+    await ensureAiConversationStore();
+    await prisma.$executeRaw(Prisma.sql`
+      DELETE FROM "AiConversation" WHERE "userId" = ${actor.userId}
+    `);
+    res.status(200).json({ message: 'כל השיחות נמחקו.' });
+  } catch (error) {
+    aiStoreError(res, error);
   }
 };

@@ -49,6 +49,13 @@ router.get(
 );
 
 router.delete(
+  '/history',
+  authMiddleware,
+  roleMiddleware(['BUSINESS_OWNER']),
+  BusinessController.clearBusinessHistory
+);
+
+router.delete(
   '/history/:appointmentId',
   authMiddleware,
   roleMiddleware(['BUSINESS_OWNER']),
@@ -60,6 +67,13 @@ router.post(
   authMiddleware,
   roleMiddleware(['BUSINESS_OWNER']),
   BusinessController.contactPlatformAdmin
+);
+
+router.post(
+  '/sms-quota-request',
+  authMiddleware,
+  roleMiddleware(['BUSINESS_OWNER']),
+  BusinessController.requestSmsQuota
 );
 
 router.get(

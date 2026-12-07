@@ -21,6 +21,7 @@ import {
   listSupportThreads,
   loadAdminBusinessConversation,
   markAdminBusinessRead,
+  pendingSmsQuotaRequest,
   normalizeDefaultBusinessStatus,
   resolvePlatformSupportContact,
   suggestAdminReply,
@@ -28,7 +29,7 @@ import {
   type SupportStatusValue,
 } from '../Utils/supportDesk';
 import { bankAccountError, bankBranchError, mobilePhoneError } from '../Utils/inputValidation';
-import { dismissPlatformActivity, listPlatformActivity, recordPlatformActivity } from '../Services/activityLog';
+import { dismissAllPlatformActivity, dismissPlatformActivity, listPlatformActivity, recordPlatformActivity } from '../Services/activityLog';
 
 const BUSINESS_CATEGORIES = ['HAIR_SALON', 'CLINIC', 'BEAUTY_SALON', 'SPA', 'FITNESS_STUDIO'];
 
@@ -1108,6 +1109,78 @@ export class AdminController {
         return;
       }
       res.status(200).json({ message: 'הרשומה נמחקה מההיסטוריה.' });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * מחיקת כל יומן הפעילות של הפלטפורמה (סימון dismissed כדי שסנכרון לא יחזיר את הרשומות)
+   * DELETE /api/admin/activity
+   */
+  public static async clearActivityHistory(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const removed = await dismissAllPlatformActivity();
+      res.status(200).json({ message: 'היסטוריית הפעילות נמחקה.', removed });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * אישור בקשת תוספת מכסת SMS מתוך מרכז התמיכה
+   * POST /api/admin/support/businesses/:businessId/approve-sms-quota
+   */
+  public static async approveSmsQuotaRequest(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const businessId = Number(req.params.businessId);
+      const adminId = Number((req as any).user?.userId || (req as any).user?.id);
+      const amount = Number(req.body?.amount);
+      if (!businessId || Number.isNaN(businessId) || !adminId) {
+        res.status(400).json({ error: 'מזהה עסק לא תקין.' });
+        return;
+      }
+      if (![100, 250, 500].includes(amount)) {
+        res.status(400).json({ error: 'אפשר לאשר תוספת של 100, 250 או 500 הודעות בלבד.' });
+        return;
+      }
+
+      const existing = await loadAdminBusinessConversation(businessId);
+      if (!existing) {
+        res.status(404).json({ error: 'העסק לא נמצא.' });
+        return;
+      }
+      const pending = pendingSmsQuotaRequest(existing.messages || []);
+      if (pending !== amount) {
+        res.status(400).json({ error: 'לא נמצאה בקשת תוספת מכסת SMS פתוחה בסכום הזה.' });
+        return;
+      }
+
+      const updated = await prisma.business.update({
+        where: { id: businessId },
+        data: { smsQuota: { increment: amount } },
+        select: { id: true, name: true, smsQuota: true, smsUsedThisMonth: true },
+      });
+
+      const reply = `אושרה תוספת של ${amount} הודעות SMS למכסת העסק. המכסה המעודכנת היא ${updated.smsQuota}.`;
+      const sent = await appendAdminMessage(businessId, adminId, reply);
+      if (sent?.ownerId) {
+        await NotificationService.notifyUser({
+          userId: sent.ownerId,
+          title: 'אושרה תוספת מכסת SMS',
+          message: reply,
+          type: 'SUPPORT',
+          skipExternal: true,
+        });
+      }
+
+      res.status(200).json({
+        message: `נוספו ${amount} הודעות למכסת ה-SMS של ${updated.name}.`,
+        business: updated,
+        conversation: sent?.conversation || null,
+      });
     } catch (error) {
       next(error);
     }

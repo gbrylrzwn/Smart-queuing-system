@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
-import { showToast } from '../components/common/GlobalAlertModal';
+import { showConfirm, showToast } from '../components/common/GlobalAlertModal';
 
 const STATUS_OPTIONS = [
     { id: 'ALL', label: 'כל הסטטוסים' },
@@ -42,6 +42,7 @@ const BusinessHistory: React.FC = () => {
     const [appointments, setAppointments] = useState<any[]>([]);
     const [clients, setClients] = useState<any[]>([]);
     const [businessName, setBusinessName] = useState('');
+    const [clearing, setClearing] = useState(false);
 
     const loadHistory = async (filters?: { q?: string; status?: string; staff?: string; service?: string; from?: string; to?: string }) => {
         const next = {
@@ -76,14 +77,38 @@ const BusinessHistory: React.FC = () => {
         loadHistory();
     }, [user?.id, user?.role]);
 
+    const confirmDelete = (message: string) => showConfirm({
+        title: 'מחיקה לצמיתות',
+        message,
+        confirmText: 'כן, מחק לצמיתות',
+        cancelText: 'ביטול',
+        isDanger: true,
+    });
+
     const deleteRow = async (id: number) => {
-        if (!window.confirm('למחוק את הרשומה הזו מההיסטוריה? הפעולה אינה ניתנת לשחזור.')) return;
+        const ok = await confirmDelete('למחוק את הרשומה הזו מההיסטוריה? הפעולה אינה ניתנת לשחזור.');
+        if (!ok) return;
         try {
             await axiosClient.delete(`/business/history/${id}`);
             showToast('הרשומה נמחקה מההיסטוריה.');
             await loadHistory();
         } catch (err: any) {
             showToast(err.response?.data?.error || 'מחיקת הרשומה נכשלה.');
+        }
+    };
+
+    const clearAllHistory = async () => {
+        const ok = await confirmDelete('למחוק את כל היסטוריית התורים הקודמים של העסק? תורים עתידיים פעילים לא יימחקו. הפעולה אינה ניתנת לשחזור.');
+        if (!ok) return;
+        try {
+            setClearing(true);
+            const res = await axiosClient.delete('/business/history');
+            showToast(res.data?.message || 'היסטוריית התורים נמחקה.');
+            await loadHistory();
+        } catch (err: any) {
+            showToast(err.response?.data?.error || 'מחיקת ההיסטוריה נכשלה.');
+        } finally {
+            setClearing(false);
         }
     };
 
@@ -166,7 +191,17 @@ const BusinessHistory: React.FC = () => {
                     <div className="bg-white rounded-3xl border border-gray-100 shadow-xs overflow-hidden">
                         <div className="p-4 sm:p-5 border-b border-gray-100 flex items-center justify-between gap-3">
                             <h2 className="text-sm font-black text-gray-900">תורים קודמים ({appointments.length})</h2>
-                            {loading && <span className="text-[11px] font-bold text-gray-400">טוען...</span>}
+                            <div className="flex items-center gap-2">
+                                {loading && <span className="text-[11px] font-bold text-gray-400">טוען...</span>}
+                                <button
+                                    type="button"
+                                    onClick={clearAllHistory}
+                                    disabled={clearing}
+                                    className="px-3 py-1.5 bg-red-600 hover:bg-red-700 disabled:bg-gray-300 text-white rounded-xl text-[11px] font-black cursor-pointer"
+                                >
+                                    {clearing ? 'מוחק...' : 'מחיקת כל ההיסטוריה'}
+                                </button>
+                            </div>
                         </div>
                         <div className="overflow-x-auto">
                             <table className="w-full min-w-[860px] text-right text-xs">
