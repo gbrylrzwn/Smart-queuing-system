@@ -4,6 +4,8 @@ import { syncTierPrices } from '../Services/paymentGatewayService';
 import { NotificationService } from '../Services/notificationService';
 import {
   activateBusinessPaidCycle,
+  formatPaidUntil,
+  isPaidCycleActive,
   jerusalemMonthKey,
   paidCycleViolation,
   paymentMonthKey,
@@ -14,6 +16,7 @@ import {
 import {
   appendAdminMessage,
   countAdminUnread,
+  deleteBusinessSupportThread,
   listSupportConversations,
   listSupportThreads,
   loadAdminBusinessConversation,
@@ -25,6 +28,7 @@ import {
   type SupportStatusValue,
 } from '../Utils/supportDesk';
 import { bankAccountError, bankBranchError, mobilePhoneError } from '../Utils/inputValidation';
+import { dismissPlatformActivity, listPlatformActivity, recordPlatformActivity } from '../Services/activityLog';
 
 const BUSINESS_CATEGORIES = ['HAIR_SALON', 'CLINIC', 'BEAUTY_SALON', 'SPA', 'FITNESS_STUDIO'];
 
@@ -125,6 +129,14 @@ export class AdminController {
         res.status(404).json({ error: 'העסק לא נמצא.' });
         return;
       }
+      if (isPaidCycleActive(existing) && subscriptionStatus && subscriptionStatus !== 'ACTIVE') {
+        const lockText = `מנוי משולם ומוגן עד ${formatPaidUntil(existing.subscriptionPaidUntil)}`;
+        res.status(403).json({
+          error: `${lockText}. לא ניתן להשעות, לבטל או לשנות את סטטוס המנוי עד תום המחזור ששולם.`,
+          paidUntil: existing.subscriptionPaidUntil,
+        });
+        return;
+      }
       const lockError = paidCycleViolation(existing, req.body);
       if (lockError) {
         res.status(403).json({ error: lockError, paidUntil: existing.subscriptionPaidUntil });
@@ -143,7 +155,7 @@ export class AdminController {
       if (trialEndsAt !== undefined) {
         dataToUpdate.trialEndsAt = trialEndsAt ? new Date(trialEndsAt) : null;
       }
-      if (subscriptionStatus === 'SUSPENDED' && req.body?.violationReason) {
+      if (subscriptionStatus === 'SUSPENDED' && req.body?.violationReason && !isPaidCycleActive(existing)) {
         dataToUpdate.violationReason = String(req.body.violationReason).trim();
       }
       if (typeof smsQuota === 'number' && smsQuota >= 0) dataToUpdate.smsQuota = smsQuota;
@@ -166,6 +178,16 @@ export class AdminController {
         },
       });
 
+      if (subscriptionStatus || trialEndsAt !== undefined) {
+        const trialChange = subscriptionStatus === 'TRIAL' || trialEndsAt !== undefined;
+        void recordPlatformActivity({
+          sourceKey: `subscription-update:${businessId}:${Date.now()}`,
+          eventType: trialChange ? 'TRIAL' : 'APPROVAL',
+          title: trialChange ? 'עדכון תקופת ניסיון' : 'עדכון סטטוס מנוי',
+          detail: `${existing.name} (#${businessId}) · ${subscriptionStatus || 'עדכון תאריך ניסיון'}`,
+        });
+      }
+
       res.status(200).json({
         message: 'הגדרות המנוי והתעריף עודכנו בהצלחה.',
         business: withoutClearingSecrets(updated),
@@ -176,7 +198,7 @@ export class AdminController {
   }
 
   /**
-   * דוח הכנסות ורווחיות מלא למנהל הראשי (MRR, עלויות SMS, רווח נקי לפי עסק ולפי חודש)
+   * דו״ח הכנסות ורווחיות מלא למנהל הראשי (MRR, עלויות SMS, רווח נקי לפי עסק ולפי חודש)
    * GET /api/admin/financial-report
    */
   public static async getFinancialReport(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -190,49 +212,16 @@ export class AdminController {
         orderBy: { createdAt: 'asc' }
       });
 
-      // 1. חישוב רווחיות לפי עסק (חודש נוכחי)
-      const businessBreakdown = businesses.map((b) => {
-        const isActive = b.subscriptionStatus === 'ACTIVE';
-        const revenue = isActive ? (b.monthlyFee ?? 99) : 0;
-        const smsCost = Number(((b.smsUsedThisMonth || 0) * SMS_UNIT_COST).toFixed(2));
-        const netProfit = Number((revenue - smsCost).toFixed(2));
-
-        return {
-          id: b.id,
-          name: b.name,
-          ownerName: b.owner?.name || 'לא צוין',
-          subscriptionStatus: b.subscriptionStatus,
-          monthlyFee: b.monthlyFee ?? 99,
-          smsUsedThisMonth: b.smsUsedThisMonth || 0,
-          revenue,
-          smsCost,
-          netProfit,
-          createdAt: b.createdAt
-        };
-      });
-
-      let totalMonthlyRevenue = Number(
-        businessBreakdown.reduce((sum, b) => sum + b.revenue, 0).toFixed(2)
-      );
-      let totalMonthlySmsCost = Number(
-        businessBreakdown.reduce((sum, b) => sum + b.smsCost, 0).toFixed(2)
-      );
-      let totalMonthlyNetProfit = Number(
-        (totalMonthlyRevenue - totalMonthlySmsCost).toFixed(2)
-      );
-      const mrrRevenue = totalMonthlyRevenue;
-      const liveSmsCost = totalMonthlySmsCost;
-
+      // 1. גבייה בפועל לפי חודש ולפי עסק, ואז רווחיות החודש הנוכחי
       const now = new Date();
-      const monthlyHistory = [];
-      const monthNames = [
-        'ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני',
-        'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'
-      ];
       const jerusalemNow = jerusalemMonthKey(now);
       const [nowYearText, nowMonthText] = jerusalemNow.split('-');
       const nowYear = Number(nowYearText);
       const nowMonth = Number(nowMonthText);
+      const monthNames = [
+        'ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני',
+        'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'
+      ];
       const monthSlots: { key: string; label: string; periodLabel: string; end: Date }[] = [];
       for (let i = 5; i >= 0; i--) {
         const cursor = new Date(Date.UTC(nowYear, nowMonth - 1 - i, 15, 12, 0, 0));
@@ -260,7 +249,7 @@ export class AdminController {
             status: 'PAID',
             OR: [{ billingMonth: { in: monthKeys } }, { createdAt: { gte: historyStart } }],
           },
-          select: { amount: true, billingMonth: true, createdAt: true },
+          select: { businessId: true, amount: true, billingMonth: true, createdAt: true },
         }),
         prisma.notification.findMany({
           where: { type: 'REMINDER', createdAt: { gte: historyStart } },
@@ -268,27 +257,70 @@ export class AdminController {
         }),
       ]);
       const paidByMonth = new Map<string, number>();
+      const payersByMonth = new Map<string, Set<number>>();
+      const collectedByBusiness = new Map<number, number>();
       for (const payment of paidPayments) {
         const key = paymentMonthKey(payment);
-        paidByMonth.set(key, (paidByMonth.get(key) || 0) + Number(payment.amount || 0));
+        const amount = Number(payment.amount || 0);
+        paidByMonth.set(key, (paidByMonth.get(key) || 0) + amount);
+        if (!payersByMonth.has(key)) payersByMonth.set(key, new Set());
+        payersByMonth.get(key)!.add(payment.businessId);
+        if (key === jerusalemNow) {
+          collectedByBusiness.set(payment.businessId, (collectedByBusiness.get(payment.businessId) || 0) + amount);
+        }
       }
       const remindersByMonth = new Map<string, number>();
       for (const row of reminders) {
         const key = jerusalemMonthKey(row.createdAt);
         remindersByMonth.set(key, (remindersByMonth.get(key) || 0) + 1);
       }
+      const paidActiveIds = new Set(businesses.filter((b) => isPaidCycleActive(b)).map((b) => b.id));
 
+      const businessBreakdown = businesses.map((b) => {
+        const collected = Number((collectedByBusiness.get(b.id) || 0).toFixed(2));
+        const paidActive = paidActiveIds.has(b.id) || collected > 0;
+        const revenue = collected;
+        const smsCost = Number(((b.smsUsedThisMonth || 0) * SMS_UNIT_COST).toFixed(2));
+        const netProfit = Number((revenue - smsCost).toFixed(2));
+        const statusLabel = paidActive
+          ? 'פעיל [משולם]'
+          : b.subscriptionStatus === 'ACTIVE'
+            ? 'פעיל'
+            : b.subscriptionStatus === 'SUSPENDED'
+              ? 'מושעה'
+              : 'תקופת ניסיון';
+
+        return {
+          id: b.id,
+          name: b.name,
+          ownerName: b.owner?.name || 'לא צוין',
+          subscriptionStatus: b.subscriptionStatus,
+          statusLabel,
+          paidCycleActive: paidActive,
+          monthlyFee: b.monthlyFee ?? 99,
+          smsUsedThisMonth: b.smsUsedThisMonth || 0,
+          revenue,
+          smsCost,
+          netProfit,
+          createdAt: b.createdAt
+        };
+      });
+
+      const liveSmsCost = Number(
+        businessBreakdown.reduce((sum, b) => sum + b.smsCost, 0).toFixed(2)
+      );
+
+      const monthlyHistory = [];
       let usesCollectedRevenue = false;
       for (const slot of monthSlots) {
         const isCurrent = slot.key === jerusalemNow;
         const collected = Number((paidByMonth.get(slot.key) || 0).toFixed(2));
         const historicalSms = Number(((remindersByMonth.get(slot.key) || 0) * SMS_UNIT_COST).toFixed(2));
-        const monthRevenue = isCurrent ? (collected > 0 ? collected : mrrRevenue) : collected;
+        const monthRevenue = collected;
         const monthSmsCost = isCurrent ? liveSmsCost : historicalSms;
         if (isCurrent && collected > 0) usesCollectedRevenue = true;
-        const activeInThatMonth = businesses.filter(
-          (b) => b.subscriptionStatus === 'ACTIVE' && new Date(b.createdAt) <= slot.end
-        );
+        const payers = payersByMonth.get(slot.key) || new Set<number>();
+        const activeIds = isCurrent ? new Set<number>([...paidActiveIds, ...payers]) : payers;
         const jerusalemToday = new Intl.DateTimeFormat('en-GB', {
           timeZone: 'Asia/Jerusalem',
           day: '2-digit',
@@ -300,18 +332,17 @@ export class AdminController {
           monthLabel: slot.label,
           periodLabel: slot.periodLabel,
           asOfLabel: isCurrent ? jerusalemToday : slot.periodLabel.split(' – ').pop(),
-          activeCount: activeInThatMonth.length,
+          isOpen: isCurrent,
+          activeCount: activeIds.size,
           revenue: monthRevenue,
           smsCost: monthSmsCost,
           netProfit: Number((monthRevenue - monthSmsCost).toFixed(2)),
         });
       }
       const currentRow = monthlyHistory[monthlyHistory.length - 1];
-      if (currentRow) {
-        totalMonthlyRevenue = currentRow.revenue;
-        totalMonthlySmsCost = currentRow.smsCost;
-        totalMonthlyNetProfit = currentRow.netProfit;
-      }
+      let totalMonthlyRevenue = currentRow?.revenue ?? 0;
+      let totalMonthlySmsCost = currentRow?.smsCost ?? liveSmsCost;
+      let totalMonthlyNetProfit = currentRow?.netProfit ?? Number((totalMonthlyRevenue - totalMonthlySmsCost).toFixed(2));
 
       res.status(200).json({
         smsUnitCost: SMS_UNIT_COST,
@@ -319,7 +350,7 @@ export class AdminController {
           totalMonthlyRevenue,
           totalMonthlySmsCost,
           totalMonthlyNetProfit,
-          activeSubscribersCount: businessBreakdown.filter((b) => b.subscriptionStatus === 'ACTIVE').length,
+          activeSubscribersCount: currentRow?.activeCount ?? paidActiveIds.size,
           usesCollectedRevenue,
         },
         businessBreakdown,
@@ -346,7 +377,7 @@ export class AdminController {
             settings: {
               ...settings,
               supportPhone: contact.phone || settings.supportPhone,
-              supportEmail: contact.email || null,
+              supportEmail: contact.configuredSecondaryEmail || null,
             },
           });
         } catch (error) {
@@ -509,7 +540,7 @@ export class AdminController {
             settings: {
               ...settings,
               supportPhone: contact.phone || settings.supportPhone,
-              supportEmail: contact.email || null,
+              supportEmail: contact.configuredSecondaryEmail || null,
             },
             syncedBusinesses,
           });
@@ -661,6 +692,15 @@ export class AdminController {
         updatedPayment = await prisma.platformPayment.update({
           where: { id: paymentId },
           data: { status },
+        });
+      }
+
+      if (status === 'PAID') {
+        void recordPlatformActivity({
+          sourceKey: `payment-approved:${paymentId}:${Date.now()}`,
+          eventType: 'APPROVAL',
+          title: 'אישור תשלום מנוי',
+          detail: `תשלום #${paymentId} אושר והמנוי הופעל`,
         });
       }
 
@@ -994,6 +1034,80 @@ export class AdminController {
         return;
       }
       res.status(200).json({ message: 'סטטוס הפנייה עודכן.', conversation });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async deleteSupportBusiness(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const businessId = Number(req.params.businessId);
+      if (!businessId || Number.isNaN(businessId)) {
+        res.status(400).json({ error: 'מזהה עסק לא תקין.' });
+        return;
+      }
+      const removed = await deleteBusinessSupportThread(businessId);
+      if (!removed) {
+        res.status(404).json({ error: 'לא נמצאה שיחה למחיקה.' });
+        return;
+      }
+      res.status(200).json({ message: 'השיחה נמחקה.', unreadCount: await countAdminUnread() });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async deleteSupportAlert(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const adminId = Number((req as any).user?.userId || (req as any).user?.id);
+      const alertId = Number(req.params.id);
+      if (!alertId || Number.isNaN(alertId)) {
+        res.status(400).json({ error: 'מזהה פנייה לא תקין.' });
+        return;
+      }
+      const removed = await prisma.notification.deleteMany({
+        where: { id: alertId, userId: adminId, type: 'SUPPORT' },
+      });
+      if (!removed.count) {
+        res.status(404).json({ error: 'הפנייה לא נמצאה.' });
+        return;
+      }
+      res.status(200).json({ message: 'הפנייה נמחקה מהארכיון.' });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async getActivityHistory(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const events = await listPlatformActivity({
+        q: String(req.query.q || ''),
+        from: String(req.query.from || ''),
+        to: String(req.query.to || ''),
+      });
+      res.status(200).json({ events });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async deleteActivityEntry(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const id = Number(req.params.id);
+      if (!id || Number.isNaN(id)) {
+        res.status(400).json({ error: 'מזהה רשומה לא תקין.' });
+        return;
+      }
+      const removed = await dismissPlatformActivity(id);
+      if (!removed) {
+        res.status(404).json({ error: 'הרשומה לא נמצאה.' });
+        return;
+      }
+      res.status(200).json({ message: 'הרשומה נמחקה מההיסטוריה.' });
     } catch (error) {
       next(error);
     }

@@ -13,6 +13,7 @@ import Dashboard from '../pages/Dashboard';
 import CreateBusiness from '../pages/CreateBusiness';
 import UserProfile from '../pages/UserProfile';
 import BusinessHome from '../pages/BusinessHome';
+import BusinessHistory from '../pages/BusinessHistory';
 import FinancialDashboard from '../pages/FinancialDashboard';
 import AdminDashboard from '../pages/AdminDashboard';
 import QuickConfirmAppointment from '../pages/QuickConfirmAppointment';
@@ -155,6 +156,7 @@ const AppRouter: React.FC = () => {
           <Route path="/business-checkout" element={<BusinessCheckout />} />
           <Route path="/create-business" element={<CreateBusiness />} />
           <Route path="/business-home" element={<BusinessHome />} />
+          <Route path="/business-history" element={<BusinessHistory />} />
           <Route path="/financial-analytics" element={<FinancialDashboard />} />
         </Route>
         <Route element={<ProtectedRoute allowedRoles={['STAFF']} />}>

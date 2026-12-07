@@ -69,7 +69,8 @@ export async function resolvePlatformSupportContact() {
   }
 
   const primaryEmail = String(admin?.email || '').trim();
-  const supportEmail = String(admin?.secondaryEmail || primaryEmail || '').trim();
+  const configuredSecondaryEmail = String(admin?.secondaryEmail || '').trim();
+  const supportEmail = configuredSecondaryEmail || primaryEmail;
 
   return {
     adminId: admin?.id ?? null,
@@ -77,6 +78,7 @@ export async function resolvePlatformSupportContact() {
     email: supportEmail,
     primaryEmail,
     supportEmail,
+    configuredSecondaryEmail,
     phone,
     primaryPhone: primaryInternational,
     secondaryPhone: secondaryInternational,
@@ -85,12 +87,12 @@ export async function resolvePlatformSupportContact() {
 }
 
 export function publicSupportContact(contact: Awaited<ReturnType<typeof resolvePlatformSupportContact>>) {
+  const supportEmail = String(contact.configuredSecondaryEmail || '').trim();
   return {
     name: contact.name,
     phone: contact.phone,
-    email: contact.email,
-    primaryEmail: contact.primaryEmail,
-    supportEmail: contact.supportEmail,
+    email: supportEmail,
+    supportEmail,
     primaryPhone: contact.primaryPhone,
     secondaryPhone: contact.secondaryPhone,
     phones: contact.phones,
@@ -448,6 +450,11 @@ export async function listSupportConversations() {
 
   conversations.sort((left, right) => new Date(right.lastMessageAt).getTime() - new Date(left.lastMessageAt).getTime());
   return conversations;
+}
+
+export async function deleteBusinessSupportThread(businessId: number) {
+  const result = await prisma.supportThread.deleteMany({ where: { businessId } });
+  return result.count;
 }
 
 export async function listSupportThreads() {

@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import Navbar from '../components/layout/Navbar';
 import { showToast } from '../components/common/GlobalAlertModal';
+import { formatHebrewFullDate } from '../utils/hebrewCalendar';
 const statusLabel = (status?: string) => {
   if (status === 'ACTIVE') return 'מנוי פעיל';
   if (status === 'SUSPENDED') return 'מנוי מושעה';
@@ -49,6 +50,7 @@ const BusinessSubscription: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
+  const [requestingTrial, setRequestingTrial] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   const [supportContact, setSupportContact] = useState<{
     phone: string;
@@ -177,9 +179,23 @@ const BusinessSubscription: React.FC = () => {
   const sent = Number(business?.smsUsedThisMonth || 0);
   const remaining = Math.max(0, quota - sent);
   const trialEnd = business?.trialEndsAt ? new Date(business.trialEndsAt) : null;
-  const trialLabel = trialEnd && !Number.isNaN(trialEnd.getTime())
-    ? trialEnd.toLocaleDateString('he-IL')
+  const trialDateKey = trialEnd && !Number.isNaN(trialEnd.getTime())
+    ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit' }).format(trialEnd)
+    : '';
+  const trialGregorian = trialEnd && trialDateKey
+    ? trialEnd.toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'long', year: 'numeric' })
     : 'לא הוגדר תאריך סיום';
+  const trialHebrew = trialDateKey ? formatHebrewFullDate(trialDateKey) : '';
+  const trialDaysLeft = trialEnd && !Number.isNaN(trialEnd.getTime())
+    ? Math.ceil((trialEnd.getTime() - Date.now()) / 86400000)
+    : null;
+  const trialRemainingLabel = trialDaysLeft === null
+    ? 'לא הוגדר תאריך סיום'
+    : trialDaysLeft <= 0
+      ? 'התקופה הסתיימה'
+      : trialDaysLeft === 1
+        ? 'נותר יום אחד'
+        : `נותרו ${trialDaysLeft} ימים`;
 
   const hasOwnDraft = Boolean(clearing.clearingApiKey.trim() && clearing.clearingPageCode.trim());
   const livePrice = hasOwnDraft ? clearing.ownGatewayMonthlyPrice : clearing.managedGatewayMonthlyPrice;
@@ -340,6 +356,26 @@ const BusinessSubscription: React.FC = () => {
     }
   };
 
+  const requestTrialExtension = async () => {
+    if (!business || business.subscriptionStatus !== 'TRIAL') return;
+    const lines = [
+      `שלום, אבקש להאריך את תקופת הניסיון של העסק "${business.name}" (מזהה #${business.id}).`,
+      `תאריך סיום לועזי: ${trialGregorian}.`,
+      trialHebrew ? `תאריך סיום עברי: ${trialHebrew}.` : 'תאריך סיום עברי: לא הוגדר.',
+      trialRemainingLabel,
+    ];
+    try {
+      setRequestingTrial(true);
+      const res = await axiosClient.post('/business/contact-admin', { message: lines.join('\n') });
+      applySupportPayload(res.data);
+      showToast('הבקשה להארכת תקופת הניסיון נשלחה למנהל המערכת.');
+    } catch (err: any) {
+      showToast(err.response?.data?.error || 'לא הצלחנו לשלוח את הבקשה.');
+    } finally {
+      setRequestingTrial(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col font-sans" dir="rtl">
       <Navbar />
@@ -394,10 +430,28 @@ const BusinessSubscription: React.FC = () => {
                 </div>
                 <div className="rounded-2xl bg-gray-50 border border-gray-100 p-4">
                   <p className="text-[11px] font-bold text-gray-400">סיום תקופת הניסיון</p>
-                  <p className="text-lg font-black text-gray-900 mt-1">{business.subscriptionStatus === 'TRIAL' ? trialLabel : 'הסתיימה'}</p>
-                  <p className="text-[11px] text-gray-500">
-                    {business.subscriptionStatus === 'ACTIVE' ? 'המנוי פעיל' : 'לפי התאריך השמור במערכת'}
-                  </p>
+                  {business.subscriptionStatus === 'TRIAL' ? (
+                    <>
+                      <p className="text-lg font-black text-gray-900 mt-1">{trialGregorian}</p>
+                      {trialHebrew && <p className="text-[11px] font-bold text-gray-700 mt-1">לוח עברי: {trialHebrew}</p>}
+                      <p className="text-[11px] font-black text-amber-700 mt-1">{trialRemainingLabel}</p>
+                      <button
+                        type="button"
+                        onClick={requestTrialExtension}
+                        disabled={requestingTrial}
+                        className="mt-3 w-full px-3 py-2 bg-amber-600 hover:bg-amber-700 disabled:bg-gray-300 text-white text-[11px] font-black rounded-xl cursor-pointer"
+                      >
+                        {requestingTrial ? 'שולח בקשה...' : 'בקש הארכת תקופת ניסיון'}
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-lg font-black text-gray-900 mt-1">הסתיימה</p>
+                      <p className="text-[11px] text-gray-500">
+                        {business.subscriptionStatus === 'ACTIVE' ? 'המנוי פעיל' : 'לפי התאריך השמור במערכת'}
+                      </p>
+                    </>
+                  )}
                 </div>
               </div>
               <div className="rounded-2xl bg-slate-900 text-white p-4 flex items-center justify-between gap-3">

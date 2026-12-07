@@ -1537,7 +1537,7 @@ export class BusinessController {
 
       const admins = await prisma.user.findMany({
         where: { role: 'SUPER_ADMIN' },
-        select: { id: true, email: true, phone: true, secondaryPhone: true, secondaryEmail: true },
+        select: { id: true, phone: true, secondaryPhone: true, secondaryEmail: true },
       });
 
       const body = [
@@ -1564,7 +1564,7 @@ export class BusinessController {
             title: '📩 פנייה מבעל עסק',
             message: body,
             type: 'SUPPORT',
-            email: admin.secondaryEmail || admin.email,
+            email: admin.secondaryEmail || undefined,
             phone: admin.secondaryPhone || admin.phone,
           })
         )
@@ -2288,6 +2288,154 @@ export class BusinessController {
       await prisma.platformPayment.update({ where: { id: payment.id }, data: { gatewayVerified: true } });
       await BusinessController.finalizeOwnerPayment(payment.id);
       res.status(200).json({ ok: true });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  private static historyKind(appointment: { status: string; isUnpaid: boolean }) {
+    if (appointment.isUnpaid) return 'UNPAID';
+    if (appointment.status === 'CANCELED') return 'CANCELED';
+    if (appointment.status === 'NO_SHOW') return 'NO_SHOW';
+    if (appointment.status === 'PAID') return 'COMPLETED';
+    return '';
+  }
+
+  /**
+   * היסטוריית תורים ולקוחות חוזרים של העסק
+   * GET /api/business/history
+   */
+  public static async getBusinessHistory(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
+      if (!ownerId || Number.isNaN(ownerId)) {
+        res.status(401).json({ error: 'יש להתחבר כדי לצפות בהיסטוריה.' });
+        return;
+      }
+      const business = await prisma.business.findFirst({
+        where: { ownerId },
+        select: { id: true, name: true },
+      });
+      if (!business) {
+        res.status(404).json({ error: 'לא נמצא עסק משויך לחשבון.' });
+        return;
+      }
+
+      const appointments = await prisma.appointment.findMany({
+        where: {
+          businessId: business.id,
+          OR: [
+            { status: { in: ['PAID', 'CANCELED', 'NO_SHOW'] } },
+            { isUnpaid: true },
+          ],
+        },
+        include: {
+          client: { select: { id: true, name: true, phone: true } },
+          service: { select: { id: true, name: true, price: true } },
+          staff: { select: { id: true, name: true } },
+        },
+        orderBy: [{ date: 'desc' }, { startTime: 'desc' }],
+        take: 2000,
+      });
+
+      const q = String(req.query.q || '').trim().toLowerCase();
+      const status = String(req.query.status || 'ALL').toUpperCase();
+      const staff = String(req.query.staff || '').trim().toLowerCase();
+      const service = String(req.query.service || '').trim().toLowerCase();
+      const from = String(req.query.from || '');
+      const to = String(req.query.to || '');
+
+      const rows = appointments.map((appointment) => {
+        const kind = BusinessController.historyKind(appointment);
+        const clientName = appointment.client?.name || appointment.walkInName || 'לקוח מזדמן';
+        const clientPhone = appointment.client?.phone || '';
+        const staffName = appointment.staff?.name || appointment.staffName || 'ללא שיוך';
+        const serviceName = appointment.service?.name || 'שירות';
+        const price = Number(appointment.service?.price || 0);
+        const spend = kind === 'COMPLETED' ? price : 0;
+        const dateKey = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Jerusalem',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(appointment.date);
+        return {
+          id: appointment.id,
+          clientId: appointment.clientId,
+          clientName,
+          clientPhone,
+          staffName,
+          serviceName,
+          status: kind,
+          date: appointment.date,
+          dateKey,
+          startTime: appointment.startTime,
+          endTime: appointment.endTime,
+          price,
+          spend,
+        };
+      });
+
+      const staffOptions = Array.from(new Set(rows.map((row) => row.staffName))).sort((a, b) => a.localeCompare(b, 'he'));
+      const serviceOptions = Array.from(new Set(rows.map((row) => row.serviceName))).sort((a, b) => a.localeCompare(b, 'he'));
+      const filtered = rows.filter((row) => {
+        if (status !== 'ALL' && row.status !== status) return false;
+        if (staff && row.staffName.toLowerCase() !== staff) return false;
+        if (service && row.serviceName.toLowerCase() !== service) return false;
+        if (from && row.dateKey < from) return false;
+        if (to && row.dateKey > to) return false;
+        if (!q) return true;
+        return [row.clientName, row.clientPhone, row.staffName, row.serviceName]
+          .some((value) => value.toLowerCase().includes(q));
+      });
+
+      const clientsMap = new Map<string, { key: string; name: string; phone: string; visits: number; spend: number }>();
+      for (const row of filtered) {
+        const key = row.clientId ? `id:${row.clientId}` : `walkin:${row.clientName}:${row.clientPhone}`;
+        const current = clientsMap.get(key) || { key, name: row.clientName, phone: row.clientPhone, visits: 0, spend: 0 };
+        current.visits += 1;
+        current.spend = Number((current.spend + row.spend).toFixed(2));
+        clientsMap.set(key, current);
+      }
+
+      res.status(200).json({
+        business,
+        appointments: filtered,
+        clients: Array.from(clientsMap.values()).sort((a, b) => b.visits - a.visits || b.spend - a.spend),
+        staffOptions,
+        serviceOptions,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * מחיקת רשומת היסטוריה ישנה של העסק
+   * DELETE /api/business/history/:appointmentId
+   */
+  public static async deleteBusinessHistoryAppointment(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
+      const appointmentId = Number(req.params.appointmentId);
+      if (!ownerId || Number.isNaN(ownerId) || !appointmentId || Number.isNaN(appointmentId)) {
+        res.status(400).json({ error: 'מזהה תור לא תקין.' });
+        return;
+      }
+      const business = await prisma.business.findFirst({ where: { ownerId }, select: { id: true } });
+      if (!business) {
+        res.status(404).json({ error: 'לא נמצא עסק משויך לחשבון.' });
+        return;
+      }
+      const appointment = await prisma.appointment.findFirst({
+        where: { id: appointmentId, businessId: business.id },
+      });
+      if (!appointment || !BusinessController.historyKind(appointment)) {
+        res.status(404).json({ error: 'רשומת ההיסטוריה לא נמצאה.' });
+        return;
+      }
+      await prisma.appointment.delete({ where: { id: appointment.id } });
+      res.status(200).json({ message: 'הרשומה נמחקה מההיסטוריה.' });
     } catch (error) {
       next(error);
     }

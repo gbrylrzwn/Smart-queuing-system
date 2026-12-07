@@ -56,7 +56,7 @@ const OnboardingTour: React.FC<OnboardingTourProps> = ({ role, autoOpen = true }
   const normalized = role === 'SUPER_ADMIN' || role === 'ADMIN' ? 'ADMIN' : role || '';
   const steps = useMemo(() => TOURS[normalized] || [], [normalized]);
   const [open, setOpen] = useState(() => {
-    if (!autoOpen || !normalized || steps.length === 0) return false;
+    if (!autoOpen || normalized === 'ADMIN' || !normalized || steps.length === 0) return false;
     try {
       return window.localStorage.getItem(storageKey(normalized)) !== '1';
     } catch {

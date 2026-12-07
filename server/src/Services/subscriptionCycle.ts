@@ -108,15 +108,8 @@ export const paidCycleViolation = (business: any, body: any): string | null => {
       return `${lockText}. לא ניתן לקצר את תאריך סיום המחזור.`;
     }
   }
-  if (body?.subscriptionStatus && body.subscriptionStatus !== 'ACTIVE' && body.subscriptionStatus !== business.subscriptionStatus) {
-    if (body.subscriptionStatus === 'SUSPENDED') {
-      const reason = String(body.violationReason || '').trim();
-      if (reason.length < 8) {
-        return `${lockText}. השעיה באמצע מחזור משולם אפשרית רק עם סיבת הפרת תקנון.`;
-      }
-      return null;
-    }
-    return `${lockText}. לא ניתן לבטל את חודש המנוי ששולם.`;
+  if (body?.subscriptionStatus && body.subscriptionStatus !== 'ACTIVE') {
+    return `${lockText}. לא ניתן להשעות, לבטל או לשנות את סטטוס המנוי עד תום המחזור ששולם.`;
   }
   return null;
 };

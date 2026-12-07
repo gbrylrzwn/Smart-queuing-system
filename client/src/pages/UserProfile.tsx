@@ -55,6 +55,7 @@ const UserProfile: React.FC = () => {
   const [transferConfirm, setTransferConfirm] = useState<boolean>(false);
   const [transferBusy, setTransferBusy] = useState<boolean>(false);
   const [transferError, setTransferError] = useState<string | null>(null);
+  const [transferOpen, setTransferOpen] = useState<boolean>(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   const isRootAdmin = user?.role === 'SUPER_ADMIN';
@@ -457,7 +458,7 @@ const UserProfile: React.FC = () => {
                   className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-semibold text-gray-800 text-left bg-gray-50/50"
                 />
                 <p className="text-[11px] text-gray-400 font-bold mt-1.5 leading-relaxed">
-                  פניות אימייל מבעלי עסקים יופנו לכתובת הזו. אם השדה ריק, ישמש האימייל הראשי של החשבון.
+                  פניות אימייל מבעלי עסקים יופנו רק לכתובת הזו. אם השדה ריק, כתובת ההתחברות הראשית לא נחשפת לבעלי עסקים.
                 </p>
                 {fieldErrors.secondaryEmail && <p className="mt-1 text-[11px] font-bold text-red-600">{fieldErrors.secondaryEmail}</p>}
               </div>
@@ -616,22 +617,34 @@ const UserProfile: React.FC = () => {
           )}
 
           {isRootAdmin && (
-            <form onSubmit={handleTransferOwnership} className="mt-10 pt-6 border-t border-indigo-100 space-y-4 text-right" dir="rtl">
-              <div>
-                <h4 className="text-xs font-black text-indigo-800">העברת בעלות על המערכת</h4>
-                <p className="text-[11px] text-gray-500 font-bold mt-1 leading-relaxed">
-                  למכירה או להעברת הפלטפורמה לבעלים חדש. העסקים, המנויים ונתוני המערכת נשארים במקום. מספר התמיכה וכתובת האימייל הנוספת עוברים לבעלים החדש, והחשבון הנוכחי מאבד את הרשאת מנהל המערכת ומתנתק.
-                </p>
-              </div>
+            <div className="mt-10 pt-6 border-t border-indigo-100 text-right" dir="rtl">
+              <button
+                type="button"
+                aria-expanded={transferOpen}
+                onClick={() => setTransferOpen((open) => !open)}
+                className="w-full flex items-center justify-between gap-3 px-4 py-3 bg-indigo-50 hover:bg-indigo-100 border border-indigo-100 rounded-2xl text-xs font-black text-indigo-800 cursor-pointer"
+              >
+                <span>העברת בעלות על המערכת</span>
+                <span className="text-[10px] font-black text-indigo-500">{transferOpen ? 'סגירה' : 'פתיחה'}</span>
+              </button>
+            {transferOpen && (
+            <form onSubmit={handleTransferOwnership} autoComplete="off" className="mt-4 space-y-4 text-right" dir="rtl">
+              <p className="text-[11px] text-gray-500 font-bold leading-relaxed">
+                למכירה או להעברת הפלטפורמה לבעלים חדש. העסקים, המנויים ונתוני המערכת נשארים במקום. מספר התמיכה וכתובת האימייל הנוספת עוברים לבעלים החדש, והחשבון הנוכחי מאבד את הרשאת מנהל המערכת ומתנתק.
+              </p>
               {transferError && (
                 <div className="p-3 rounded-2xl text-xs font-bold text-right border bg-red-50 text-red-600 border-red-100">
                   {transferError}
                 </div>
               )}
+              <input type="text" name="sq-transfer-decoy-user" autoComplete="off" tabIndex={-1} aria-hidden="true" className="hidden" readOnly value="" />
+              <input type="password" name="sq-transfer-decoy-secret" autoComplete="new-password" tabIndex={-1} aria-hidden="true" className="hidden" readOnly value="" />
               <div>
                 <label className="block text-xs font-bold text-gray-500 mb-1.5">שם מלא של הבעלים החדש</label>
                 <input
                   type="text"
+                  name="sq-transfer-owner-name"
+                  autoComplete="off"
                   value={transferName}
                   onChange={(e) => setTransferName(e.target.value)}
                   className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-semibold text-gray-800 text-right bg-gray-50/50"
@@ -642,6 +655,8 @@ const UserProfile: React.FC = () => {
                 <label className="block text-xs font-bold text-gray-500 mb-1.5">טלפון נייד של הבעלים החדש</label>
                 <input
                   type="tel"
+                  name="sq-transfer-owner-phone"
+                  autoComplete="off"
                   dir="ltr"
                   value={transferPhone}
                   onChange={(e) => setTransferPhone(e.target.value)}
@@ -654,6 +669,8 @@ const UserProfile: React.FC = () => {
                 <label className="block text-xs font-bold text-gray-500 mb-1.5">אימייל של הבעלים החדש</label>
                 <input
                   type="email"
+                  name="sq-transfer-owner-mail"
+                  autoComplete="new-password"
                   dir="ltr"
                   value={transferEmail}
                   onChange={(e) => setTransferEmail(e.target.value)}
@@ -666,6 +683,7 @@ const UserProfile: React.FC = () => {
                 <label className="block text-xs font-bold text-gray-500 mb-1.5">סיסמה חדשה לבעלים</label>
                 <input
                   type="password"
+                  name="sq-transfer-owner-secret"
                   autoComplete="new-password"
                   value={transferPassword}
                   onChange={(e) => setTransferPassword(e.target.value)}
@@ -677,7 +695,8 @@ const UserProfile: React.FC = () => {
                 <label className="block text-xs font-bold text-gray-500 mb-1.5">הסיסמה הנוכחית שלכם</label>
                 <input
                   type="password"
-                  autoComplete="current-password"
+                  name="sq-transfer-current-secret"
+                  autoComplete="new-password"
                   value={transferCurrentPassword}
                   onChange={(e) => setTransferCurrentPassword(e.target.value)}
                   className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-semibold text-gray-800 text-right bg-gray-50/50"
@@ -701,6 +720,8 @@ const UserProfile: React.FC = () => {
                 {transferBusy ? 'מעביר בעלות...' : 'העברת בעלות על המערכת'}
               </button>
             </form>
+            )}
+            </div>
           )}
 
           {/* אזור מחיקת חשבון (הועבר מהתפריט הצדדי להגדרות). חשבון מנהל המערכת לא נמחק — הבעלות מועברת. */}

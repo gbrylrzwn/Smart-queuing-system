@@ -493,3 +493,18 @@ model Waitlist {
   @@index([businessId, date])
 }
 
+// יומן פעילות פלטפורמה למנהל המערכת. מחיקה מסמנת dismissed כדי שסנכרון היסטורי לא יחזיר את הרשומה.
+model PlatformActivityLog {
+  id         Int      @id @default(autoincrement())
+  sourceKey  String   @unique
+  eventType  String
+  title      String
+  detail     String
+  occurredAt DateTime
+  dismissed  Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  @@index([dismissed, occurredAt])
+  @@index([eventType])
+}
+

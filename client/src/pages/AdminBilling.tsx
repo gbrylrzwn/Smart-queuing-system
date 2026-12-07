@@ -314,26 +314,26 @@ const AdminBilling: React.FC = () => {
                 </p>
               )}
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-              <label className="block text-[11px] font-black text-gray-700">בנק
+            <div className="grid grid-cols-1 sm:grid-cols-6 gap-4">
+              <label className="block text-[11px] font-black text-gray-700 sm:col-span-2">בנק
                 <input value={bankName} onChange={(e) => setBankName(e.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black" />
               </label>
-              <label className="block text-[11px] font-black text-gray-700">סניף
+              <label className="block text-[11px] font-black text-gray-700 sm:col-span-2">סניף
                 <input value={bankBranch} onChange={(e) => setBankBranch(e.target.value.replace(/\D/g, '').slice(0, 3))} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black" dir="ltr" />
                 {receivingErrors.bankBranch && <span className="mt-1 block text-[11px] font-bold text-red-600">{receivingErrors.bankBranch}</span>}
               </label>
-              <label className="block text-[11px] font-black text-gray-700">חשבון
+              <label className="block text-[11px] font-black text-gray-700 sm:col-span-2">חשבון
                 <input value={bankAccount} onChange={(e) => setBankAccount(e.target.value.replace(/\D/g, '').slice(0, 10))} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black" dir="ltr" />
                 {receivingErrors.bankAccount && <span className="mt-1 block text-[11px] font-bold text-red-600">{receivingErrors.bankAccount}</span>}
               </label>
-              <label className="block text-[11px] font-black text-gray-700">שם מוטב
+              <label className="block text-[11px] font-black text-gray-700 sm:col-span-3">שם מוטב
                 <input value={beneficiary} onChange={(e) => setBeneficiary(e.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black" />
               </label>
+              <label className="block text-[11px] font-black text-gray-700 sm:col-span-3">מספר ביט / פייבוקס
+                <input value={bitPhone} onChange={(e) => setBitPhone(e.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black" dir="ltr" />
+                {receivingErrors.bitPhone && <span className="mt-1 block text-[11px] font-bold text-red-600">{receivingErrors.bitPhone}</span>}
+              </label>
             </div>
-            <label className="block text-[11px] font-black text-gray-700 max-w-sm">מספר ביט / פייבוקס
-              <input value={bitPhone} onChange={(e) => setBitPhone(e.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black" dir="ltr" />
-              {receivingErrors.bitPhone && <span className="mt-1 block text-[11px] font-bold text-red-600">{receivingErrors.bitPhone}</span>}
-            </label>
             <div className="flex justify-end">
               <button type="submit" disabled={savingReceiving} className="px-5 py-2.5 bg-slate-900 text-white text-xs font-black rounded-xl cursor-pointer">
                 {savingReceiving ? 'שומר...' : 'שמירת פרטי קבלה'}

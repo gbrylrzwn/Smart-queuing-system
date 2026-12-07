@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import prisma from '../Config/db';
 import { NotificationService } from '../Services/notificationService';
 import { emailError, mobilePhoneError } from '../Utils/inputValidation';
+import { recordPlatformActivity } from '../Services/activityLog';
 
 // זיכרון זמני לקודי אימות חד-פעמיים (טלפון -> קוד ותוקף)
 const otpStore = new Map<string, { code: string; name: string; expiresAt: number }>();
@@ -913,6 +914,13 @@ export const transferSystemOwnership = async (req: Request, res: Response, next:
     } catch (syncError) {
       console.error('support contact sync after ownership transfer failed:', syncError);
     }
+
+    void recordPlatformActivity({
+      sourceKey: `ownership-transfer:${current.id}:${Date.now()}`,
+      eventType: 'TRANSFER',
+      title: 'העברת בעלות על המערכת',
+      detail: `הבעלות הועברה אל ${newOwnerName}`,
+    });
 
     res.status(200).json({
       message: 'הבעלות על המערכת הועברה בהצלחה. העסקים, המנויים ונתוני הפלטפורמה נשמרו. יש להתחבר עם חשבון הבעלים החדש.',

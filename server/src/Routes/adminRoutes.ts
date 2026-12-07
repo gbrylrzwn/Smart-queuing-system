@@ -18,6 +18,10 @@ router.get('/support/businesses/:businessId', authMiddleware, roleMiddleware(['S
 router.post('/support/businesses/:businessId/reply', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.replyToSupportBusiness);
 router.post('/support/businesses/:businessId/suggest-reply', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.suggestSupportReply);
 router.put('/support/businesses/:businessId/status', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.updateSupportBusinessStatus);
+router.delete('/support/businesses/:businessId', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.deleteSupportBusiness);
+router.delete('/support/alerts/:id', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.deleteSupportAlert);
+router.get('/activity', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.getActivityHistory);
+router.delete('/activity/:id', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.deleteActivityEntry);
 router.post('/support/threads/:id/reply', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.replyToSupportThread);
 router.put('/support/threads/:id/status', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.updateSupportThreadStatus);
 router.put('/support/threads/:id/read', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.markSupportThreadRead);

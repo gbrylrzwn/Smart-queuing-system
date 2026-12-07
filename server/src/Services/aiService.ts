@@ -1,10 +1,13 @@
-type ChatPart = { text: string };
+type ChatPart = { text?: string; inlineData?: { mimeType: string; data: string } };
 type ChatTurn = { role: string; parts: ChatPart[] };
+
+type AssistantImage = { mimeType: string; data: string };
 
 type AssistantRequest = {
   systemInstruction: string;
   contents: ChatTurn[];
   question: string;
+  image?: AssistantImage | null;
 };
 
 type GeminiFailure = {
@@ -348,18 +351,22 @@ const generateWithGemini = async (
   );
 };
 
-const buildContents = (contents: ChatTurn[], question: string): ChatTurn[] => {
-  const turns = contents
+const buildContents = (contents: ChatTurn[], question: string, image?: AssistantImage | null): ChatTurn[] => {
+  const turns: ChatTurn[] = contents
     .map((turn) => ({
       role: turn.role === 'model' ? 'model' : 'user',
-      parts: [{ text: turn.parts.map((part) => part.text).join('\n').trim() }],
+      parts: [{ text: turn.parts.map((part) => part.text || '').join('\n').trim() }],
     }))
-    .filter((turn) => turn.parts[0].text.length > 0)
+    .filter((turn) => (turn.parts[0]?.text || '').length > 0)
     .slice(-12);
 
   const last = turns.at(-1);
-  if (!last || last.role !== 'user' || last.parts[0].text !== question) {
+  if (!last || last.role !== 'user' || last.parts[0]?.text !== question) {
     turns.push({ role: 'user', parts: [{ text: question }] });
+  }
+  if (image) {
+    const target = [...turns].reverse().find((turn) => turn.role === 'user');
+    if (target) target.parts.push({ inlineData: image });
   }
   return turns;
 };
@@ -379,7 +386,7 @@ export class AiService {
     const result = await generateWithGemini(
       apiKeys,
       input.systemInstruction,
-      buildContents(input.contents, input.question)
+      buildContents(input.contents, input.question, input.image)
     );
     if (result.ok) {
       return { answer: cleanupAnswer(result.text), offerCopy };

@@ -7,7 +7,25 @@ interface ChatMessage {
   sender: 'USER' | 'ASSISTANT';
   text: string;
   offerCopy?: boolean;
+  imagePreview?: string;
 }
+
+interface AttachedImage {
+  mimeType: string;
+  data: string;
+  preview: string;
+}
+
+type SpeechRec = {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  onresult: ((event: any) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+};
 
 interface SmartQueueAssistantProps {
   isOpen: boolean;
@@ -63,6 +81,11 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
   const [messages, setMessages] = useState<ChatMessage[]>([
     { sender: 'ASSISTANT', text: welcomeMessage },
   ]);
+  const [listening, setListening] = useState(false);
+  const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
+  const [attachedImage, setAttachedImage] = useState<AttachedImage | null>(null);
+  const recognitionRef = useRef<SpeechRec | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -78,20 +101,106 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
 
   if (!isOpen) return null;
 
-  const sendQuestion = async (textToAsk: string) => {
-    const clean = textToAsk.trim();
-    if (!clean || loading) return;
+  const stopSpeaking = () => {
+    window.speechSynthesis?.cancel();
+    setSpeakingIndex(null);
+  };
 
-    const updatedHistory = [...messages, { sender: 'USER' as const, text: clean }];
+  const speakReply = (text: string, index: number) => {
+    if (!window.speechSynthesis) {
+      showToast('הדפדפן לא תומך בהקראה קולית.');
+      return;
+    }
+    if (speakingIndex === index) {
+      stopSpeaking();
+      return;
+    }
+    stopSpeaking();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'he-IL';
+    const voice = window.speechSynthesis.getVoices().find((item) => item.lang.toLowerCase().startsWith('he'));
+    if (voice) utterance.voice = voice;
+    utterance.onend = () => setSpeakingIndex(null);
+    utterance.onerror = () => setSpeakingIndex(null);
+    setSpeakingIndex(index);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const toggleDictation = () => {
+    const SpeechRecognitionCtor = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRecognitionCtor) {
+      showToast('הדפדפן לא תומך בהכתבה קולית. נסו Chrome.');
+      return;
+    }
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setListening(false);
+      return;
+    }
+    const recognition: SpeechRec = new SpeechRecognitionCtor();
+    recognition.lang = 'he-IL';
+    recognition.interimResults = true;
+    recognition.continuous = false;
+    recognition.onresult = (event: any) => {
+      const transcript = Array.from(event.results || [])
+        .map((result: any) => result[0]?.transcript || '')
+        .join(' ')
+        .trim();
+      if (transcript) setQuestion(transcript.slice(0, 350));
+    };
+    recognition.onerror = () => {
+      setListening(false);
+      showToast('לא הצלחנו לקלוט דיבור. נסו שוב.');
+    };
+    recognition.onend = () => setListening(false);
+    recognitionRef.current = recognition;
+    setListening(true);
+    recognition.start();
+  };
+
+  const onPickImage = (file?: File | null) => {
+    if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
+      showToast('אפשר לצרף JPG, PNG, WEBP או GIF.');
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      showToast('התמונה גדולה מדי. אפשר לצרף עד 4MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const data = result.includes(',') ? result.split(',')[1] : '';
+      if (!data) {
+        showToast('לא הצלחנו לקרוא את התמונה.');
+        return;
+      }
+      setAttachedImage({ mimeType: file.type, data, preview: result });
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const sendQuestion = async (textToAsk: string, imageFile?: AttachedImage | null) => {
+    const clean = textToAsk.trim();
+    const attachment = imageFile || null;
+    if ((!clean && !attachment) || loading) return;
+
+    const display = clean || 'מה מופיע בתמונה?';
+    const historyText = attachment ? `${display}\n[תמונה מצורפת]` : display;
+    const updatedHistory = [...messages, { sender: 'USER' as const, text: historyText, imagePreview: attachment?.preview }];
     setMessages(updatedHistory);
     setQuestion('');
+    setAttachedImage(null);
     setLoading(true);
     setMinimized(false);
+    stopSpeaking();
 
     try {
       const res = await axiosClient.post('/ai/assistant', {
-        question: clean,
-        history: updatedHistory.slice(-6),
+        question: display === 'מה מופיע בתמונה?' && !clean ? '' : display,
+        image: attachment ? { mimeType: attachment.mimeType, data: attachment.data } : undefined,
+        history: updatedHistory.slice(-6).map((message) => ({ sender: message.sender, text: message.text })),
         currentPath: window.location.pathname,
       });
       setMessages((prev) => [
@@ -117,9 +226,13 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
   return (
     <div
       className={`fixed bottom-3 left-3 z-40 transition-all duration-200 pointer-events-auto ${
-        expanded
-          ? 'w-[calc(100vw-1.5rem)] max-w-[520px]'
-          : 'w-[calc(100vw-1.5rem)] max-w-[340px]'
+        isAdmin
+          ? expanded
+            ? 'w-[calc(100vw-1.5rem)] max-w-[680px]'
+            : 'w-[calc(100vw-1.5rem)] max-w-[460px]'
+          : expanded
+            ? 'w-[calc(100vw-1.5rem)] max-w-[520px]'
+            : 'w-[calc(100vw-1.5rem)] max-w-[340px]'
       }`}
       dir="rtl"
     >
@@ -184,7 +297,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
           <>
             <div
               className={`p-3 overflow-y-auto space-y-2.5 bg-slate-50/70 transition-all duration-200 ${
-                expanded ? 'h-80' : 'h-48'
+                isAdmin ? (expanded ? 'h-[28rem]' : 'h-80') : expanded ? 'h-80' : 'h-48'
               }`}
             >
               {messages.map((msg, idx) => (
@@ -201,7 +314,21 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
                         : 'bg-white text-slate-800 border border-slate-200 shadow-xs rounded-tl-sm'
                     }`}
                   >
+                    {msg.imagePreview && (
+                      <img src={msg.imagePreview} alt="תמונה שנשלחה" className="mb-2 max-h-36 rounded-xl object-cover" />
+                    )}
                     {msg.text}
+                    {isAdmin && msg.sender === 'ASSISTANT' && (
+                      <div className="mt-1.5 pt-1 border-t border-slate-100 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => speakReply(msg.text, idx)}
+                          className="text-[10px] font-bold text-slate-400 hover:text-blue-600 cursor-pointer"
+                        >
+                          {speakingIndex === idx ? 'הפסק הקראה' : 'הקרא'}
+                        </button>
+                      </div>
+                    )}
                     {msg.sender === 'ASSISTANT' && msg.offerCopy && (
                       <div className="mt-1.5 pt-1 border-t border-slate-100 flex justify-end">
                         <button
@@ -247,17 +374,57 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                sendQuestion(question);
+                sendQuestion(question, isAdmin ? attachedImage : null);
               }}
-              className="p-2 bg-white border-t border-slate-100 flex items-center gap-1.5"
+              className="p-2 bg-white border-t border-slate-100 space-y-1.5"
             >
+              {isAdmin && attachedImage && (
+                <div className="flex items-center gap-2 px-1">
+                  <img src={attachedImage.preview} alt="תצוגה מקדימה" className="h-10 w-10 rounded-lg object-cover border border-slate-200" />
+                  <span className="text-[10px] font-bold text-slate-500">תמונה מוכנה לשליחה</span>
+                  <button type="button" onClick={() => setAttachedImage(null)} className="text-[10px] font-black text-red-600 cursor-pointer">הסר</button>
+                </div>
+              )}
+              <div className="flex items-center gap-1.5">
+              {isAdmin && (
+                <>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    className="hidden"
+                    onChange={(event) => {
+                      onPickImage(event.target.files?.[0]);
+                      event.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    title="צרף תמונה"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-black cursor-pointer"
+                  >
+                    🖼️
+                  </button>
+                  <button
+                    type="button"
+                    title={listening ? 'עצור הכתבה' : 'הכתבה קולית'}
+                    onClick={toggleDictation}
+                    className={`w-8 h-8 rounded-xl text-sm font-black cursor-pointer ${listening ? 'bg-red-600 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'}`}
+                  >
+                    🎤
+                  </button>
+                </>
+              )}
               <input
                 type="text"
                 maxLength={350}
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
                 placeholder={
-                  isOwner
+                  isAdmin
+                    ? 'שאלה, הכתבה או תמונה למנהל המערכת...'
+                    : isOwner
                     ? 'בקש ניסוח הודעה, ניתוח יומן או עזרה...'
                     : 'שאל כל שאלה על העסקים או התורים...'
                 }
@@ -265,11 +432,12 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
               />
               <button
                 type="submit"
-                disabled={!question.trim() || loading}
+                disabled={(!question.trim() && !(isAdmin && attachedImage)) || loading}
                 className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-xs font-black rounded-xl transition-colors cursor-pointer"
               >
                 שלח
               </button>
+              </div>
             </form>
           </>
         )}

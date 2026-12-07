@@ -316,10 +316,10 @@ const Navbar: React.FC = () => {
                                                 ניהול יומן
                                             </Link>
                                             <Link
-                                                to="/business-subscription"
-                                                className="hidden md:inline-block text-amber-800 hover:bg-amber-100/70 px-3 py-1.5 rounded-xl bg-amber-50/80 transition-all font-bold"
+                                                to="/business-history"
+                                                className="hidden lg:inline-block text-slate-700 hover:bg-slate-100 px-3 py-1.5 rounded-xl transition-all font-bold"
                                             >
-                                                מנוי ותמיכה
+                                                היסטוריית תורים
                                             </Link>
                                         </>
                                     )}
@@ -644,6 +644,16 @@ const Navbar: React.FC = () => {
                                             <span>לוח בקרה וניהול יומן</span>
                                         </button>
                                         <button
+                                            type="button"
+                                            onClick={() => {
+                                                setIsDrawerOpen(false);
+                                                navigate('/business-history');
+                                            }}
+                                            className="w-full text-right px-4 py-3 text-sm font-bold text-slate-800 bg-slate-50 hover:bg-slate-100 rounded-xl transition-all flex items-center gap-3 cursor-pointer"
+                                        >
+                                            <span>היסטוריית תורים ולקוחות</span>
+                                        </button>
+                                        <button
                                             onClick={() => {
                                                 setIsDrawerOpen(false);
                                                 navigate('/business-subscription');
@@ -728,7 +738,17 @@ const Navbar: React.FC = () => {
                                             }}
                                             className="w-full text-right px-4 py-3 text-sm font-black text-emerald-800 bg-emerald-50/80 hover:bg-emerald-100/80 rounded-xl transition-all flex items-center gap-3 cursor-pointer"
                                         >
-                                            <span>דוח הכנסות ורווחיות</span>
+                                            <span>דו״ח הכנסות ורווחיות</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setIsDrawerOpen(false);
+                                                navigate('/admin?tab=history');
+                                            }}
+                                            className="w-full text-right px-4 py-3 text-sm font-black text-slate-800 bg-slate-50 hover:bg-slate-100 rounded-xl transition-all flex items-center gap-3 cursor-pointer"
+                                        >
+                                            <span>היסטוריית פעילות מערכת</span>
                                         </button>
                                         <button
                                             type="button"
@@ -749,16 +769,6 @@ const Navbar: React.FC = () => {
                                             className="w-full text-right px-4 py-3 text-sm font-black text-blue-700 bg-blue-50/80 hover:bg-blue-100/80 rounded-xl transition-all flex items-center gap-3 cursor-pointer"
                                         >
                                             <span>עוזר חכם (AI)</span>
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                setIsDrawerOpen(false);
-                                                navigate('/about');
-                                            }}
-                                            className="w-full text-right px-4 py-3 text-sm font-black text-slate-700 bg-slate-50 hover:bg-slate-100 rounded-xl transition-all flex items-center gap-3 cursor-pointer"
-                                        >
-                                            <span>הדרכה</span>
                                         </button>
                                     </>
                                 )}

@@ -61,9 +61,40 @@ const startOfToday = () => {
   return value;
 };
 
+const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+
+const readAdminImage = (value: unknown, role: string): { mimeType: string; data: string } | null => {
+  if (!value || role !== 'SUPER_ADMIN' || typeof value !== 'object') return null;
+  const mimeType = String((value as { mimeType?: string }).mimeType || '').toLowerCase();
+  const data = String((value as { data?: string }).data || '').replace(/\s/g, '');
+  if (!mimeType && !data) return null;
+  if (!ALLOWED_IMAGE_TYPES.has(mimeType) || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
+    throw new Error('יש לצרף תמונת JPG, PNG, WEBP או GIF בלבד.');
+  }
+  const bytes = Buffer.from(data, 'base64');
+  if (!bytes.length || bytes.length > MAX_IMAGE_BYTES) {
+    throw new Error('התמונה גדולה מדי. אפשר לצרף עד 4MB.');
+  }
+  return { mimeType, data };
+};
+
 export const askAiAssistant = async (req: Request, res: Response): Promise<void> => {
   try {
-    const rawQuestion = String(req.body?.question || '').trim();
+    const authUser = extractOptionalUser(req);
+    const role = authUser?.role || 'CLIENT';
+    let image: { mimeType: string; data: string } | null = null;
+    try {
+      image = readAdminImage(req.body?.image, role);
+    } catch (imageError: any) {
+      res.status(400).json({ error: imageError?.message || 'התמונה אינה תקינה.' });
+      return;
+    }
+
+    let rawQuestion = String(req.body?.question || '').trim();
+    if (!rawQuestion && image) {
+      rawQuestion = 'מה מופיע בתמונה, ומה כדאי לבדוק במערכת בעקבותיה?';
+    }
     if (!rawQuestion) {
       res.status(400).json({ error: 'יש להזין שאלה.' });
       return;
@@ -73,8 +104,6 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       return;
     }
 
-    const authUser = extractOptionalUser(req);
-    const role = authUser?.role || 'CLIENT';
     const userId = authUser?.userId || null;
     const currentPath = String(req.body?.currentPath || '/');
     const rawHistory = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
@@ -312,7 +341,10 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       `.trim();
     }
 
-    const systemInstruction = `${PLATFORM_GUIDE}\n\n${scopedContext}`;
+    const imageNote = image
+      ? '\n\nהמנהל צירף תמונה לשאלה. ענה לפי מה שנראה בתמונה ובהקשר של SmartQueue, ואל תמציא טקסט שאינו קריא בה.'
+      : '';
+    const systemInstruction = `${PLATFORM_GUIDE}\n\n${scopedContext}${imageNote}`;
     const conversationContents = rawHistory.map((message: any) => ({
       role: message.sender === 'USER' ? 'user' : 'model',
       parts: [{ text: String(message.text || '') }],
@@ -330,6 +362,7 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       systemInstruction,
       contents: conversationContents,
       question: rawQuestion,
+      image,
     });
 
     res.json({

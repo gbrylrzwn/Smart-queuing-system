@@ -41,6 +41,20 @@ router.get(
   BusinessController.getMyBusiness
 );
 
+router.get(
+  '/history',
+  authMiddleware,
+  roleMiddleware(['BUSINESS_OWNER']),
+  BusinessController.getBusinessHistory
+);
+
+router.delete(
+  '/history/:appointmentId',
+  authMiddleware,
+  roleMiddleware(['BUSINESS_OWNER']),
+  BusinessController.deleteBusinessHistoryAppointment
+);
+
 router.post(
   '/contact-admin',
   authMiddleware,
