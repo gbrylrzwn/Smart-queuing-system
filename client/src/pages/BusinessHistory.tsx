@@ -43,8 +43,10 @@ const BusinessHistory: React.FC = () => {
     const [clients, setClients] = useState<any[]>([]);
     const [businessName, setBusinessName] = useState('');
     const [clearing, setClearing] = useState(false);
+    const [trashMode, setTrashMode] = useState(false);
+    const [restoringId, setRestoringId] = useState<number | null>(null);
 
-    const loadHistory = async (filters?: { q?: string; status?: string; staff?: string; service?: string; from?: string; to?: string }) => {
+    const loadHistory = async (filters?: { q?: string; status?: string; staff?: string; service?: string; from?: string; to?: string; trash?: boolean }) => {
         const next = {
             q: filters?.q ?? query,
             status: filters?.status ?? status,
@@ -52,6 +54,7 @@ const BusinessHistory: React.FC = () => {
             service: filters?.service ?? service,
             from: filters?.from ?? from,
             to: filters?.to ?? to,
+            trash: (filters?.trash ?? trashMode) ? '1' : undefined,
         };
         setLoading(true);
         try {
@@ -77,36 +80,64 @@ const BusinessHistory: React.FC = () => {
         loadHistory();
     }, [user?.id, user?.role]);
 
-    const confirmDelete = (message: string) => showConfirm({
-        title: 'מחיקה לצמיתות',
+    const confirmDelete = (message: string, title = 'העברה לסל מחזור', confirmText = 'כן, העבר לסל') => showConfirm({
+        title,
         message,
-        confirmText: 'כן, מחק לצמיתות',
+        confirmText,
         cancelText: 'ביטול',
         isDanger: true,
     });
 
     const deleteRow = async (id: number) => {
-        const ok = await confirmDelete('למחוק את הרשומה הזו מההיסטוריה? הפעולה אינה ניתנת לשחזור.');
+        const ok = await confirmDelete('להעביר את הרשומה הזו לסל מחזור? אפשר לשחזר אותה אחר כך.');
         if (!ok) return;
         try {
             await axiosClient.delete(`/business/history/${id}`);
-            showToast('הרשומה נמחקה מההיסטוריה.');
+            showToast('הרשומה הועברה לסל המחזור.');
             await loadHistory();
         } catch (err: any) {
-            showToast(err.response?.data?.error || 'מחיקת הרשומה נכשלה.');
+            showToast(err.response?.data?.error || 'העברת הרשומה לסל נכשלה.');
         }
     };
 
     const clearAllHistory = async () => {
-        const ok = await confirmDelete('למחוק את כל היסטוריית התורים הקודמים של העסק? תורים עתידיים פעילים לא יימחקו. הפעולה אינה ניתנת לשחזור.');
+        const ok = await confirmDelete('להעביר את כל היסטוריית התורים הקודמים לסל מחזור? תורים עתידיים פעילים לא יועברו. אפשר לשחזר רשומות מהסל.');
         if (!ok) return;
         try {
             setClearing(true);
             const res = await axiosClient.delete('/business/history');
-            showToast(res.data?.message || 'היסטוריית התורים נמחקה.');
+            showToast(res.data?.message || 'היסטוריית התורים הועברה לסל המחזור.');
             await loadHistory();
         } catch (err: any) {
-            showToast(err.response?.data?.error || 'מחיקת ההיסטוריה נכשלה.');
+            showToast(err.response?.data?.error || 'העברת ההיסטוריה לסל נכשלה.');
+        } finally {
+            setClearing(false);
+        }
+    };
+
+    const restoreRow = async (id: number) => {
+        try {
+            setRestoringId(id);
+            await axiosClient.post(`/business/history/${id}/restore`);
+            showToast('הרשומה שוחזרה להיסטוריה.');
+            await loadHistory({ trash: true });
+        } catch (err: any) {
+            showToast(err.response?.data?.error || 'שחזור הרשומה נכשל.');
+        } finally {
+            setRestoringId(null);
+        }
+    };
+
+    const emptyTrash = async () => {
+        const ok = await confirmDelete('לרוקן את סל המחזור לצמיתות? הרשומות שבסל יימחקו ולא ניתן יהיה לשחזר אותן.', 'ריקון סל המחזור', 'כן, רוקן לצמיתות');
+        if (!ok) return;
+        try {
+            setClearing(true);
+            const res = await axiosClient.delete('/business/history/trash');
+            showToast(res.data?.message || 'סל המחזור רוקן.');
+            await loadHistory({ trash: true });
+        } catch (err: any) {
+            showToast(err.response?.data?.error || 'ריקון הסל נכשל.');
         } finally {
             setClearing(false);
         }
@@ -190,17 +221,42 @@ const BusinessHistory: React.FC = () => {
 
                     <div className="bg-white rounded-3xl border border-gray-100 shadow-xs overflow-hidden">
                         <div className="p-4 sm:p-5 border-b border-gray-100 flex items-center justify-between gap-3">
-                            <h2 className="text-sm font-black text-gray-900">תורים קודמים ({appointments.length})</h2>
+                            <div>
+                                <h2 className="text-sm font-black text-gray-900">{trashMode ? `סל מחזור (ניתנים לשחזור) (${appointments.length})` : `תורים קודמים (${appointments.length})`}</h2>
+                                <p className="text-[11px] text-gray-500 mt-1">{trashMode ? 'אפשר לשחזר כל רשומה, או לרוקן את הסל לצמיתות.' : 'מחיקה מעבירה את הרשומה לסל מחזור.'}</p>
+                            </div>
                             <div className="flex items-center gap-2">
                                 {loading && <span className="text-[11px] font-bold text-gray-400">טוען...</span>}
                                 <button
                                     type="button"
-                                    onClick={clearAllHistory}
-                                    disabled={clearing}
-                                    className="px-3 py-1.5 bg-red-600 hover:bg-red-700 disabled:bg-gray-300 text-white rounded-xl text-[11px] font-black cursor-pointer"
+                                    onClick={() => {
+                                        const next = !trashMode;
+                                        setTrashMode(next);
+                                        loadHistory({ trash: next });
+                                    }}
+                                    className={`px-3 py-1.5 rounded-xl text-[11px] font-black cursor-pointer border ${trashMode ? 'bg-amber-600 text-white border-amber-600' : 'bg-amber-50 text-amber-800 border-amber-100'}`}
                                 >
-                                    {clearing ? 'מוחק...' : 'מחיקת כל ההיסטוריה'}
+                                    סל מחזור (ניתנים לשחזור)
                                 </button>
+                                {trashMode ? (
+                                    <button
+                                        type="button"
+                                        onClick={emptyTrash}
+                                        disabled={clearing}
+                                        className="px-3 py-1.5 bg-red-600 hover:bg-red-700 disabled:bg-gray-300 text-white rounded-xl text-[11px] font-black cursor-pointer"
+                                    >
+                                        {clearing ? 'מרוקן...' : 'ריקון הסל לצמיתות'}
+                                    </button>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        onClick={clearAllHistory}
+                                        disabled={clearing}
+                                        className="px-3 py-1.5 bg-red-600 hover:bg-red-700 disabled:bg-gray-300 text-white rounded-xl text-[11px] font-black cursor-pointer"
+                                    >
+                                        {clearing ? 'מעביר...' : 'מחיקת כל ההיסטוריה'}
+                                    </button>
+                                )}
                             </div>
                         </div>
                         <div className="overflow-x-auto">
@@ -235,9 +291,15 @@ const BusinessHistory: React.FC = () => {
                                             </td>
                                             <td className="py-3 px-4 font-black"><span dir="ltr" className="inline-block">{formatMoney(row.spend)}</span></td>
                                             <td className="py-3 px-4">
-                                                <button type="button" onClick={() => deleteRow(row.id)} className="px-3 py-1.5 bg-red-50 text-red-700 border border-red-100 rounded-xl text-[11px] font-black cursor-pointer">
-                                                    מחיקה
-                                                </button>
+                                                {trashMode ? (
+                                                    <button type="button" disabled={restoringId === row.id} onClick={() => restoreRow(row.id)} className="px-3 py-1.5 bg-emerald-50 text-emerald-800 border border-emerald-100 rounded-xl text-[11px] font-black cursor-pointer">
+                                                        {restoringId === row.id ? 'משחזר...' : 'שחזור'}
+                                                    </button>
+                                                ) : (
+                                                    <button type="button" onClick={() => deleteRow(row.id)} className="px-3 py-1.5 bg-red-50 text-red-700 border border-red-100 rounded-xl text-[11px] font-black cursor-pointer">
+                                                        מחיקה
+                                                    </button>
+                                                )}
                                             </td>
                                         </tr>
                                     ))}

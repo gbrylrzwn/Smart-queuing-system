@@ -15,6 +15,7 @@ const UserProfile: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const isOwner = user?.role === 'BUSINESS_OWNER';
+  const isClient = user?.role === 'CLIENT';
 
   const [name, setName] = useState<string>('');
   const [phone, setPhone] = useState<string>('');
@@ -137,9 +138,9 @@ const UserProfile: React.FC = () => {
   }, [user?.role]);
 
   useEffect(() => {
-    if (!isOwner) return;
+    if (!isOwner && user?.role !== 'CLIENT') return;
     getBiometricCapability().then(setBiometricCap);
-  }, [isOwner]);
+  }, [isOwner, user?.role]);
 
   const saveBusinessPhoto = async (imageUrl: string) => {
     if (!myBusiness) return;
@@ -547,7 +548,7 @@ const UserProfile: React.FC = () => {
             </form>
           )}
 
-          {isOwner && (
+          {(isOwner || isClient) && (
             <div className="mt-8 pt-6 border-t border-gray-100 text-right" dir="rtl">
               <h3 className="text-sm font-black text-gray-800">זיהוי ביומטרי / מפתח כניסה</h3>
               {biometricCap.supported ? (

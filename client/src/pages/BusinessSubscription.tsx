@@ -51,7 +51,8 @@ const BusinessSubscription: React.FC = () => {
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
   const [requestingTrial, setRequestingTrial] = useState(false);
-  const [smsTopUp, setSmsTopUp] = useState<100 | 250 | 500>(100);
+  const [smsTopUp, setSmsTopUp] = useState<number>(100);
+  const [customSmsQty, setCustomSmsQty] = useState('');
   const [requestingSms, setRequestingSms] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   const [supportContact, setSupportContact] = useState<{
@@ -177,7 +178,7 @@ const BusinessSubscription: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [paymentState?.id, paymentState?.status]);
 
-  const quota = Number(business?.smsQuota || 0);
+  const quota = Math.max(Number(business?.smsQuota || 0), Number(business?.paidMonthlySmsQuota || 0));
   const sent = Number(business?.smsUsedThisMonth || 0);
   const remaining = Math.max(0, quota - sent);
   const trialEnd = business?.trialEndsAt ? new Date(business.trialEndsAt) : null;
@@ -210,6 +211,7 @@ const BusinessSubscription: React.FC = () => {
   const baseRate = Number(billingConfig?.quote?.baseRate ?? livePrice);
   const waitingPrice = Number(billingConfig?.quote?.waitingPrice ?? addonPrices.waitingRoomAddonPrice);
   const kioskPrice = Number(billingConfig?.quote?.kioskPrice ?? addonPrices.kioskAddonPrice);
+  const smsUnitPrice = Number(billingConfig?.quote?.smsUnitPrice ?? 0.29);
   const sms100Price = Number(billingConfig?.quote?.sms100Price ?? 29);
   const sms500Price = Number(billingConfig?.quote?.sms500Price ?? 99);
   const baseLabel = billingConfig?.quote?.lines?.find((line: any) => line.key === 'base')?.label || (hasOwnDraft ? 'מנוי סליקה עצמית' : 'מנוי סליקה מנוהלת');
@@ -378,11 +380,33 @@ const BusinessSubscription: React.FC = () => {
     }
   };
 
+  const purchaseQty = (() => {
+    const typed = customSmsQty.trim();
+    if (typed) {
+      const parsed = Number(typed);
+      return Number.isInteger(parsed) ? parsed : NaN;
+    }
+    return smsTopUp;
+  })();
+  const purchasePrice = Number.isFinite(purchaseQty) ? Number((purchaseQty * smsUnitPrice).toFixed(2)) : 0;
+
+  const buySmsTopUp = () => {
+    if (!Number.isInteger(purchaseQty) || purchaseQty < 1 || purchaseQty > 10000) {
+      showToast('יש להזין כמות הודעות בין 1 ל-10000.');
+      return;
+    }
+    navigate(`/business-checkout?smsOnly=1&smsQty=${purchaseQty}`);
+  };
+
   const requestSmsTopUp = async () => {
     if (!business || requestingSms) return;
+    if (!Number.isInteger(purchaseQty) || purchaseQty < 1 || purchaseQty > 10000) {
+      showToast('יש להזין כמות הודעות בין 1 ל-10000.');
+      return;
+    }
     try {
       setRequestingSms(true);
-      const res = await axiosClient.post('/business/sms-quota-request', { amount: smsTopUp });
+      const res = await axiosClient.post('/business/sms-quota-request', { amount: purchaseQty });
       applySupportPayload(res.data);
       showToast(res.data?.message || 'הבקשה לתוספת מכסת SMS נשלחה למנהל המערכת.');
     } catch (err: any) {
@@ -449,13 +473,38 @@ const BusinessSubscription: React.FC = () => {
                         <button
                           key={amount}
                           type="button"
-                          onClick={() => setSmsTopUp(amount)}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer border ${smsTopUp === amount ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-gray-200'}`}
+                          onClick={() => {
+                            setSmsTopUp(amount);
+                            setCustomSmsQty('');
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer border ${!customSmsQty && smsTopUp === amount ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-gray-200'}`}
                         >
                           +{amount} SMS
                         </button>
                       ))}
                     </div>
+                    <label className="block text-[11px] font-black text-gray-600">
+                      כמות מותאמת
+                      <input
+                        type="number"
+                        min={1}
+                        max={10000}
+                        value={customSmsQty}
+                        onChange={(event) => setCustomSmsQty(event.target.value.replace(/\D/g, '').slice(0, 5))}
+                        placeholder="למשל 750"
+                        className="mt-1 w-full px-2.5 py-1.5 border border-gray-200 rounded-lg text-xs font-black"
+                      />
+                    </label>
+                    <p className="text-[11px] font-black text-slate-700">
+                      {Number.isFinite(purchaseQty) && purchaseQty > 0 ? `${purchaseQty} הודעות • ${formatIls(purchasePrice)}` : 'הזינו כמות תקינה'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={buySmsTopUp}
+                      className="w-full px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-black rounded-xl cursor-pointer"
+                    >
+                      רכישת תוספת SMS בקופה
+                    </button>
                     <button
                       type="button"
                       onClick={requestSmsTopUp}

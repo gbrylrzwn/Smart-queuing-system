@@ -515,6 +515,43 @@ const Navbar: React.FC = () => {
                                             </svg>
                                             <span>היכרות עם המערכת</span>
                                         </button>
+                                        <button
+                                            type="button"
+                                            onClick={async () => {
+                                                try {
+                                                    const res = await axiosClient.get('/google-calendar/auth-url');
+                                                    if (res.data?.url) {
+                                                        setIsDrawerOpen(false);
+                                                        window.location.href = res.data.url;
+                                                    }
+                                                } catch {
+                                                    showToast('שגיאה בפתיחת חלון ההתחברות ליומן Google. אנא ודא שהשרת פועל.');
+                                                }
+                                            }}
+                                            className="w-full text-right px-4 py-3 text-sm font-bold text-blue-700 bg-blue-50/70 hover:bg-blue-100/70 rounded-xl transition-all flex items-center gap-3 cursor-pointer"
+                                        >
+                                            <span>סנכרון ליומן Google</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setIsDrawerOpen(false);
+                                                navigate('/staff-dashboard?view=history');
+                                            }}
+                                            className="w-full text-right px-4 py-3 text-sm font-bold text-slate-800 bg-slate-50 hover:bg-slate-100 rounded-xl transition-all flex items-center gap-3 cursor-pointer"
+                                        >
+                                            <span>היסטוריית התורים שלי</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setIsDrawerOpen(false);
+                                                navigate('/staff-dashboard?view=settings');
+                                            }}
+                                            className="w-full text-right px-4 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50 rounded-xl transition-all flex items-center gap-3 cursor-pointer"
+                                        >
+                                            <span>הגדרות ופרטי חשבון</span>
+                                        </button>
                                     </>
                                 )}
                                 {user?.role !== 'SUPER_ADMIN' && user?.role !== 'STAFF' && (
@@ -789,7 +826,7 @@ const Navbar: React.FC = () => {
                                 </button>
                                 )}
 
-                                {user && biometricCap.supported && (
+                                {user && user.role !== 'CLIENT' && biometricCap.supported && (
                                     <button
                                         type="button"
                                         onClick={async () => {

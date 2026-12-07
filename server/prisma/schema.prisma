@@ -184,6 +184,7 @@ model Staff {
   createdAt DateTime @default(now())
     userId       Int?                @unique
   user         User?               @relation("StaffUserAccount", fields: [userId], references: [id], onDelete: SetNull)
+  googleRefreshToken String?
 
 }
 
@@ -254,6 +255,8 @@ model Appointment {
   isWalkIn          Boolean           @default(false)
   walkInName        String?
   isUnpaid          Boolean           @default(false) // סימון ידני "לא שילם" — מוציא את התור מההכנסה בפועל
+  isDeleted         Boolean           @default(false) // מחיקה רכה מהיסטוריית העסק. הרשומה נשארת בסל המחזור עד מחיקה לצמיתות
+  deletedAt         DateTime?
   review            Review?
   clientPackageId Int?
 clientPackage   ClientPackage?    @relation(fields: [clientPackageId], references: [id], onDelete: SetNull)
@@ -333,6 +336,9 @@ model SystemSettings {
   receivingBankAccount       String? // מספר חשבון
   receivingBeneficiaryName   String? // שם מוטב
   bitPayboxPhone             String? // מספר ביט / פייבוקס לקבלת תשלום מנוי
+  smsUnitPrice               Float    @default(0.29) // מחיר להודעת SMS בודדת, בש"ח, לרכישת תוספת מכסה
+  smsProviderExhausted       Boolean  @default(false) // ספק ה-SMS החיצוני החזיר מכסה/יתרה שנגמרה
+  smsProviderExhaustedAt     DateTime?
   updatedBy                  String? // שם מנהל המערכת שעדכן לאחרונה את פרטי קבלת התשלום
   receivingUpdatedAt         DateTime? // חותמת העדכון האחרון של חשבון הקבלה, בנפרד משמירת מחירון
   updatedAt             DateTime @updatedAt
@@ -502,6 +508,8 @@ model PlatformActivityLog {
   detail     String
   occurredAt DateTime
   dismissed  Boolean  @default(false)
+  isDeleted  Boolean  @default(false) // בסל המחזור, ניתן לשחזור
+  deletedAt  DateTime?
   createdAt  DateTime @default(now())
 
   @@index([dismissed, occurredAt])

@@ -56,6 +56,20 @@ router.delete(
 );
 
 router.delete(
+  '/history/trash',
+  authMiddleware,
+  roleMiddleware(['BUSINESS_OWNER']),
+  BusinessController.purgeBusinessHistoryTrash
+);
+
+router.post(
+  '/history/:appointmentId/restore',
+  authMiddleware,
+  roleMiddleware(['BUSINESS_OWNER']),
+  BusinessController.restoreBusinessHistoryAppointment
+);
+
+router.delete(
   '/history/:appointmentId',
   authMiddleware,
   roleMiddleware(['BUSINESS_OWNER']),

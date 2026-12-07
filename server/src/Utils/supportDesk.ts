@@ -452,7 +452,7 @@ export async function listSupportConversations() {
   return conversations;
 }
 
-const SMS_TOP_UP_AMOUNTS = new Set([100, 250, 500]);
+const isSmsTopUpAmount = (amount: number) => Number.isInteger(amount) && amount >= 1 && amount <= 10000;
 
 export function pendingSmsQuotaRequest(
   messages: Array<{ body?: string; fromPlatform?: boolean; fromAdmin?: boolean; isAutoReply?: boolean }>
@@ -463,7 +463,7 @@ export function pendingSmsQuotaRequest(
     const request = body.match(/בקשת תוספת מכסת SMS:\s*\+(\d+)/);
     if (request && !message.fromPlatform && !message.fromAdmin && !message.isAutoReply) {
       const amount = Number(request[1]);
-      if (SMS_TOP_UP_AMOUNTS.has(amount)) pending = amount;
+      if (isSmsTopUpAmount(amount)) pending = amount;
     }
     const approved = body.match(/אושרה תוספת של\s+(\d+)\s+הודעות SMS/);
     if (approved && message.fromPlatform && !message.isAutoReply && pending === Number(approved[1])) {

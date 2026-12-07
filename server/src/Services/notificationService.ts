@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import nodemailer from 'nodemailer';
 import prisma from '../Config/db';
 import { QueueService } from './queueService';
+import { SmsService } from './smsService';
 
 type NoticeSchedule = {
   id: number;
@@ -30,60 +31,7 @@ export class NotificationService {
   }
   //שליחת הודעה חיצונית
   public static async sendExternalMessage(phone: string, text: string): Promise<boolean> {
-    if (!phone || !text.trim()) return false;
-
-    // SMS4FREE מקבל 05X, 9725X ו-+9725X, ומנרמל בעצמו לפורמט מקומי.
-    // 9725XXXXXXXX הופך ל-05XXXXXXXX. אם כבר יש 0 אחרי 972 (97205…) אסור להוסיף 0 נוסף — אחרת יוצא 005… והספק דוחה את הנמען.
-    let localPhone = phone.replace(/[^0-9]/g, '');
-    if (localPhone.startsWith('00972')) {
-      localPhone = localPhone.slice(2);
-    }
-    if (localPhone.startsWith('972')) {
-      localPhone = localPhone.slice(3);
-    }
-    if (!localPhone.startsWith('0') && localPhone.startsWith('5') && localPhone.length === 9) {
-      localPhone = `0${localPhone}`;
-    }
-    if (localPhone.length < 9) return false;
-    const senderName = process.env.SMS4FREE_SENDER || process.env.SMS_SENDER_NAME || 'SmartQueue';
-
-    const apiKey = process.env.SMS4FREE_API_KEY;
-    const apiUser = process.env.SMS4FREE_USER;
-    const apiPass = process.env.SMS4FREE_PASS;
-
-    if (!apiKey || !apiUser || !apiPass) {
-      console.warn(`⚠️ [SMS לא נשלח אל ${localPhone}]: חסרים משתני סביבה של SMS4FREE.`);
-      return false;
-    }
-
-    try {
-      const endpoint = ['https:/', 'api.sms4free.co.il', 'ApiSMS', 'v2', 'SendSMS'].join('/');
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          key: apiKey,
-          user: apiUser,
-          pass: apiPass,
-          sender: senderName,
-          recipient: localPhone,
-          msg: text,
-        }),
-        signal: AbortSignal.timeout(10000),
-      });
-
-      const data: any = await resp.json().catch(() => null);
-      if (resp.ok && Number(data?.status) > 0) {
-        console.log(`✅ [SMS4FREE נשלח בהצלחה אל ${localPhone} | נמענים: ${data.status}]`);
-        return true;
-      }
-
-      console.error(`❌ שגיאת SMS4FREE (קוד ${data?.status ?? resp.status}):`, data?.message || resp.statusText);
-      return false;
-    } catch (err) {
-      console.error('❌ שגיאת תקשורת מול SMS4FREE:', err);
-      return false;
-    }
+    return SmsService.send(phone, text);
   }
 
 

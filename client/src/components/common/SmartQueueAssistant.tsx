@@ -20,6 +20,7 @@ interface SavedThread {
   id: number | null;
   localKey: string;
   title: string;
+  customTitle?: boolean;
   createdAt: string;
   updatedAt: string;
   messages: ChatMessage[];
@@ -84,19 +85,25 @@ const makeDraft = (welcome: string): SavedThread => ({
   messages: [{ sender: 'ASSISTANT', text: welcome }],
 });
 
-const mapServerThread = (item: any): SavedThread => ({
-  id: Number(item.id),
-  localKey: `srv-${item.id}`,
-  title: String(item.title || 'שיחה חדשה'),
-  createdAt: String(item.createdAt || new Date().toISOString()),
-  updatedAt: String(item.updatedAt || item.createdAt || new Date().toISOString()),
-  messages: Array.isArray(item.messages)
+const mapServerThread = (item: any): SavedThread => {
+  const messages = Array.isArray(item.messages)
     ? item.messages
         .filter((message: any) => message?.sender === 'USER' || message?.sender === 'ASSISTANT')
         .slice(-40)
         .map((message: any) => ({ sender: message.sender, text: String(message.text || '') }))
-    : [],
-});
+    : [];
+  const title = String(item.title || 'שיחה חדשה');
+  const autoTitle = threadTitle(messages, 'שיחה חדשה');
+  return {
+    id: Number(item.id),
+    localKey: `srv-${item.id}`,
+    title,
+    customTitle: Boolean(item.customTitle) || (title !== autoTitle && title !== 'שיחה חדשה'),
+    createdAt: String(item.createdAt || new Date().toISOString()),
+    updatedAt: String(item.updatedAt || item.createdAt || new Date().toISOString()),
+    messages,
+  };
+};
 
 const readLocalThreads = (userId: number): SavedThread[] => {
   try {
@@ -104,9 +111,10 @@ const readLocalThreads = (userId: number): SavedThread[] => {
     if (!Array.isArray(raw)) return [];
     return raw
       .map((item: any, index: number) => ({
-        id: null,
+        id: Number(item.id) > 0 ? Number(item.id) : null,
         localKey: String(item.localKey || `local-${index}`),
         title: String(item.title || 'שיחה חדשה').slice(0, 80),
+        customTitle: Boolean(item.customTitle),
         createdAt: String(item.createdAt || new Date().toISOString()),
         updatedAt: String(item.updatedAt || new Date().toISOString()),
         messages: Array.isArray(item.messages)
@@ -120,6 +128,25 @@ const readLocalThreads = (userId: number): SavedThread[] => {
   } catch {
     return [];
   }
+};
+
+const writeLocalThreads = (userId: number, items: SavedThread[]) => {
+  localStorage.setItem(
+    storageKey(userId),
+    JSON.stringify(
+      items
+        .filter((thread) => thread.messages.some((message) => message.sender === 'USER'))
+        .map((thread) => ({
+          localKey: thread.localKey,
+          id: thread.id,
+          title: thread.title,
+          customTitle: Boolean(thread.customTitle),
+          createdAt: thread.createdAt,
+          updatedAt: thread.updatedAt,
+          messages: stripMessages(thread.messages),
+        }))
+    )
+  );
 };
 
 const compressImageFile = (file: File): Promise<AttachedImage> =>
@@ -182,6 +209,8 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
   const [listening, setListening] = useState(false);
   const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
   const [attachedImage, setAttachedImage] = useState<AttachedImage | null>(null);
+  const [editingKey, setEditingKey] = useState('');
+  const [editingTitle, setEditingTitle] = useState('');
   const recognitionRef = useRef<SpeechRec | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -242,19 +271,8 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
   }, [canUseAssistant, user?.id, isOpen, historyReady, welcomeMessage]);
 
   useEffect(() => {
-    if (!user?.id || !historyReady || remoteRef.current) return;
-    localStorage.setItem(
-      storageKey(user.id),
-      JSON.stringify(
-        threads.map((thread) => ({
-          localKey: thread.localKey,
-          title: thread.title,
-          createdAt: thread.createdAt,
-          updatedAt: thread.updatedAt,
-          messages: stripMessages(thread.messages),
-        }))
-      )
-    );
+    if (!user?.id || !historyReady) return;
+    writeLocalThreads(user.id, threads);
   }, [threads, user?.id, historyReady]);
 
   useEffect(() => {
@@ -433,7 +451,8 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
     const current = threadsRef.current.find((thread) => thread.localKey === activeKeyRef.current) || makeDraft(welcomeMessage);
     const updated: SavedThread = {
       ...current,
-      title: threadTitle(nextMessages, current.title),
+      title: current.customTitle ? current.title : threadTitle(nextMessages, current.title),
+      customTitle: Boolean(current.customTitle),
       updatedAt: new Date().toISOString(),
       messages: nextMessages.map((message) => ({ sender: message.sender, text: message.text, offerCopy: message.offerCopy })),
     };
@@ -484,11 +503,12 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
       if (remoteRef.current && thread.id) await axiosClient.delete(`/ai/conversations/${thread.id}`);
     } catch (err: any) {
       if (err?.response?.status !== 404) {
-        showToast(err.response?.data?.error || 'מחיקת השיחה נכשלה.');
+        showToast(err.response?.data?.error || 'מחיקת השיחה נכשלה. השיחה נשארה שמורה.');
         return;
       }
     }
-    const remaining = threadsRef.current.filter((item) => item.localKey !== thread.localKey);
+    const remaining = threadsRef.current.filter((item) => item.localKey !== thread.localKey && item.id !== thread.id);
+    if (user?.id) writeLocalThreads(user.id, remaining);
     if (remaining.length === 0) {
       const draft = makeDraft(welcomeMessage);
       setThreads([draft]);
@@ -516,7 +536,8 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
       if (remoteRef.current) await axiosClient.delete('/ai/conversations');
     } catch (err: any) {
       if (err?.response?.status !== 404) {
-        remoteRef.current = false;
+        showToast(err.response?.data?.error || 'מחיקת השיחות נכשלה. הן נשארו שמורות.');
+        return;
       }
     }
     if (user?.id) localStorage.removeItem(storageKey(user.id));
@@ -526,6 +547,30 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
     setMessages(draft.messages);
     setDrawerOpen(false);
     stopSpeaking();
+  };
+
+  const saveThreadTitle = async (thread: SavedThread) => {
+    const title = editingTitle.trim().replace(/\s+/g, ' ').slice(0, 80);
+    if (!title) {
+      showToast('יש להזין שם לשיחה.');
+      return;
+    }
+    const updated: SavedThread = { ...thread, title, customTitle: true, updatedAt: new Date().toISOString() };
+    try {
+      if (remoteRef.current && thread.id) {
+        await axiosClient.put(`/ai/conversations/${thread.id}`, { titleOnly: true, title });
+      }
+    } catch (err: any) {
+      showToast(err.response?.data?.error || 'עריכת שם השיחה נכשלה.');
+      return;
+    }
+    setThreads((prev) => prev.map((item) => (item.localKey === thread.localKey ? updated : item)));
+    if (user?.id) {
+      const next = threadsRef.current.map((item) => (item.localKey === thread.localKey ? updated : item));
+      writeLocalThreads(user.id, next);
+    }
+    setEditingKey('');
+    setEditingTitle('');
   };
 
   const clearCurrent = async () => {
@@ -689,9 +734,39 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
                       <p className="p-4 text-xs text-slate-400">אין שיחות שמורות עדיין.</p>
                     ) : threads.map((thread) => (
                       <div key={thread.localKey} className={`flex items-center gap-2 px-3 py-2.5 border-b border-slate-50 ${thread.localKey === activeKey ? 'bg-blue-50' : ''}`}>
-                        <button type="button" onClick={() => openThread(thread)} className="flex-1 min-w-0 text-right cursor-pointer">
-                          <p className="text-xs font-black text-slate-900 truncate">{thread.title}</p>
-                          <p className="text-[10px] font-bold text-slate-400 mt-0.5">{formatThreadDate(thread.updatedAt || thread.createdAt)}</p>
+                        {editingKey === thread.localKey ? (
+                          <form
+                            className="flex-1 min-w-0 flex items-center gap-1"
+                            onSubmit={(event) => {
+                              event.preventDefault();
+                              saveThreadTitle(thread);
+                            }}
+                          >
+                            <input
+                              value={editingTitle}
+                              onChange={(event) => setEditingTitle(event.target.value)}
+                              maxLength={80}
+                              className="flex-1 min-w-0 px-2 py-1 border border-slate-200 rounded-lg text-xs font-bold"
+                              aria-label="עריכת שם שיחה"
+                            />
+                            <button type="submit" className="text-[10px] font-black text-blue-700 cursor-pointer shrink-0">שמירה</button>
+                          </form>
+                        ) : (
+                          <button type="button" onClick={() => openThread(thread)} className="flex-1 min-w-0 text-right cursor-pointer">
+                            <p className="text-xs font-black text-slate-900 truncate">{thread.title}</p>
+                            <p className="text-[10px] font-bold text-slate-400 mt-0.5">{formatThreadDate(thread.updatedAt || thread.createdAt)}</p>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          title="עריכת שם שיחה"
+                          onClick={() => {
+                            setEditingKey(thread.localKey);
+                            setEditingTitle(thread.title);
+                          }}
+                          className="text-[10px] font-black text-slate-600 cursor-pointer shrink-0"
+                        >
+                          עריכת שם שיחה
                         </button>
                         <button type="button" onClick={() => removeThread(thread)} className="text-[10px] font-black text-red-600 cursor-pointer shrink-0">
                           מחק

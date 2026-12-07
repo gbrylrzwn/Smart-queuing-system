@@ -121,16 +121,18 @@ const dayEnd = (value: string) => {
   return Number.isNaN(date.getTime()) ? null : date;
 };
 
-export async function listPlatformActivity(filters: { q?: string; from?: string; to?: string }) {
+export async function listPlatformActivity(filters: { q?: string; from?: string; to?: string; trash?: boolean }) {
   await syncDerivedActivity();
   const q = String(filters.q || '').trim();
   const from = filters.from ? dayStart(filters.from) : null;
   const to = filters.to ? dayEnd(filters.to) : null;
   const occurredAt = from || to ? { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } : undefined;
+  const trash = Boolean(filters.trash);
 
   return prisma.platformActivityLog.findMany({
     where: {
       dismissed: false,
+      isDeleted: trash,
       ...(occurredAt ? { occurredAt } : {}),
       ...(q
         ? {
@@ -160,6 +162,40 @@ export async function dismissPlatformActivity(id: number) {
   if (!existing || existing.dismissed) return null;
   return prisma.platformActivityLog.update({
     where: { id },
-    data: { dismissed: true },
+    data: { dismissed: true, isDeleted: false, deletedAt: null },
   });
+}
+
+export async function trashPlatformActivity(id: number) {
+  const existing = await prisma.platformActivityLog.findUnique({ where: { id } });
+  if (!existing || existing.dismissed || existing.isDeleted) return null;
+  return prisma.platformActivityLog.update({
+    where: { id },
+    data: { isDeleted: true, deletedAt: new Date() },
+  });
+}
+
+export async function trashAllPlatformActivity() {
+  const result = await prisma.platformActivityLog.updateMany({
+    where: { dismissed: false, isDeleted: false },
+    data: { isDeleted: true, deletedAt: new Date() },
+  });
+  return result.count;
+}
+
+export async function restorePlatformActivity(id: number) {
+  const existing = await prisma.platformActivityLog.findUnique({ where: { id } });
+  if (!existing || existing.dismissed || !existing.isDeleted) return null;
+  return prisma.platformActivityLog.update({
+    where: { id },
+    data: { isDeleted: false, deletedAt: null },
+  });
+}
+
+export async function purgeTrashedPlatformActivity() {
+  const result = await prisma.platformActivityLog.updateMany({
+    where: { isDeleted: true, dismissed: false },
+    data: { dismissed: true, isDeleted: false, deletedAt: null },
+  });
+  return result.count;
 }

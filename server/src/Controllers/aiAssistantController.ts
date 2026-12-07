@@ -476,6 +476,25 @@ export const updateAiConversation = async (req: Request, res: Response): Promise
       return;
     }
     await ensureAiConversationStore();
+    if (req.body?.titleOnly === true) {
+      const title = String(req.body?.title || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+      if (!title) {
+        res.status(400).json({ error: 'יש להזין שם לשיחה.' });
+        return;
+      }
+      const renamed = await prisma.$queryRaw<Array<{ id: number; title: string; messages: string; createdAt: Date; updatedAt: Date }>>(Prisma.sql`
+        UPDATE "AiConversation"
+        SET title = ${title}, "updatedAt" = CURRENT_TIMESTAMP
+        WHERE id = ${id} AND "userId" = ${actor.userId}
+        RETURNING id, title, messages, "createdAt", "updatedAt"
+      `);
+      if (!renamed[0]) {
+        res.status(404).json({ error: 'השיחה לא נמצאה.' });
+        return;
+      }
+      res.status(200).json({ conversation: mapConversationRow(renamed[0]) });
+      return;
+    }
     const title = conversationTitle(req.body?.title, messages);
     const rows = await prisma.$queryRaw<Array<{ id: number; title: string; messages: string; createdAt: Date; updatedAt: Date }>>(Prisma.sql`
       UPDATE "AiConversation"
@@ -503,14 +522,16 @@ export const deleteAiConversation = async (req: Request, res: Response): Promise
       return;
     }
     await ensureAiConversationStore();
-    const removed = await prisma.$executeRaw(Prisma.sql`
-      DELETE FROM "AiConversation" WHERE id = ${id} AND "userId" = ${actor.userId}
+    const removed = await prisma.$queryRaw<Array<{ id: number }>>(Prisma.sql`
+      DELETE FROM "AiConversation"
+      WHERE id = ${id} AND "userId" = ${actor.userId}
+      RETURNING id
     `);
-    if (!Number(removed)) {
+    if (!removed.length) {
       res.status(404).json({ error: 'השיחה לא נמצאה.' });
       return;
     }
-    res.status(200).json({ message: 'השיחה נמחקה.' });
+    res.status(200).json({ message: 'השיחה נמחקה.', removed: removed.length });
   } catch (error) {
     aiStoreError(res, error);
   }
@@ -521,10 +542,12 @@ export const deleteAllAiConversations = async (req: Request, res: Response): Pro
     const actor = await requireAiUser(req, res);
     if (!actor) return;
     await ensureAiConversationStore();
-    await prisma.$executeRaw(Prisma.sql`
-      DELETE FROM "AiConversation" WHERE "userId" = ${actor.userId}
+    const removed = await prisma.$queryRaw<Array<{ id: number }>>(Prisma.sql`
+      DELETE FROM "AiConversation"
+      WHERE "userId" = ${actor.userId}
+      RETURNING id
     `);
-    res.status(200).json({ message: 'כל השיחות נמחקו.' });
+    res.status(200).json({ message: 'כל השיחות נמחקו.', removed: removed.length });
   } catch (error) {
     aiStoreError(res, error);
   }

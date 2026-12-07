@@ -57,7 +57,7 @@ const pendingSmsAmount = (messages?: any[]) => {
         const request = body.match(/בקשת תוספת מכסת SMS:\s*\+(\d+)/);
         if (request && !message.fromPlatform && !message.fromAdmin && !message.isAutoReply) {
             const amount = Number(request[1]);
-            if (amount === 100 || amount === 250 || amount === 500) pending = amount;
+            if (Number.isInteger(amount) && amount >= 1 && amount <= 10000) pending = amount;
         }
         const approved = body.match(/אושרה תוספת של\s+(\d+)\s+הודעות SMS/);
         if (approved && message.fromPlatform && !message.isAutoReply && pending === Number(approved[1])) {
@@ -148,6 +148,9 @@ const AdminDashboard: React.FC = () => {
     const [activityTo, setActivityTo] = useState('');
     const [activityLoading, setActivityLoading] = useState(false);
     const [clearingActivity, setClearingActivity] = useState(false);
+    const [activityTrash, setActivityTrash] = useState(false);
+    const [smsProviderAlert, setSmsProviderAlert] = useState(false);
+    const [resettingSmsAlert, setResettingSmsAlert] = useState(false);
     const [approvingSms, setApprovingSms] = useState(false);
     const [replyDraft, setReplyDraft] = useState<string>('');
     const [replySending, setReplySending] = useState<boolean>(false);
@@ -216,6 +219,7 @@ const AdminDashboard: React.FC = () => {
             return;
         }
         fetchAllAdminData();
+        axiosClient.get('/admin/sms-provider-alert').then((res) => setSmsProviderAlert(Boolean(res.data?.exhausted))).catch(() => undefined);
     }, [user?.id, user?.role]);
 
     useEffect(() => {
@@ -409,11 +413,13 @@ const AdminDashboard: React.FC = () => {
         }
     };
 
-    const loadActivity = async (filters?: { q?: string; from?: string; to?: string }) => {
+    const loadActivity = async (filters?: { q?: string; from?: string; to?: string; trash?: boolean }) => {
+        const viewingTrash = filters?.trash ?? activityTrash;
         const next = {
             q: filters?.q ?? activityQuery,
             from: filters?.from ?? activityFrom,
             to: filters?.to ?? activityTo,
+            trash: viewingTrash ? '1' : undefined,
         };
         setActivityLoading(true);
         try {
@@ -435,29 +441,79 @@ const AdminDashboard: React.FC = () => {
     });
 
     const deleteActivity = async (id: number) => {
-        const ok = await confirmHistoryDelete('למחוק את רשומת הפעילות הזו מההיסטוריה?');
+        const ok = await showConfirm({
+            title: 'העברה לסל מחזור',
+            message: 'להעביר את רשומת הפעילות הזו לסל מחזור? אפשר לשחזר אותה אחר כך.',
+            confirmText: 'כן, העבר לסל',
+            cancelText: 'ביטול',
+            isDanger: true,
+        });
         if (!ok) return;
         try {
             await axiosClient.delete(`/admin/activity/${id}`);
             setActivityRows((prev) => prev.filter((row) => row.id !== id));
-            showToast('הרשומה נמחקה מההיסטוריה.');
+            showToast('הרשומה הועברה לסל המחזור.');
         } catch (err: any) {
-            showToast(err.response?.data?.error || 'מחיקת הרשומה נכשלה.');
+            showToast(err.response?.data?.error || 'העברת הרשומה לסל נכשלה.');
+        }
+    };
+
+    const restoreActivity = async (id: number) => {
+        try {
+            await axiosClient.post(`/admin/activity/${id}/restore`);
+            setActivityRows((prev) => prev.filter((row) => row.id !== id));
+            showToast('הרשומה שוחזרה להיסטוריה.');
+        } catch (err: any) {
+            showToast(err.response?.data?.error || 'שחזור הרשומה נכשל.');
         }
     };
 
     const clearAllActivity = async () => {
-        const ok = await confirmHistoryDelete('למחוק את כל היסטוריית הפעילות של המערכת? הפעולה אינה ניתנת לשחזור.');
+        const ok = await showConfirm({
+            title: 'העברה לסל מחזור',
+            message: 'להעביר את כל היסטוריית הפעילות לסל מחזור? אפשר לשחזר רשומות מהסל.',
+            confirmText: 'כן, העבר לסל',
+            cancelText: 'ביטול',
+            isDanger: true,
+        });
         if (!ok) return;
         try {
             setClearingActivity(true);
             const res = await axiosClient.delete('/admin/activity');
             setActivityRows([]);
-            showToast(res.data?.message || 'היסטוריית הפעילות נמחקה.');
+            showToast(res.data?.message || 'היסטוריית הפעילות הועברה לסל המחזור.');
         } catch (err: any) {
-            showToast(err.response?.data?.error || 'מחיקת ההיסטוריה נכשלה.');
+            showToast(err.response?.data?.error || 'העברת ההיסטוריה לסל נכשלה.');
         } finally {
             setClearingActivity(false);
+        }
+    };
+
+    const emptyActivityTrash = async () => {
+        const ok = await confirmHistoryDelete('לרוקן את סל המחזור לצמיתות? הרשומות שבסל לא יופיעו שוב.');
+        if (!ok) return;
+        try {
+            setClearingActivity(true);
+            const res = await axiosClient.delete('/admin/activity/trash');
+            setActivityRows([]);
+            showToast(res.data?.message || 'סל המחזור רוקן.');
+        } catch (err: any) {
+            showToast(err.response?.data?.error || 'ריקון הסל נכשל.');
+        } finally {
+            setClearingActivity(false);
+        }
+    };
+
+    const resetSmsProviderAlert = async () => {
+        try {
+            setResettingSmsAlert(true);
+            await axiosClient.post('/admin/sms-provider-alert/reset');
+            setSmsProviderAlert(false);
+            showToast('התראת ספק ה-SMS אופסה.');
+        } catch (err: any) {
+            showToast(err.response?.data?.error || 'איפוס ההתראה נכשל.');
+        } finally {
+            setResettingSmsAlert(false);
         }
     };
 
@@ -469,9 +525,9 @@ const AdminDashboard: React.FC = () => {
             if (res.data?.conversation) setActiveConversation(res.data.conversation);
             if (res.data?.business?.id) {
                 const updated = res.data.business;
-                setBusinesses((prev) => prev.map((biz) => biz.id === updated.id ? { ...biz, smsQuota: updated.smsQuota, smsUsedThisMonth: updated.smsUsedThisMonth ?? biz.smsUsedThisMonth } : biz));
+                setBusinesses((prev) => prev.map((biz) => biz.id === updated.id ? { ...biz, smsQuota: updated.smsQuota, paidMonthlySmsQuota: updated.paidMonthlySmsQuota, smsUsedThisMonth: updated.smsUsedThisMonth ?? biz.smsUsedThisMonth } : biz));
                 setQuotaEdits((prev) => ({ ...prev, [updated.id]: String(updated.smsQuota ?? prev[updated.id] ?? 150) }));
-                setSelectedSubBiz((prev: any) => prev && prev.id === updated.id ? { ...prev, smsQuota: updated.smsQuota } : prev);
+                setSelectedSubBiz((prev: any) => prev && prev.id === updated.id ? { ...prev, smsQuota: updated.smsQuota, paidMonthlySmsQuota: updated.paidMonthlySmsQuota } : prev);
             }
             await loadSupportConversations();
             showToast(res.data?.message || 'מכסת ה-SMS עודכנה.');
@@ -616,6 +672,14 @@ const AdminDashboard: React.FC = () => {
             <Navbar />
             <div className="py-6 sm:py-8 px-3 sm:px-6 lg:px-8">
                 <div className="max-w-7xl w-full mx-auto min-w-0 space-y-5 sm:space-y-6">
+                    {smsProviderAlert && (
+                        <div className="rounded-3xl border border-red-200 bg-red-50 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3">
+                            <p className="text-sm font-black text-red-800 leading-relaxed flex-1">התראת מערכת: נגמרה מכסת המסרונים שרכשת אצל ספק ה-SMS החיצוני — יש לטעון יתרה בחשבון הספק להמשך שליחת הודעות</p>
+                            <button type="button" disabled={resettingSmsAlert} onClick={resetSmsProviderAlert} className="px-4 py-2 bg-red-700 hover:bg-red-800 disabled:bg-red-300 text-white text-[11px] font-black rounded-xl cursor-pointer shrink-0">
+                                {resettingSmsAlert ? 'מאפס...' : 'אפס התראה לאחר טעינת יתרה'}
+                            </button>
+                        </div>
+                    )}
                     <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 bg-white p-4 sm:p-6 rounded-3xl shadow-xs border border-gray-100 min-w-0">
                         <div className="min-w-0">
                             <span className="px-3 py-1 bg-indigo-50 text-indigo-700 text-xs font-black rounded-full">
@@ -1845,16 +1909,33 @@ const AdminDashboard: React.FC = () => {
                                     {activityLoading ? 'טוען...' : 'הצג היסטוריה'}
                                 </button>
                             </form>
-                            <div className="px-4 sm:px-5 py-3 border-b border-gray-100 flex items-center justify-between gap-3">
-                                <p className="text-xs font-black text-gray-800">יומן פעילות המערכת</p>
-                                <button
-                                    type="button"
-                                    onClick={clearAllActivity}
-                                    disabled={clearingActivity}
-                                    className="px-3 py-2 bg-red-600 hover:bg-red-700 disabled:bg-gray-300 text-white text-[11px] font-black rounded-xl cursor-pointer"
-                                >
-                                    {clearingActivity ? 'מוחק...' : 'מחיקת כל ההיסטוריה'}
-                                </button>
+                            <div className="px-4 sm:px-5 py-3 border-b border-gray-100 flex flex-wrap items-center justify-between gap-3">
+                                <div>
+                                    <p className="text-xs font-black text-gray-800">{activityTrash ? 'סל מחזור (ניתנים לשחזור)' : 'יומן פעילות המערכת'}</p>
+                                    <p className="text-[11px] text-gray-500 mt-1">{activityTrash ? 'אפשר לשחזר כל רשומה, או לרוקן את הסל לצמיתות.' : 'מחיקה מעבירה את הרשומה לסל מחזור.'}</p>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const next = !activityTrash;
+                                            setActivityTrash(next);
+                                            loadActivity({ trash: next });
+                                        }}
+                                        className={`px-3 py-2 rounded-xl text-[11px] font-black cursor-pointer border ${activityTrash ? 'bg-amber-600 text-white border-amber-600' : 'bg-amber-50 text-amber-800 border-amber-100'}`}
+                                    >
+                                        סל מחזור (ניתנים לשחזור)
+                                    </button>
+                                    {activityTrash ? (
+                                        <button type="button" onClick={emptyActivityTrash} disabled={clearingActivity} className="px-3 py-2 bg-red-600 hover:bg-red-700 disabled:bg-gray-300 text-white text-[11px] font-black rounded-xl cursor-pointer">
+                                            {clearingActivity ? 'מרוקן...' : 'ריקון הסל לצמיתות'}
+                                        </button>
+                                    ) : (
+                                        <button type="button" onClick={clearAllActivity} disabled={clearingActivity} className="px-3 py-2 bg-red-600 hover:bg-red-700 disabled:bg-gray-300 text-white text-[11px] font-black rounded-xl cursor-pointer">
+                                            {clearingActivity ? 'מעביר...' : 'מחיקת כל ההיסטוריה'}
+                                        </button>
+                                    )}
+                                </div>
                             </div>
                             <div className="overflow-x-auto">
                                 <table className="w-full min-w-[760px] text-right text-xs">
@@ -1881,9 +1962,15 @@ const AdminDashboard: React.FC = () => {
                                                 <td className="py-3 px-4 font-black text-gray-900">{row.title}</td>
                                                 <td className="py-3 px-4 font-bold text-gray-600">{row.detail}</td>
                                                 <td className="py-3 px-4">
-                                                    <button type="button" onClick={() => deleteActivity(row.id)} className="px-3 py-1.5 bg-red-50 text-red-700 border border-red-100 rounded-xl text-[11px] font-black cursor-pointer">
-                                                        מחיקה
-                                                    </button>
+                                                    {activityTrash ? (
+                                                        <button type="button" onClick={() => restoreActivity(row.id)} className="px-3 py-1.5 bg-emerald-50 text-emerald-800 border border-emerald-100 rounded-xl text-[11px] font-black cursor-pointer">
+                                                            שחזור
+                                                        </button>
+                                                    ) : (
+                                                        <button type="button" onClick={() => deleteActivity(row.id)} className="px-3 py-1.5 bg-red-50 text-red-700 border border-red-100 rounded-xl text-[11px] font-black cursor-pointer">
+                                                            מחיקה
+                                                        </button>
+                                                    )}
                                                 </td>
                                             </tr>
                                         ))}

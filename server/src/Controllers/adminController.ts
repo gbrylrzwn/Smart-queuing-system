@@ -4,6 +4,7 @@ import { syncTierPrices } from '../Services/paymentGatewayService';
 import { NotificationService } from '../Services/notificationService';
 import {
   activateBusinessPaidCycle,
+  applySmsCredits,
   formatPaidUntil,
   isPaidCycleActive,
   jerusalemMonthKey,
@@ -29,7 +30,8 @@ import {
   type SupportStatusValue,
 } from '../Utils/supportDesk';
 import { bankAccountError, bankBranchError, mobilePhoneError } from '../Utils/inputValidation';
-import { dismissAllPlatformActivity, dismissPlatformActivity, listPlatformActivity, recordPlatformActivity } from '../Services/activityLog';
+import { listPlatformActivity, purgeTrashedPlatformActivity, recordPlatformActivity, restorePlatformActivity, trashAllPlatformActivity, trashPlatformActivity } from '../Services/activityLog';
+import { SmsService } from '../Services/smsService';
 
 const BUSINESS_CATEGORIES = ['HAIR_SALON', 'CLINIC', 'BEAUTY_SALON', 'SPA', 'FITNESS_STUDIO'];
 
@@ -443,6 +445,7 @@ export class AdminController {
             ['managedGatewayMonthlyPrice', existing?.managedGatewayMonthlyPrice ?? 149],
             ['waitingRoomAddonPrice', existing?.waitingRoomAddonPrice ?? 49],
             ['kioskAddonPrice', existing?.kioskAddonPrice ?? 39],
+            ['smsUnitPrice', existing?.smsUnitPrice ?? 0.29],
           ] as const;
           for (const [field] of priceFields) {
             if (req.body[field] === undefined) continue;
@@ -1088,8 +1091,9 @@ export class AdminController {
         q: String(req.query.q || ''),
         from: String(req.query.from || ''),
         to: String(req.query.to || ''),
+        trash: String(req.query.trash || '') === '1',
       });
-      res.status(200).json({ events });
+      res.status(200).json({ events, trash: String(req.query.trash || '') === '1' });
     } catch (error) {
       next(error);
     }
@@ -1103,12 +1107,12 @@ export class AdminController {
         res.status(400).json({ error: 'מזהה רשומה לא תקין.' });
         return;
       }
-      const removed = await dismissPlatformActivity(id);
+      const removed = await trashPlatformActivity(id);
       if (!removed) {
         res.status(404).json({ error: 'הרשומה לא נמצאה.' });
         return;
       }
-      res.status(200).json({ message: 'הרשומה נמחקה מההיסטוריה.' });
+      res.status(200).json({ message: 'הרשומה הועברה לסל המחזור.' });
     } catch (error) {
       next(error);
     }
@@ -1121,8 +1125,8 @@ export class AdminController {
   public static async clearActivityHistory(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       if (!AdminController.verifySuperAdmin(req, res)) return;
-      const removed = await dismissAllPlatformActivity();
-      res.status(200).json({ message: 'היסטוריית הפעילות נמחקה.', removed });
+      const removed = await trashAllPlatformActivity();
+      res.status(200).json({ message: 'היסטוריית הפעילות הועברה לסל המחזור.', removed });
     } catch (error) {
       next(error);
     }
@@ -1142,8 +1146,8 @@ export class AdminController {
         res.status(400).json({ error: 'מזהה עסק לא תקין.' });
         return;
       }
-      if (![100, 250, 500].includes(amount)) {
-        res.status(400).json({ error: 'אפשר לאשר תוספת של 100, 250 או 500 הודעות בלבד.' });
+      if (!Number.isInteger(amount) || amount < 1 || amount > 10000) {
+        res.status(400).json({ error: 'אפשר לאשר תוספת בין 1 ל-10000 הודעות.' });
         return;
       }
 
@@ -1158,11 +1162,7 @@ export class AdminController {
         return;
       }
 
-      const updated = await prisma.business.update({
-        where: { id: businessId },
-        data: { smsQuota: { increment: amount } },
-        select: { id: true, name: true, smsQuota: true, smsUsedThisMonth: true },
-      });
+      const updated = await applySmsCredits(businessId, amount);
 
       const reply = `אושרה תוספת של ${amount} הודעות SMS למכסת העסק. המכסה המעודכנת היא ${updated.smsQuota}.`;
       const sent = await appendAdminMessage(businessId, adminId, reply);
@@ -1181,6 +1181,55 @@ export class AdminController {
         business: updated,
         conversation: sent?.conversation || null,
       });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async restoreActivityEntry(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const id = Number(req.params.id);
+      if (!id || Number.isNaN(id)) {
+        res.status(400).json({ error: 'מזהה רשומה לא תקין.' });
+        return;
+      }
+      const restored = await restorePlatformActivity(id);
+      if (!restored) {
+        res.status(404).json({ error: 'הרשומה לא נמצאה בסל המחזור.' });
+        return;
+      }
+      res.status(200).json({ message: 'הרשומה שוחזרה להיסטוריה.' });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async purgeActivityTrash(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const removed = await purgeTrashedPlatformActivity();
+      res.status(200).json({ message: 'סל המחזור רוקן לצמיתות.', removed });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async getSmsProviderAlert(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const alert = await SmsService.getProviderAlert();
+      res.status(200).json(alert);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async resetSmsProviderAlert(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      await SmsService.clearProviderAlert();
+      res.status(200).json({ message: 'התראת ספק ה-SMS אופסה.', exhausted: false });
     } catch (error) {
       next(error);
     }

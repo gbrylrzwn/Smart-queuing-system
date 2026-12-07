@@ -1,5 +1,6 @@
 // src/app.ts
 import { NotificationService } from './Services/notificationService';
+import { ensureRuntimeColumns } from './Services/schemaEnsure';
 
 import dotenv from 'dotenv';
 import express, { Application, Request, Response } from 'express';
@@ -137,6 +138,11 @@ app.listen(PORT, () => {
   NotificationService.startReminderScheduler();
 
   (async () => {
+    try {
+      await ensureRuntimeColumns();
+    } catch (err) {
+      console.error('שגיאה בהשלמת עמודות מסד הנתונים:', err);
+    }
     try {
       const adminEmail = process.env.ADMIN_EMAIL?.toLowerCase();
       const adminPassword = process.env.ADMIN_PASSWORD;

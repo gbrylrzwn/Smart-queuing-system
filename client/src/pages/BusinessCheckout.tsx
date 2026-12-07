@@ -72,6 +72,8 @@ const BusinessCheckout: React.FC = () => {
   const waitingParam = searchParams.get('waiting');
   const kioskParam = searchParams.get('kiosk');
   const smsParam = searchParams.get('sms');
+  const smsQtyParam = Math.floor(Number(searchParams.get('smsQty') || 0));
+  const smsOnly = searchParams.get('smsOnly') === '1' && smsQtyParam > 0;
   const paymentReturnId = searchParams.get('subscriptionPayment');
   const cancelFlag = searchParams.get('cancel') || '';
 
@@ -80,7 +82,8 @@ const BusinessCheckout: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [payWaiting, setPayWaiting] = useState(waitingParam === '1');
   const [payKiosk, setPayKiosk] = useState(kioskParam === '1');
-  const [smsBundle, setSmsBundle] = useState<SmsBundle>(smsParam === 'SMS_100' || smsParam === 'SMS_500' ? smsParam : 'NONE');
+  const [smsBundle, setSmsBundle] = useState<SmsBundle>(smsOnly ? 'NONE' : smsParam === 'SMS_100' || smsParam === 'SMS_500' ? smsParam : 'NONE');
+  const [smsQuantity] = useState(smsOnly ? smsQtyParam : 0);
   const [method, setMethod] = useState<PayMethod>('CREDIT');
   const [paying, setPaying] = useState(false);
   const [paymentState, setPaymentState] = useState<any>(null);
@@ -114,8 +117,13 @@ const BusinessCheckout: React.FC = () => {
       const loaded = businessRes.data?.business || null;
       setBusiness(loaded);
       setBillingConfig(billingRes.data || null);
-      if (waitingParam === null) setPayWaiting(Boolean(loaded?.hasWaitingRoomAddon));
-      if (kioskParam === null) setPayKiosk(Boolean(loaded?.hasKioskAddon));
+      if (smsOnly) {
+        setPayWaiting(false);
+        setPayKiosk(false);
+      } else {
+        if (waitingParam === null) setPayWaiting(Boolean(loaded?.hasWaitingRoomAddon));
+        if (kioskParam === null) setPayKiosk(Boolean(loaded?.hasKioskAddon));
+      }
       const ownerName = loaded?.owner?.name || '';
       if (ownerName) {
         setPayerName((current) => current || ownerName);
@@ -172,21 +180,23 @@ const BusinessCheckout: React.FC = () => {
   const kioskPrice = Number(billingConfig?.quote?.kioskPrice ?? 39);
   const sms100Price = Number(billingConfig?.quote?.sms100Price ?? 29);
   const sms500Price = Number(billingConfig?.quote?.sms500Price ?? 99);
+  const smsUnitPrice = Number(billingConfig?.quote?.smsUnitPrice ?? 0.29);
   const baseLabel = billingConfig?.quote?.lines?.find((line: any) => line.key === 'base')?.label || (hasOwn ? 'מנוי סליקה עצמית' : 'מנוי סליקה מנוהלת');
   const cycleLocked = Boolean(
     business?.subscriptionStatus === 'ACTIVE'
     && business?.subscriptionPaidUntil
     && new Date(business.subscriptionPaidUntil).getTime() > Date.now(),
   );
-  const waitingDue = payWaiting && !(cycleLocked && business?.paidWaitingRoomAddon) ? waitingPrice : 0;
-  const kioskDue = payKiosk && !(cycleLocked && business?.paidKioskAddon) ? kioskPrice : 0;
-  const baseDue = cycleLocked ? 0 : baseRate;
-  const smsDue = smsBundle === 'SMS_100' ? sms100Price : smsBundle === 'SMS_500' ? sms500Price : 0;
-  const dueTotal = Number((baseDue + waitingDue + kioskDue + smsDue).toFixed(2));
+  const waitingDue = smsOnly ? 0 : (payWaiting && !(cycleLocked && business?.paidWaitingRoomAddon) ? waitingPrice : 0);
+  const kioskDue = smsOnly ? 0 : (payKiosk && !(cycleLocked && business?.paidKioskAddon) ? kioskPrice : 0);
+  const baseDue = smsOnly || cycleLocked ? 0 : baseRate;
+  const customSmsDue = smsQuantity > 0 ? Number((smsQuantity * smsUnitPrice).toFixed(2)) : 0;
+  const smsDue = customSmsDue > 0 ? customSmsDue : smsBundle === 'SMS_100' ? sms100Price : smsBundle === 'SMS_500' ? sms500Price : 0;
+  const dueTotal = Number((smsOnly ? smsDue : baseDue + waitingDue + kioskDue + smsDue).toFixed(2));
   const net = Number((dueTotal / (1 + VAT_RATE)).toFixed(2));
   const vat = Number((dueTotal - net).toFixed(2));
   const receiving = billingConfig?.receiving || {};
-  const smsLabel = smsBundle === 'SMS_100' ? '+100 SMS' : smsBundle === 'SMS_500' ? '+500 SMS' : '';
+  const smsLabel = smsQuantity > 0 ? `+${smsQuantity} SMS` : smsBundle === 'SMS_100' ? '+100 SMS' : smsBundle === 'SMS_500' ? '+500 SMS' : '';
 
   useEffect(() => {
     if (dueTotal > 0) setTransferredAmount(String(dueTotal));
@@ -202,12 +212,14 @@ const BusinessCheckout: React.FC = () => {
     return new Date(base.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString();
   }, [business?.subscriptionPaidUntil, cycleLocked, baseDue, dueTotal]);
 
-  const summaryLines = receipt?.lines?.length ? receipt.lines : [
-    { key: 'base', label: baseLabel, amount: baseDue, included: baseDue === 0 && cycleLocked },
-    { key: 'waiting', label: 'תוסף מסך המתנה', amount: waitingDue, included: payWaiting && waitingDue === 0 },
-    { key: 'kiosk', label: 'תוסף עמדת כניסה', amount: kioskDue, included: payKiosk && kioskDue === 0 },
-    ...(smsBundle !== 'NONE' ? [{ key: 'sms', label: `חבילת ${smsLabel}`, amount: smsDue, included: false }] : []),
-  ].filter((line) => line.included || Number(line.amount) > 0 || line.key === 'base');
+  const summaryLines = receipt?.lines?.length ? receipt.lines : smsOnly
+    ? [{ key: 'smsTopUp', label: `תוספת ${smsQuantity} הודעות SMS`, amount: smsDue, included: false }]
+    : [
+        { key: 'base', label: baseLabel, amount: baseDue, included: baseDue === 0 && cycleLocked },
+        { key: 'waiting', label: 'תוסף מסך המתנה', amount: waitingDue, included: payWaiting && waitingDue === 0 },
+        { key: 'kiosk', label: 'תוסף עמדת כניסה', amount: kioskDue, included: payKiosk && kioskDue === 0 },
+        ...(smsBundle !== 'NONE' || smsQuantity > 0 ? [{ key: 'sms', label: `חבילת ${smsLabel}`, amount: smsDue, included: false }] : []),
+      ].filter((line) => line.included || Number(line.amount) > 0 || line.key === 'base');
 
   const displayTotal = receipt ? Number(receipt.amount || dueTotal) : dueTotal;
   const displayNet = Number((displayTotal / (1 + VAT_RATE)).toFixed(2));
@@ -320,9 +332,11 @@ const BusinessCheckout: React.FC = () => {
 
     const payload: Record<string, unknown> = {
       method,
-      includeWaitingRoom: payWaiting,
-      includeKiosk: payKiosk,
-      smsBundle,
+      includeWaitingRoom: smsOnly ? false : payWaiting,
+      includeKiosk: smsOnly ? false : payKiosk,
+      smsBundle: smsOnly ? 'NONE' : smsBundle,
+      smsOnly,
+      smsQuantity,
       proofImage: proofData || undefined,
     };
     if (method === 'CREDIT') {
@@ -391,7 +405,7 @@ const BusinessCheckout: React.FC = () => {
           <div>
             <p className="text-[11px] font-black text-indigo-700">תשלום מאובטח</p>
             <h1 className="text-2xl font-black text-gray-900 mt-1">קופת תשלום מאובטחת</h1>
-            <p className="text-xs text-gray-500 mt-1">{business?.name || 'מנוי SmartQueue'} • אישור התשלום נועל מחזור של 30 יום</p>
+            <p className="text-xs text-gray-500 mt-1">{smsOnly ? `${business?.name || 'העסק'} • רכישת ${smsQuantity} הודעות SMS. אפשר לשלם בכרטיס אשראי, ביט, העברה בנקאית או צ׳ק.` : `${business?.name || 'מנוי SmartQueue'} • אישור התשלום נועל מחזור של 30 יום`}</p>
           </div>
         </div>
 

@@ -17,6 +17,7 @@ import {
   type QuoteSelection,
 } from '../Services/subscriptionCycle';
 import { CloudinaryService } from '../Services/cloudinaryService';
+import { ensureRuntimeColumns } from '../Services/schemaEnsure';
 import { NotificationService } from '../Services/notificationService';
 import { AvailabilityCache } from '../Services/availabilityCache';
 import { QueueService } from '../Services/queueService';
@@ -1929,12 +1930,29 @@ export class BusinessController {
         return;
       }
 
+      const rawSmsQuantity = Number(req.body?.smsQuantity || 0);
+      const smsQuantity = Number.isFinite(rawSmsQuantity) ? Math.floor(rawSmsQuantity) : -1;
+      if (smsQuantity < 0 || smsQuantity > 10000) {
+        res.status(400).json({ error: 'יש להזין כמות הודעות בין 1 ל-10000.' });
+        return;
+      }
+      const smsOnly = Boolean(req.body?.smsOnly);
+      if (smsOnly && smsQuantity < 1) {
+        res.status(400).json({ error: 'יש לבחור כמות הודעות לרכישה.' });
+        return;
+      }
       const selection: QuoteSelection = {
-        includeWaitingRoom: Boolean(req.body?.includeWaitingRoom),
-        includeKiosk: Boolean(req.body?.includeKiosk),
-        smsBundle: parseSmsBundle(req.body?.smsBundle),
+        includeWaitingRoom: smsOnly ? false : Boolean(req.body?.includeWaitingRoom),
+        includeKiosk: smsOnly ? false : Boolean(req.body?.includeKiosk),
+        smsBundle: smsOnly ? 'NONE' : parseSmsBundle(req.body?.smsBundle),
+        smsQuantity,
+        smsOnly,
       };
       const quote = await buildSubscriptionQuote(business, selection);
+      if (smsOnly && quote.total <= 0) {
+        res.status(400).json({ error: 'מחיר הודעת SMS לא הוגדר במחירון. פנו למנהל המערכת.' });
+        return;
+      }
       if (quote.total <= 0) {
         if (quote.scheduledRemoval.waitingRoom || quote.scheduledRemoval.kiosk) {
           const pending = {
@@ -2312,6 +2330,8 @@ export class BusinessController {
         res.status(401).json({ error: 'יש להתחבר כדי לצפות בהיסטוריה.' });
         return;
       }
+      await ensureRuntimeColumns();
+      const trash = String(req.query.trash || '') === '1';
       const business = await prisma.business.findFirst({
         where: { ownerId },
         select: { id: true, name: true },
@@ -2324,6 +2344,7 @@ export class BusinessController {
       const appointments = await prisma.appointment.findMany({
         where: {
           businessId: business.id,
+          isDeleted: trash,
           OR: [
             { status: { in: ['PAID', 'CANCELED', 'NO_SHOW'] } },
             { isUnpaid: true },
@@ -2400,6 +2421,7 @@ export class BusinessController {
 
       res.status(200).json({
         business,
+        trash,
         appointments: filtered,
         clients: Array.from(clientsMap.values()).sort((a, b) => b.visits - a.visits || b.spend - a.spend),
         staffOptions,
@@ -2422,20 +2444,24 @@ export class BusinessController {
         res.status(400).json({ error: 'מזהה תור לא תקין.' });
         return;
       }
+      await ensureRuntimeColumns();
       const business = await prisma.business.findFirst({ where: { ownerId }, select: { id: true } });
       if (!business) {
         res.status(404).json({ error: 'לא נמצא עסק משויך לחשבון.' });
         return;
       }
       const appointment = await prisma.appointment.findFirst({
-        where: { id: appointmentId, businessId: business.id },
+        where: { id: appointmentId, businessId: business.id, isDeleted: false },
       });
       if (!appointment || !BusinessController.historyKind(appointment)) {
         res.status(404).json({ error: 'רשומת ההיסטוריה לא נמצאה.' });
         return;
       }
-      await prisma.appointment.delete({ where: { id: appointment.id } });
-      res.status(200).json({ message: 'הרשומה נמחקה מההיסטוריה.' });
+      await prisma.appointment.update({
+        where: { id: appointment.id },
+        data: { isDeleted: true, deletedAt: new Date() },
+      });
+      res.status(200).json({ message: 'הרשומה הועברה לסל המחזור.' });
     } catch (error) {
       next(error);
     }
@@ -2452,6 +2478,7 @@ export class BusinessController {
         res.status(401).json({ error: 'יש להתחבר כדי למחוק היסטוריה.' });
         return;
       }
+      await ensureRuntimeColumns();
       const business = await prisma.business.findFirst({ where: { ownerId }, select: { id: true } });
       if (!business) {
         res.status(404).json({ error: 'לא נמצא עסק משויך לחשבון.' });
@@ -2459,16 +2486,79 @@ export class BusinessController {
       }
       const startOfToday = new Date();
       startOfToday.setHours(0, 0, 0, 0);
-      const removed = await prisma.appointment.deleteMany({
+      const removed = await prisma.appointment.updateMany({
         where: {
           businessId: business.id,
+          isDeleted: false,
           OR: [
             { status: { in: ['PAID', 'CANCELED', 'NO_SHOW'] } },
             { isUnpaid: true, date: { lt: startOfToday } },
           ],
         },
+        data: { isDeleted: true, deletedAt: new Date() },
       });
-      res.status(200).json({ message: 'היסטוריית התורים נמחקה.', removed: removed.count });
+      res.status(200).json({ message: 'היסטוריית התורים הועברה לסל המחזור.', removed: removed.count });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * שחזור רשומת היסטוריה מסל המחזור
+   * POST /api/business/history/:appointmentId/restore
+   */
+  public static async restoreBusinessHistoryAppointment(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
+      const appointmentId = Number(req.params.appointmentId);
+      if (!ownerId || Number.isNaN(ownerId) || !appointmentId || Number.isNaN(appointmentId)) {
+        res.status(400).json({ error: 'מזהה תור לא תקין.' });
+        return;
+      }
+      await ensureRuntimeColumns();
+      const business = await prisma.business.findFirst({ where: { ownerId }, select: { id: true } });
+      if (!business) {
+        res.status(404).json({ error: 'לא נמצא עסק משויך לחשבון.' });
+        return;
+      }
+      const appointment = await prisma.appointment.findFirst({
+        where: { id: appointmentId, businessId: business.id, isDeleted: true },
+      });
+      if (!appointment) {
+        res.status(404).json({ error: 'הרשומה לא נמצאה בסל המחזור.' });
+        return;
+      }
+      await prisma.appointment.update({
+        where: { id: appointment.id },
+        data: { isDeleted: false, deletedAt: null },
+      });
+      res.status(200).json({ message: 'הרשומה שוחזרה להיסטוריה.' });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * ריקון סל המחזור לצמיתות. תורים פעילים אינם נמחקים.
+   * DELETE /api/business/history/trash
+   */
+  public static async purgeBusinessHistoryTrash(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
+      if (!ownerId || Number.isNaN(ownerId)) {
+        res.status(401).json({ error: 'יש להתחבר כדי לרוקן את סל המחזור.' });
+        return;
+      }
+      await ensureRuntimeColumns();
+      const business = await prisma.business.findFirst({ where: { ownerId }, select: { id: true } });
+      if (!business) {
+        res.status(404).json({ error: 'לא נמצא עסק משויך לחשבון.' });
+        return;
+      }
+      const removed = await prisma.appointment.deleteMany({
+        where: { businessId: business.id, isDeleted: true },
+      });
+      res.status(200).json({ message: 'סל המחזור רוקן לצמיתות.', removed: removed.count });
     } catch (error) {
       next(error);
     }
@@ -2486,8 +2576,8 @@ export class BusinessController {
         res.status(401).json({ error: 'יש להתחבר כדי לשלוח בקשה.' });
         return;
       }
-      if (![100, 250, 500].includes(amount)) {
-        res.status(400).json({ error: 'יש לבחור תוספת של 100, 250 או 500 הודעות.' });
+      if (!Number.isInteger(amount) || amount < 1 || amount > 10000) {
+        res.status(400).json({ error: 'יש לבחור תוספת בין 1 ל-10000 הודעות.' });
         return;
       }
 

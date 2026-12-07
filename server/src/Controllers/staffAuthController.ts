@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import bcrypt from 'bcrypt';
 import prisma from '../Config/db';
+import { ensureRuntimeColumns } from '../Services/schemaEnsure';
 import { AvailabilityCache } from '../Services/availabilityCache';
 import { QueueService } from '../Services/queueService';
 import { AppointmentController } from './appointmentController';
@@ -194,6 +195,7 @@ export class StaffAuthController {
         return;
       }
 
+      await ensureRuntimeColumns();
       await AppointmentController.autoCompletePastAppointments(staffProfile.businessId);
       if (staffProfile.business?.hasWaitingRoomAddon) {
         try {
@@ -206,6 +208,7 @@ export class StaffAuthController {
       const appointments = await prisma.appointment.findMany({
         where: {
           businessId: staffProfile.businessId,
+          isDeleted: false,
           OR: [
             { staffId: staffProfile.id },
             { isWalkIn: true },
@@ -238,6 +241,7 @@ export class StaffAuthController {
           services: staffProfile.services,
           workingHours: staffProfile.workingHours,
           breaks: staffProfile.breaks,
+          googleConnected: Boolean(staffProfile.googleRefreshToken),
         },
         appointments,
       });
@@ -441,6 +445,78 @@ export class StaffAuthController {
 
       AvailabilityCache.invalidate(staffMember.businessId);
       res.status(200).json({ message: 'המשמרות וההפסקות עודכנו והיומן ללקוחות סונכרן.', scheduleRevision: AvailabilityCache.current(staffMember.businessId) });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  // היסטוריית תורים אישית לצפייה בלבד, בלי מחיקה ובלי נתונים כספיים
+  public static async getMyHistory(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = Number((req as any).user?.userId || (req as any).user?.id);
+      if ((req as any).user?.role !== 'STAFF') {
+        res.status(403).json({ error: 'גישה זו מיועדת לאנשי צוות בלבד.' });
+        return;
+      }
+      await ensureRuntimeColumns();
+      const staffProfile = await prisma.staff.findUnique({
+        where: { userId },
+        include: { business: { select: { id: true, name: true, subscriptionStatus: true } } },
+      });
+      if (!staffProfile) {
+        res.status(404).json({ error: 'פרופיל איש הצוות לא נמצא או שגישתו הוסרה.' });
+        return;
+      }
+      if (StaffAuthController.denyIfBusinessSuspended(res, staffProfile.business?.subscriptionStatus)) return;
+
+      const startOfToday = new Date();
+      startOfToday.setHours(0, 0, 0, 0);
+      const monthStart = new Date(startOfToday.getFullYear(), startOfToday.getMonth(), 1);
+      const appointments = await prisma.appointment.findMany({
+        where: {
+          staffId: staffProfile.id,
+          businessId: staffProfile.businessId,
+          isDeleted: false,
+          OR: [
+            { status: { in: ['PAID', 'CANCELED', 'NO_SHOW'] } },
+            { date: { lt: startOfToday } },
+          ],
+        },
+        select: {
+          id: true,
+          date: true,
+          startTime: true,
+          endTime: true,
+          status: true,
+          walkInName: true,
+          client: { select: { name: true } },
+          service: { select: { name: true } },
+        },
+        orderBy: [{ date: 'desc' }, { startTime: 'desc' }],
+        take: 300,
+      });
+      const rows = appointments.map((appointment) => ({
+        id: appointment.id,
+        date: appointment.date,
+        startTime: appointment.startTime,
+        endTime: appointment.endTime,
+        status: appointment.status,
+        clientName: appointment.client?.name || appointment.walkInName || 'לקוח מזדמן',
+        serviceName: appointment.service?.name || 'שירות',
+      }));
+      const monthRows = rows.filter((row) => new Date(row.date).getTime() >= monthStart.getTime());
+      const countStatus = (list: typeof rows, status: string) => list.filter((row) => row.status === status).length;
+      res.status(200).json({
+        businessName: staffProfile.business?.name || '',
+        appointments: rows,
+        monthlySummary: {
+          monthLabel: monthStart.toLocaleDateString('he-IL', { month: 'long', year: 'numeric' }),
+          total: monthRows.length,
+          completed: countStatus(monthRows, 'PAID'),
+          canceled: countStatus(monthRows, 'CANCELED'),
+          noShow: countStatus(monthRows, 'NO_SHOW'),
+        },
+      });
     } catch (error) {
       next(error);
     }

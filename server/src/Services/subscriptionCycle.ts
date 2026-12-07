@@ -11,6 +11,8 @@ export type QuoteSelection = {
   includeWaitingRoom: boolean;
   includeKiosk: boolean;
   smsBundle: SmsBundleCode;
+  smsQuantity?: number;
+  smsOnly?: boolean;
 };
 
 type PendingDowngrade = { waitingRoom?: false; kiosk?: false };
@@ -150,6 +152,9 @@ export async function buildSubscriptionQuote(business: any, selection: QuoteSele
   const settings = await prisma.systemSettings.findUnique({ where: { id: 1 } });
   const waitingPrice = Number(settings?.waitingRoomAddonPrice ?? 49);
   const kioskPrice = Number(settings?.kioskAddonPrice ?? 39);
+  const smsUnitPrice = Number(settings?.smsUnitPrice ?? 0.29);
+  const customQty = Math.max(0, Math.min(10000, Math.floor(Number(selection.smsQuantity || 0))));
+  const customSmsAmount = customQty > 0 ? Number((customQty * smsUnitPrice).toFixed(2)) : 0;
   const own = hasOwnClearing(business);
   const active = isPaidCycleActive(business);
   const baseRate = business.feeSource === 'ADMIN'
@@ -164,14 +169,38 @@ export async function buildSubscriptionQuote(business: any, selection: QuoteSele
   const kioskIncluded = active && Boolean(business.paidKioskAddon) && selection.includeKiosk;
   const waitingAmount = selection.includeWaitingRoom && !waitingIncluded ? waitingPrice : 0;
   const kioskAmount = selection.includeKiosk && !kioskIncluded ? kioskPrice : 0;
-  const baseAmount = active ? 0 : baseRate;
-  const smsAmount = smsBundlePrice(selection.smsBundle);
-  const lines = [
-    { key: 'base', label: baseLabel, amount: baseAmount, catalogAmount: baseRate, included: active, selected: true },
-    { key: 'waitingRoom', label: 'תוסף מסך המתנה', amount: waitingAmount, catalogAmount: waitingPrice, included: waitingIncluded, selected: selection.includeWaitingRoom },
-    { key: 'kiosk', label: 'תוסף עמדת כניסה', amount: kioskAmount, catalogAmount: kioskPrice, included: kioskIncluded, selected: selection.includeKiosk },
-    { key: 'sms', label: smsBundleLabel(selection.smsBundle), amount: smsAmount, catalogAmount: smsAmount, included: false, selected: selection.smsBundle !== 'NONE' },
-  ];
+  const bundleAmount = customQty > 0 ? 0 : smsBundlePrice(selection.smsBundle);
+  const smsAmount = customQty > 0 ? customSmsAmount : bundleAmount;
+  const smsLabelText = customQty > 0 ? `תוספת ${customQty} הודעות SMS` : smsBundleLabel(selection.smsBundle);
+  const baseAmount = selection.smsOnly ? 0 : (active ? 0 : baseRate);
+  const waitingCharged = selection.smsOnly ? 0 : waitingAmount;
+  const kioskCharged = selection.smsOnly ? 0 : kioskAmount;
+  const lines = selection.smsOnly
+    ? [{
+        key: 'smsTopUp',
+        label: smsLabelText,
+        amount: smsAmount,
+        catalogAmount: smsAmount,
+        included: false,
+        selected: customQty > 0,
+        quantity: customQty,
+        smsOnly: true,
+      }]
+    : [
+        { key: 'base', label: baseLabel, amount: baseAmount, catalogAmount: baseRate, included: active, selected: true },
+        { key: 'waitingRoom', label: 'תוסף מסך המתנה', amount: waitingCharged, catalogAmount: waitingPrice, included: waitingIncluded, selected: selection.includeWaitingRoom },
+        { key: 'kiosk', label: 'תוסף עמדת כניסה', amount: kioskCharged, catalogAmount: kioskPrice, included: kioskIncluded, selected: selection.includeKiosk },
+        {
+          key: customQty > 0 ? 'smsTopUp' : 'sms',
+          label: smsLabelText,
+          amount: smsAmount,
+          catalogAmount: smsAmount,
+          included: false,
+          selected: customQty > 0 || selection.smsBundle !== 'NONE',
+          quantity: customQty,
+          smsOnly: false,
+        },
+      ];
   const total = Number(lines.reduce((sum, line) => sum + line.amount, 0).toFixed(2));
   return {
     lines,
@@ -183,10 +212,13 @@ export async function buildSubscriptionQuote(business: any, selection: QuoteSele
     kioskPrice,
     sms100Price: SMS_BUNDLE_100_PRICE,
     sms500Price: SMS_BUNDLE_500_PRICE,
-    scheduledRemoval: {
-      waitingRoom: active && Boolean(business.paidWaitingRoomAddon) && !selection.includeWaitingRoom,
-      kiosk: active && Boolean(business.paidKioskAddon) && !selection.includeKiosk,
-    },
+    smsUnitPrice,
+    scheduledRemoval: selection.smsOnly
+      ? { waitingRoom: false, kiosk: false }
+      : {
+          waitingRoom: active && Boolean(business.paidWaitingRoomAddon) && !selection.includeWaitingRoom,
+          kiosk: active && Boolean(business.paidKioskAddon) && !selection.includeKiosk,
+        },
     upgradeOnly: active && baseAmount === 0 && total > 0,
     receiving: {
       bankName: settings?.receivingBankName || '',
@@ -212,8 +244,10 @@ export function paidCyclePatch(
   const paidWaitingRoomAddon = selection.includeWaitingRoom || (active && Boolean(business.paidWaitingRoomAddon));
   const paidKioskAddon = selection.includeKiosk || (active && Boolean(business.paidKioskAddon));
   const currentQuota = Number(business.smsQuota || 0);
+  const extraSms = Math.max(0, Math.floor(Number(selection.smsQuantity || 0)));
+  const smsCredits = smsBundleCredits(selection.smsBundle) + extraSms;
   const lockedBase = active ? Math.max(Number(business.paidMonthlySmsQuota || 0), currentQuota) : currentQuota;
-  const paidMonthlySmsQuota = lockedBase + smsBundleCredits(selection.smsBundle);
+  const paidMonthlySmsQuota = lockedBase + smsCredits;
   const pending = {
     ...(options.scheduledRemoval.waitingRoom ? { waitingRoom: false } : {}),
     ...(options.scheduledRemoval.kiosk ? { kiosk: false } : {}),
@@ -232,6 +266,24 @@ export function paidCyclePatch(
   };
 }
 
+export async function applySmsCredits(businessId: number, credits: number) {
+  const business = await prisma.business.findUnique({ where: { id: businessId } });
+  if (!business) {
+    throw new Error('העסק לא נמצא.');
+  }
+  const amount = Math.max(0, Math.floor(Number(credits) || 0));
+  if (!amount) return business;
+  const currentQuota = Number(business.smsQuota || 0);
+  const currentPaid = business.paidMonthlySmsQuota == null ? currentQuota : Number(business.paidMonthlySmsQuota || 0);
+  return prisma.business.update({
+    where: { id: businessId },
+    data: {
+      smsQuota: currentQuota + amount,
+      paidMonthlySmsQuota: currentPaid + amount,
+    },
+  });
+}
+
 export async function activateBusinessPaidCycle(businessId: number, selection?: QuoteSelection, forceRenewal = false) {
   const business = await prisma.business.findUnique({ where: { id: businessId } });
   if (!business) {
@@ -242,6 +294,10 @@ export async function activateBusinessPaidCycle(businessId: number, selection?: 
     includeKiosk: Boolean(business.hasKioskAddon),
     smsBundle: 'NONE',
   };
+  if (resolved.smsOnly) {
+    const credits = Math.max(0, Math.floor(Number(resolved.smsQuantity || 0))) + smsBundleCredits(resolved.smsBundle);
+    return applySmsCredits(businessId, credits);
+  }
   const quote = await buildSubscriptionQuote(business, resolved);
   const patch = paidCyclePatch(business, resolved, {
     upgradeOnly: forceRenewal ? false : quote.upgradeOnly,
@@ -257,19 +313,28 @@ export const selectionFromPayment = (payment: any, business: any): QuoteSelectio
   if (payment?.submittedBy !== 'OWNER' && !payment?.lineItemsJson && !payment?.smsBundle) return undefined;
   let includeWaitingRoom = Boolean(business?.hasWaitingRoomAddon);
   let includeKiosk = Boolean(business?.hasKioskAddon);
+  let smsQuantity = 0;
+  let smsOnly = false;
   try {
     const lines = JSON.parse(payment?.lineItemsJson || '[]');
     const waitingLine = Array.isArray(lines) ? lines.find((line) => line?.key === 'waitingRoom') : null;
     const kioskLine = Array.isArray(lines) ? lines.find((line) => line?.key === 'kiosk') : null;
     if (waitingLine) includeWaitingRoom = Boolean(waitingLine.selected);
     if (kioskLine) includeKiosk = Boolean(kioskLine.selected);
+    const smsLine = Array.isArray(lines) ? lines.find((line) => line?.key === 'smsTopUp') : null;
+    if (smsLine) {
+      smsQuantity = Math.max(0, Math.min(10000, Math.floor(Number(smsLine.quantity || 0))));
+      smsOnly = Boolean(smsLine.smsOnly);
+    }
   } catch {
     /* נשארים עם התוספים הפעילים */
   }
   return {
-    includeWaitingRoom,
-    includeKiosk,
+    includeWaitingRoom: smsOnly ? false : includeWaitingRoom,
+    includeKiosk: smsOnly ? false : includeKiosk,
     smsBundle: parseSmsBundle(payment?.smsBundle),
+    smsQuantity,
+    smsOnly,
   };
 };
 

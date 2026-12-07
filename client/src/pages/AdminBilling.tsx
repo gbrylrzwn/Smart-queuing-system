@@ -56,6 +56,9 @@ const AdminBilling: React.FC = () => {
   const [managedPrice, setManagedPrice] = useState<string>('149');
   const [waitingRoomPrice, setWaitingRoomPrice] = useState<string>('49');
   const [kioskPrice, setKioskPrice] = useState<string>('39');
+  const [smsUnitPrice, setSmsUnitPrice] = useState<string>('0.29');
+  const [smsProviderAlert, setSmsProviderAlert] = useState(false);
+  const [resettingSmsAlert, setResettingSmsAlert] = useState(false);
   const [savingPrices, setSavingPrices] = useState<boolean>(false);
   const [bankName, setBankName] = useState('');
   const [bankBranch, setBankBranch] = useState('');
@@ -71,14 +74,16 @@ const AdminBilling: React.FC = () => {
   const fetchBillingAndBusinesses = async () => {
     try {
       setLoading(true);
-      const [overviewRes, billingRes, settingsRes] = await Promise.all([
+      const [overviewRes, billingRes, settingsRes, alertRes] = await Promise.all([
         axiosClient.get('/admin/overview'),
         axiosClient.get('/admin/billing'),
         axiosClient.get('/admin/settings'),
+        axiosClient.get('/admin/sms-provider-alert').catch(() => ({ data: { exhausted: false } })),
       ]);
       const bizList = overviewRes.data.businesses || [];
       setBusinesses(bizList);
       setBillingData(billingRes.data);
+      setSmsProviderAlert(Boolean(alertRes.data?.exhausted));
 
       if (bizList.length > 0 && !selectedBizId) {
         setSelectedBizId(String(bizList[0].id));
@@ -90,6 +95,7 @@ const AdminBilling: React.FC = () => {
         setManagedPrice(String(settings.managedGatewayMonthlyPrice ?? 149));
         setWaitingRoomPrice(String(settings.waitingRoomAddonPrice ?? 49));
         setKioskPrice(String(settings.kioskAddonPrice ?? 39));
+        setSmsUnitPrice(String(settings.smsUnitPrice ?? 0.29));
         setBankName(settings.receivingBankName || '');
         setBankBranch(settings.receivingBankBranch || '');
         setBankAccount(settings.receivingBankAccount || '');
@@ -124,7 +130,8 @@ const AdminBilling: React.FC = () => {
     const managedGatewayMonthlyPrice = Number(managedPrice);
     const waitingRoomAddonPrice = Number(waitingRoomPrice);
     const kioskAddonPrice = Number(kioskPrice);
-    const prices = [ownGatewayMonthlyPrice, managedGatewayMonthlyPrice, waitingRoomAddonPrice, kioskAddonPrice];
+    const smsUnit = Number(smsUnitPrice);
+    const prices = [ownGatewayMonthlyPrice, managedGatewayMonthlyPrice, waitingRoomAddonPrice, kioskAddonPrice, smsUnit];
     if (prices.some((price) => !Number.isFinite(price) || price < 0)) {
       showToast('יש להזין תעריפים תקינים.');
       return;
@@ -136,6 +143,7 @@ const AdminBilling: React.FC = () => {
         managedGatewayMonthlyPrice,
         waitingRoomAddonPrice,
         kioskAddonPrice,
+        smsUnitPrice: smsUnit,
       });
       showToast(res.data?.message || 'המחירון נשמר.');
       await fetchBillingAndBusinesses();
@@ -238,6 +246,30 @@ const AdminBilling: React.FC = () => {
       <Navbar />
       <div className="py-8 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto space-y-6">
+          {smsProviderAlert && (
+            <div className="rounded-3xl border border-red-200 bg-red-50 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3">
+              <p className="text-sm font-black text-red-800 leading-relaxed flex-1">התראת מערכת: נגמרה מכסת המסרונים שרכשת אצל ספק ה-SMS החיצוני — יש לטעון יתרה בחשבון הספק להמשך שליחת הודעות</p>
+              <button
+                type="button"
+                disabled={resettingSmsAlert}
+                onClick={async () => {
+                  try {
+                    setResettingSmsAlert(true);
+                    await axiosClient.post('/admin/sms-provider-alert/reset');
+                    setSmsProviderAlert(false);
+                    showToast('התראת ספק ה-SMS אופסה.');
+                  } catch (err: any) {
+                    showToast(err.response?.data?.error || 'איפוס ההתראה נכשל.');
+                  } finally {
+                    setResettingSmsAlert(false);
+                  }
+                }}
+                className="px-4 py-2 bg-red-700 hover:bg-red-800 disabled:bg-red-300 text-white text-[11px] font-black rounded-xl cursor-pointer shrink-0"
+              >
+                {resettingSmsAlert ? 'מאפס...' : 'אפס התראה לאחר טעינת יתרה'}
+              </button>
+            </div>
+          )}
           {/* כותרת עליונה וכפתור חזרה לניהול הראשי */}
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between bg-white p-6 rounded-3xl shadow-xs border border-gray-100">
             <div className="min-w-0">
@@ -347,7 +379,7 @@ const AdminBilling: React.FC = () => {
                 עסק עם מפתח Meshulam / Grow משלו משלם סליקה עצמית. בלי מפתח משלמים סליקה מנוהלת, ותוספים מתווספים לסיכום.
               </p>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
               <div>
                 <label className="block text-[11px] font-black text-gray-700 mb-1">סליקה עצמית (₪ לחודש)</label>
                 <input type="number" min={0} value={ownPrice} onChange={(e) => setOwnPrice(e.target.value)} className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black text-gray-900" />
@@ -363,6 +395,10 @@ const AdminBilling: React.FC = () => {
               <div>
                 <label className="block text-[11px] font-black text-gray-700 mb-1">עמדת כניסה (₪ לחודש)</label>
                 <input type="number" min={0} value={kioskPrice} onChange={(e) => setKioskPrice(e.target.value)} className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black text-gray-900" />
+              </div>
+              <div>
+                <label className="block text-[11px] font-black text-gray-700 mb-1">מחיר להודעת SMS (₪)</label>
+                <input type="number" min={0} step="0.01" value={smsUnitPrice} onChange={(e) => setSmsUnitPrice(e.target.value)} className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black text-gray-900" />
               </div>
             </div>
             <div className="flex justify-end">
