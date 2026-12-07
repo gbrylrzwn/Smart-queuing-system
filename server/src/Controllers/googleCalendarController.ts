@@ -1,6 +1,9 @@
 import { Request, Response } from 'express';
+import jwt from 'jsonwebtoken';
 import { google } from 'googleapis';
 import prisma from '../Config/db';
+
+const CALENDAR_EVENTS_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 
 const getOAuth2Client = () => {
   const clientId = (process.env.GOOGLE_CLIENT_ID || '://googleusercontent.com').trim();
@@ -10,17 +13,52 @@ const getOAuth2Client = () => {
   return new google.auth.OAuth2(clientId, clientSecret, redirectUri);
 };
 
+const clientAppUrl = () => (process.env.CLIENT_URL || 'http://localhost:3000').replace(/\/$/, '');
+
+const readCalendarActor = (req: Request) => {
+  const attached = ((req as any).user || {}) as { userId?: number; id?: number; staffId?: number; role?: string };
+  let tokenClaims: { userId?: number; id?: number; staffId?: number; role?: string } = {};
+  const header = String(req.headers.authorization || '');
+  const raw = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  const secret = process.env.JWT_SECRET || '';
+  if (raw && secret) {
+    try {
+      tokenClaims = jwt.verify(raw, secret) as typeof tokenClaims;
+    } catch {
+      tokenClaims = {};
+    }
+  }
+  const userId = Number(tokenClaims.userId || tokenClaims.id || attached.userId || attached.id);
+  const staffId = Number(tokenClaims.staffId || attached.staffId);
+  return {
+    userId: Number.isFinite(userId) && userId > 0 ? userId : 0,
+    staffId: Number.isFinite(staffId) && staffId > 0 ? staffId : 0,
+    role: String(tokenClaims.role || attached.role || ''),
+  };
+};
+
+const findStaffForActor = async (actor: { userId: number; staffId: number }) => {
+  if (actor.staffId) {
+    const byStaffId = await prisma.staff.findUnique({ where: { id: actor.staffId } });
+    if (byStaffId && (!actor.userId || !byStaffId.userId || byStaffId.userId === actor.userId)) {
+      return byStaffId;
+    }
+  }
+  if (actor.userId) {
+    return prisma.staff.findUnique({ where: { userId: actor.userId } });
+  }
+  return null;
+};
+
 export class GoogleCalendarController {
-  // 1. הפקת קישור התחברות רשמי של גוגל עבור בעל העסק
+  // 1. הפקת קישור התחברות רשמי של גוגל עבור בעל העסק או איש צוות
   static async getAuthUrl(req: Request, res: Response): Promise<void> {
     try {
-      const userId = Number((req as any).user?.userId || (req as any).user?.id);
-      const role = String((req as any).user?.role || '');
+      const actor = readCalendarActor(req);
       const oauth2Client = getOAuth2Client();
-      const calendarScope = ['https:', '', 'www', 'googleapis.com', 'auth', 'calendar.events'].join('/').replace('www/', 'www.');
 
-      if (role === 'STAFF') {
-        const staff = await prisma.staff.findUnique({ where: { userId } });
+      if (actor.role === 'STAFF' || actor.staffId) {
+        const staff = await findStaffForActor(actor);
         if (!staff) {
           res.status(404).json({ error: 'פרופיל איש הצוות לא נמצא.' });
           return;
@@ -28,14 +66,19 @@ export class GoogleCalendarController {
         const url = oauth2Client.generateAuthUrl({
           access_type: 'offline',
           prompt: 'consent',
-          scope: [calendarScope],
+          scope: [CALENDAR_EVENTS_SCOPE],
           state: `staff-${staff.id}`,
         });
         res.status(200).json({ url, isConnected: Boolean(staff.googleRefreshToken) });
         return;
       }
 
-      const business = await prisma.business.findFirst({ where: { ownerId: userId } });
+      if (actor.role !== 'BUSINESS_OWNER' || !actor.userId) {
+        res.status(403).json({ error: 'אין הרשאה לחבר יומן Google.' });
+        return;
+      }
+
+      const business = await prisma.business.findFirst({ where: { ownerId: actor.userId } });
 
       if (!business) {
         res.status(404).json({ error: 'לא נמצא עסק משויך לחשבון זה.' });
@@ -45,7 +88,7 @@ export class GoogleCalendarController {
       const url = oauth2Client.generateAuthUrl({
         access_type: 'offline',
         prompt: 'consent',
-        scope: [calendarScope],
+        scope: [CALENDAR_EVENTS_SCOPE],
         state: String(business.id),
       });
 
@@ -57,13 +100,15 @@ export class GoogleCalendarController {
 
   // 2. קבלת אישור החיבור מגוגל ושמירת מפתח הסנכרון בשרת
   static async handleCallback(req: Request, res: Response): Promise<void> {
+    const appUrl = clientAppUrl();
+    const stateText = String(req.query.state || '');
+    const staffMatch = stateText.match(/^staff-(\d+)$/);
+    const failPath = staffMatch ? '/staff-dashboard?googleSync=error' : '/dashboard?googleSync=error';
     try {
-      const { code, state } = req.query;
-      const stateText = String(state || '');
-      const staffMatch = stateText.match(/^staff-(\d+)$/);
+      const { code } = req.query;
 
       if (!code) {
-        res.redirect(staffMatch ? 'http://localhost:3000/staff-dashboard?googleSync=error' : 'http://localhost:3000/dashboard?googleSync=error');
+        res.redirect(`${appUrl}${failPath}`);
         return;
       }
 
@@ -79,13 +124,13 @@ export class GoogleCalendarController {
           });
           await GoogleCalendarController.syncStaffUpcoming(staffId);
         }
-        res.redirect('http://localhost:3000/staff-dashboard?googleSync=success');
+        res.redirect(`${appUrl}/staff-dashboard?googleSync=success`);
         return;
       }
 
       const businessId = Number(stateText);
       if (!businessId) {
-        res.redirect('http://localhost:3000/dashboard?googleSync=error');
+        res.redirect(`${appUrl}/dashboard?googleSync=error`);
         return;
       }
 
@@ -96,9 +141,9 @@ export class GoogleCalendarController {
         });
       }
 
-      res.redirect('http://localhost:3000/dashboard?googleSync=success');
+      res.redirect(`${appUrl}/dashboard?googleSync=success`);
     } catch (error) {
-      res.redirect('http://localhost:3000/dashboard?googleSync=error');
+      res.redirect(`${appUrl}${failPath}`);
     }
   }
 

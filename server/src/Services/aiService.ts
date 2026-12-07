@@ -263,10 +263,18 @@ const generateWithGemini = async (
       attempted = true;
 
       try {
-        let { response, data } = await postGenerateContent(apiKey, modelName, systemInstruction, contents, false);
+        const textOnly = !contents.some((turn) => turn.parts.some((part) => Boolean(part.inlineData)));
+        let { response, data } = await postGenerateContent(apiKey, modelName, systemInstruction, contents, textOnly);
         let reason = readErrorReason(data);
 
-        if (response.ok && !extractAnswerText(data)) {
+        if (!response.ok && textOnly && /thinking/i.test(reason)) {
+          const retry = await postGenerateContent(apiKey, modelName, systemInstruction, contents, false);
+          response = retry.response;
+          data = retry.data;
+          reason = readErrorReason(retry.data);
+        }
+
+        if (!textOnly && response.ok && !extractAnswerText(data)) {
           const retry = await postGenerateContent(apiKey, modelName, systemInstruction, contents, true);
           if (retry.response.ok && extractAnswerText(retry.data)) {
             response = retry.response;
@@ -358,7 +366,7 @@ const buildContents = (contents: ChatTurn[], question: string, image?: Assistant
       parts: [{ text: turn.parts.map((part) => part.text || '').join('\n').trim() }],
     }))
     .filter((turn) => (turn.parts[0]?.text || '').length > 0)
-    .slice(-12);
+    .slice(-8);
 
   const last = turns.at(-1);
   if (!last || last.role !== 'user' || last.parts[0]?.text !== question) {

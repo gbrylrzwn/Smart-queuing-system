@@ -1,8 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import Navbar from '../components/layout/Navbar';
-import { registerBiometricPasskey, getBiometricCapability, BiometricCapability } from '../utils/passkeyHelper';
 import { hebrewDayInfo, hebrewMonthHeading, loadCalendarSystem, saveCalendarSystem, CalendarSystem } from '../utils/hebrewCalendar';
 import { showToast } from '../components/common/GlobalAlertModal';
 import { hasAppointmentStartArrived, isLiveEntryWindow, useJerusalemClock } from '../utils/liveSlot';
@@ -128,6 +127,7 @@ const toDateKey = (value: string | Date) => {
 const todayKey = () => toDateKey(new Date());
 
 const StaffDashboard: React.FC = () => {
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [staff, setStaff] = useState<any>(null);
   const [appointments, setAppointments] = useState<any[]>([]);
@@ -145,15 +145,6 @@ const StaffDashboard: React.FC = () => {
   const [savingSchedule, setSavingSchedule] = useState<boolean>(false);
   const [callingId, setCallingId] = useState<number | null>(null);
   const [accessSuspended, setAccessSuspended] = useState<boolean>(false);
-  const [historyRows, setHistoryRows] = useState<any[]>([]);
-  const [historySummary, setHistorySummary] = useState<any>(null);
-  const [googleConnected, setGoogleConnected] = useState(false);
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [passwordSaving, setPasswordSaving] = useState(false);
-  const [biometricCap, setBiometricCap] = useState<BiometricCapability>({ supported: false, label: '' });
-  const [biometricBusy, setBiometricBusy] = useState(false);
   const slotNow = useJerusalemClock(15000);
 
   const suspendedResponse = (err: any) => err?.response?.data?.code === 'BUSINESS_SUSPENDED';
@@ -194,7 +185,6 @@ const StaffDashboard: React.FC = () => {
       const clamped = clampStaffSchedule(seededHours, profile?.breaks ? [...profile.breaks] : [], bizHours);
       setStaffHours(clamped.workingHours);
       setStaffBreaks(clamped.breaks);
-      setGoogleConnected(Boolean(profile?.googleConnected));
     } catch (err: any) {
       if (suspendedResponse(err)) {
         setAccessSuspended(true);
@@ -244,74 +234,22 @@ const StaffDashboard: React.FC = () => {
 
   useEffect(() => {
     loadDashboard();
-    getBiometricCapability().then(setBiometricCap).catch(() => undefined);
-    axiosClient.get('/staff/my-history').then((res) => {
-      setHistoryRows(res.data?.appointments || []);
-      setHistorySummary(res.data?.monthlySummary || null);
-    }).catch(() => undefined);
   }, []);
 
   useEffect(() => {
     const view = searchParams.get('view');
     const sync = searchParams.get('googleSync');
     if (sync === 'success') {
-      setGoogleConnected(true);
       showToast('יומן Google חובר בהצלחה.');
     } else if (sync === 'error') {
       showToast('חיבור יומן Google נכשל.');
     }
-    if (view === 'history' || view === 'settings') {
-      window.setTimeout(() => {
-        document.getElementById(view === 'history' ? 'staff-history' : 'staff-settings')?.scrollIntoView({ behavior: 'smooth' });
-      }, 250);
+    if (view === 'history') {
+      navigate('/staff-history', { replace: true });
+    } else if (view === 'settings') {
+      navigate('/staff-profile', { replace: true });
     }
-  }, [searchParams, loading]);
-
-  const connectGoogle = async () => {
-    try {
-      const res = await axiosClient.get('/google-calendar/auth-url');
-      if (res.data?.isConnected) setGoogleConnected(true);
-      if (res.data?.url) window.location.href = res.data.url;
-    } catch {
-      showToast('שגיאה בפתיחת חלון ההתחברות ליומן Google.');
-    }
-  };
-
-  const savePassword = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (newPassword.length < 6) {
-      showToast('הסיסמה החדשה חייבת להכיל לפחות 6 תווים.');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      showToast('הסיסמה החדשה ואימות הסיסמה אינם תואמים.');
-      return;
-    }
-    try {
-      setPasswordSaving(true);
-      const res = await axiosClient.put('/auth/update-password', { currentPassword, newPassword });
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
-      showToast(res.data?.message || 'הסיסמה עודכנה בהצלחה.');
-    } catch (err: any) {
-      showToast(err.response?.data?.error || 'עדכון הסיסמה נכשל.');
-    } finally {
-      setPasswordSaving(false);
-    }
-  };
-
-  const enableBiometric = async () => {
-    try {
-      setBiometricBusy(true);
-      const msg = await registerBiometricPasskey();
-      showToast(msg);
-    } catch (err: any) {
-      showToast(err?.message || 'לא ניתן היה להגדיר זיהוי ביומטרי במכשיר זה.');
-    } finally {
-      setBiometricBusy(false);
-    }
-  };
+  }, [searchParams, navigate]);
 
   useEffect(() => {
     if (accessSuspended) return;
@@ -423,11 +361,6 @@ const StaffDashboard: React.FC = () => {
               <p className="text-xs text-slate-500 mt-0.5">
                 היומן מציג רק את התורים, פרטי הלקוחות והמשמרות שלך.
               </p>
-              <div className="flex flex-wrap gap-2 mt-3">
-                <button type="button" onClick={connectGoogle} className="px-3 py-2 bg-blue-600 text-white text-[11px] font-black rounded-xl cursor-pointer">
-                  {googleConnected ? 'מחובר ליומן Google • סנכרון מחדש' : 'סנכרון ליומן Google'}
-                </button>
-              </div>
               {(staff.business?.hasWaitingRoomAddon || staff.business?.hasKioskAddon) && (
                 <div className="flex flex-wrap gap-2 mt-3">
                   {staff.business?.hasWaitingRoomAddon && (
@@ -585,60 +518,6 @@ const StaffDashboard: React.FC = () => {
                   </>
                 )}
               </div>
-            </section>
-
-            <section id="staff-history" className="bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-4">
-              <div>
-                <h2 className="text-base font-black text-slate-900">היסטוריית התורים שלי</h2>
-                <p className="text-[11px] text-slate-500 mt-1">צפייה בלבד. אין אפשרות למחוק תורים מההיסטוריה האישית.</p>
-              </div>
-              {historySummary && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  <div className="rounded-2xl bg-slate-50 p-3"><p className="text-[10px] font-bold text-slate-400">{historySummary.monthLabel}</p><p className="text-lg font-black">{historySummary.total}</p><p className="text-[10px] font-bold text-slate-500">תורים החודש</p></div>
-                  <div className="rounded-2xl bg-emerald-50 p-3"><p className="text-lg font-black text-emerald-800">{historySummary.completed}</p><p className="text-[10px] font-bold text-emerald-700">הושלמו</p></div>
-                  <div className="rounded-2xl bg-slate-50 p-3"><p className="text-lg font-black">{historySummary.canceled}</p><p className="text-[10px] font-bold text-slate-500">בוטלו</p></div>
-                  <div className="rounded-2xl bg-amber-50 p-3"><p className="text-lg font-black text-amber-800">{historySummary.noShow}</p><p className="text-[10px] font-bold text-amber-700">לא הגיעו</p></div>
-                </div>
-              )}
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[520px] text-right text-xs">
-                  <thead className="text-slate-400 font-black">
-                    <tr><th className="py-2">תאריך</th><th className="py-2">לקוח</th><th className="py-2">שירות</th><th className="py-2">סטטוס</th></tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {historyRows.length === 0 ? (
-                      <tr><td colSpan={4} className="py-6 text-slate-400">אין תורים קודמים להצגה.</td></tr>
-                    ) : historyRows.map((row) => (
-                      <tr key={row.id}>
-                        <td className="py-2 font-bold"><span dir="ltr" className="inline-block">{new Date(row.date).toLocaleDateString('he-IL')} {row.startTime}</span></td>
-                        <td className="py-2 font-black">{row.clientName}</td>
-                        <td className="py-2 font-bold">{row.serviceName}</td>
-                        <td className="py-2 font-bold">{row.status === 'PAID' ? 'הושלם' : row.status === 'CANCELED' ? 'בוטל' : row.status === 'NO_SHOW' ? 'לא הגיע' : row.status}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-
-            <section id="staff-settings" className="bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-4">
-              <div>
-                <h2 className="text-base font-black text-slate-900">הגדרות ופרטי חשבון</h2>
-                <p className="text-[11px] text-slate-500 mt-1">שינוי סיסמה והפעלת זיהוי ביומטרי במכשיר הזה.</p>
-              </div>
-              <form onSubmit={savePassword} className="space-y-3">
-                <input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} placeholder="סיסמה נוכחית" autoComplete="current-password" className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm font-bold" required />
-                <input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="סיסמה חדשה" autoComplete="new-password" className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm font-bold" required />
-                <input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="אימות סיסמה חדשה" autoComplete="new-password" className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm font-bold" required />
-                <button type="submit" disabled={passwordSaving} className="w-full py-2.5 bg-slate-900 text-white text-xs font-black rounded-xl cursor-pointer">{passwordSaving ? 'מעדכן...' : 'עדכון סיסמה'}</button>
-              </form>
-              {biometricCap.supported ? (
-                <button type="button" disabled={biometricBusy} onClick={enableBiometric} className="w-full py-2.5 bg-indigo-50 text-indigo-800 border border-indigo-100 text-xs font-black rounded-xl cursor-pointer">
-                  {biometricBusy ? 'מגדיר...' : `הפעל ${biometricCap.label}`}
-                </button>
-              ) : (
-                <p className="text-[11px] font-bold text-slate-400">הגדרת זיהוי ביומטרי זמינה ממכשיר שתומך בטביעת אצבע או בזיהוי פנים.</p>
-              )}
             </section>
 
             <section className="bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-3">

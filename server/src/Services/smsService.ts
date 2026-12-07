@@ -121,4 +121,94 @@ export class SmsService {
       return false;
     }
   }
+
+  /**
+   * יתרה חיה מחשבון Twilio ומספר הודעות יוצאות משוער לפי מחיר ההודעה של הפלטפורמה.
+   * לא זורק — כשל ספק חוזר כשדה error כדי שמסך הגבייה ימשיך לעבוד.
+   */
+  static async getExternalProviderBalance(): Promise<{
+    configured: boolean;
+    balance: number | null;
+    currency: string | null;
+    estimatedRemainingSms: number | null;
+    unitPrice: number | null;
+    estimateBasis: string | null;
+    fetchedAt: string | null;
+    error: string | null;
+  }> {
+    const empty = {
+      configured: false,
+      balance: null as number | null,
+      currency: null as string | null,
+      estimatedRemainingSms: null as number | null,
+      unitPrice: null as number | null,
+      estimateBasis: null as string | null,
+      fetchedAt: null as string | null,
+      error: null as string | null,
+    };
+
+    try {
+      await ensureRuntimeColumns();
+      const settings = await prisma.systemSettings.findUnique({
+        where: { id: 1 },
+        select: { smsUnitPrice: true },
+      });
+      const settingsUnit = Number(settings?.smsUnitPrice ?? 0.29);
+      const accountSid = String(process.env.TWILIO_ACCOUNT_SID || '').trim();
+      const authToken = String(process.env.TWILIO_AUTH_TOKEN || '').trim();
+
+      if (!accountSid || !authToken) {
+        return {
+          ...empty,
+          unitPrice: Number.isFinite(settingsUnit) ? settingsUnit : null,
+          error: 'חסרים פרטי חשבון Twilio בשרת (TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN).',
+        };
+      }
+
+      const endpoint = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Balance.json`;
+      const response = await fetch(endpoint, {
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${accountSid}:${authToken}`).toString('base64')}`,
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+      const data: any = await response.json().catch(() => null);
+      if (!response.ok) {
+        return {
+          ...empty,
+          configured: true,
+          unitPrice: Number.isFinite(settingsUnit) ? settingsUnit : null,
+          error: 'לא הצלחנו לקרוא את היתרה החיה מספק ה-SMS.',
+        };
+      }
+
+      const balance = Number(data?.balance);
+      const currency = String(data?.currency || 'USD').toUpperCase();
+      const overrideUnit = Number(process.env.TWILIO_OUTBOUND_SMS_PRICE || '');
+      const ilsCurrency = currency === 'ILS' || currency === 'NIS';
+      const unitPrice = ilsCurrency || !(Number.isFinite(overrideUnit) && overrideUnit > 0)
+        ? settingsUnit
+        : overrideUnit;
+      const estimatedRemainingSms = Number.isFinite(balance) && Number.isFinite(unitPrice) && unitPrice > 0
+        ? Math.max(0, Math.floor(balance / unitPrice))
+        : null;
+
+      return {
+        configured: true,
+        balance: Number.isFinite(balance) ? balance : null,
+        currency,
+        estimatedRemainingSms,
+        unitPrice: Number.isFinite(unitPrice) ? unitPrice : null,
+        estimateBasis: Number.isFinite(unitPrice)
+          ? `אומדן לפי ${unitPrice} ${currency} להודעה יוצאת`
+          : null,
+        fetchedAt: new Date().toISOString(),
+        error: Number.isFinite(balance) ? null : 'תשובת הספק לא כללה יתרה תקינה.',
+      };
+    } catch (error) {
+      console.error('sms provider balance skipped:', error);
+      return { ...empty, configured: true, error: 'לא הצלחנו לקרוא את היתרה החיה מספק ה-SMS.' };
+    }
+  }
 }

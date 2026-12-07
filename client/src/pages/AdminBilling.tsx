@@ -59,6 +59,8 @@ const AdminBilling: React.FC = () => {
   const [smsUnitPrice, setSmsUnitPrice] = useState<string>('0.29');
   const [smsProviderAlert, setSmsProviderAlert] = useState(false);
   const [resettingSmsAlert, setResettingSmsAlert] = useState(false);
+  const [smsBalance, setSmsBalance] = useState<any>(null);
+  const [smsBalanceLoading, setSmsBalanceLoading] = useState(false);
   const [savingPrices, setSavingPrices] = useState<boolean>(false);
   const [bankName, setBankName] = useState('');
   const [bankBranch, setBankBranch] = useState('');
@@ -74,16 +76,18 @@ const AdminBilling: React.FC = () => {
   const fetchBillingAndBusinesses = async () => {
     try {
       setLoading(true);
-      const [overviewRes, billingRes, settingsRes, alertRes] = await Promise.all([
+      const [overviewRes, billingRes, settingsRes, alertRes, balanceRes] = await Promise.all([
         axiosClient.get('/admin/overview'),
         axiosClient.get('/admin/billing'),
         axiosClient.get('/admin/settings'),
         axiosClient.get('/admin/sms-provider-alert').catch(() => ({ data: { exhausted: false } })),
+        axiosClient.get('/admin/sms-provider-balance').catch((err) => ({ data: { error: err.response?.data?.error || 'לא הצלחנו לקרוא את יתרת ספק ה-SMS.' } })),
       ]);
       const bizList = overviewRes.data.businesses || [];
       setBusinesses(bizList);
       setBillingData(billingRes.data);
       setSmsProviderAlert(Boolean(alertRes.data?.exhausted));
+      setSmsBalance(balanceRes.data || null);
 
       if (bizList.length > 0 && !selectedBizId) {
         setSelectedBizId(String(bizList[0].id));
@@ -123,6 +127,19 @@ const AdminBilling: React.FC = () => {
     }
     fetchBillingAndBusinesses();
   }, [user?.id, user?.role]);
+
+  const refreshSmsBalance = async () => {
+    try {
+      setSmsBalanceLoading(true);
+      const res = await axiosClient.get('/admin/sms-provider-balance');
+      setSmsBalance(res.data || null);
+      if (res.data?.error) showToast(res.data.error);
+    } catch (err: any) {
+      showToast(err.response?.data?.error || 'רענון יתרת ספק ה-SMS נכשל.');
+    } finally {
+      setSmsBalanceLoading(false);
+    }
+  };
 
   const handleSavePriceList = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -335,6 +352,46 @@ const AdminBilling: React.FC = () => {
               <p className="text-[11px] text-gray-500 mt-1">דורשים הסדרה מול בעל העסק</p>
             </div>
           </div>
+          <section className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-base font-black text-gray-900">יתרת ספק SMS חיצוני</h2>
+                <p className="text-xs text-gray-500 mt-1">יתרה חיה מחשבון Twilio ומספר הודעות יוצאות משוער שנותרו לפלטפורמה.</p>
+              </div>
+              <button
+                type="button"
+                onClick={refreshSmsBalance}
+                disabled={smsBalanceLoading}
+                className="h-10 px-4 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs font-black rounded-xl cursor-pointer shrink-0"
+              >
+                {smsBalanceLoading ? 'מרענן...' : 'רענן יתרת ספק SMS'}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
+              <div className="rounded-2xl bg-slate-50 border border-slate-100 p-4">
+                <p className="text-[11px] font-bold text-slate-500">יתרה חיה</p>
+                <p className="text-2xl font-black text-slate-900 mt-1" dir="ltr">
+                  {smsBalance?.balance === null || smsBalance?.balance === undefined
+                    ? '—'
+                    : `${Number(smsBalance.balance).toLocaleString('he-IL', { maximumFractionDigits: 2 })} ${smsBalance.currency || ''}`.trim()}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-emerald-50 border border-emerald-100 p-4">
+                <p className="text-[11px] font-bold text-emerald-700">הודעות SMS משוערות שנותרו</p>
+                <p className="text-2xl font-black text-emerald-800 mt-1">
+                  {smsBalance?.estimatedRemainingSms === null || smsBalance?.estimatedRemainingSms === undefined
+                    ? '—'
+                    : Number(smsBalance.estimatedRemainingSms).toLocaleString('he-IL')}
+                </p>
+              </div>
+            </div>
+            {smsBalance?.estimateBasis && (
+              <p className="text-[11px] font-bold text-slate-500 mt-3">{smsBalance.estimateBasis}</p>
+            )}
+            {smsBalance?.error && (
+              <p className="text-xs font-bold text-red-600 mt-3">{smsBalance.error}</p>
+            )}
+          </section>
           <form onSubmit={handleSaveReceiving} className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs space-y-4">
             <div>
               <h2 className="text-base font-black text-gray-900">פרטי קבלת תשלום</h2>

@@ -1927,13 +1927,17 @@ const AdminDashboard: React.FC = () => {
                                         סל מחזור (ניתנים לשחזור)
                                     </button>
                                     {activityTrash ? (
+                                        activityRows.length > 0 ? (
                                         <button type="button" onClick={emptyActivityTrash} disabled={clearingActivity} className="px-3 py-2 bg-red-600 hover:bg-red-700 disabled:bg-gray-300 text-white text-[11px] font-black rounded-xl cursor-pointer">
                                             {clearingActivity ? 'מרוקן...' : 'ריקון הסל לצמיתות'}
                                         </button>
+                                        ) : null
                                     ) : (
+                                        activityRows.length > 0 ? (
                                         <button type="button" onClick={clearAllActivity} disabled={clearingActivity} className="px-3 py-2 bg-red-600 hover:bg-red-700 disabled:bg-gray-300 text-white text-[11px] font-black rounded-xl cursor-pointer">
                                             {clearingActivity ? 'מעביר...' : 'מחיקת כל ההיסטוריה'}
                                         </button>
+                                        ) : null
                                     )}
                                 </div>
                             </div>

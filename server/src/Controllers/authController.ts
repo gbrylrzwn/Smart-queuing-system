@@ -714,6 +714,13 @@ export const updateProfile = async (req: Request, res: Response, next: NextFunct
       }
     });
 
+    if (updatedUser.role === 'STAFF') {
+      await prisma.staff.updateMany({
+        where: { userId: updatedUser.id },
+        data: { name: updatedUser.name },
+      });
+    }
+
     if (updatedUser.role === 'SUPER_ADMIN') {
       try {
         const { resolvePlatformSupportContact } = await import('../Utils/supportDesk');

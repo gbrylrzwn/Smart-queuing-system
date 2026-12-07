@@ -4,8 +4,10 @@ import jwt from 'jsonwebtoken';
 import prisma from '../Config/db';
 
 interface DecodedToken {
-  userId: number;
-  role: string;
+  userId?: number;
+  id?: number;
+  staffId?: number;
+  role?: string;
 }
 
 /**
@@ -30,11 +32,21 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
     }
 
     const decoded = jwt.verify(token, jwtSecret) as DecodedToken;
+    const role = String(decoded.role || '');
+    const userId = Number(decoded.userId || decoded.id);
+    const staffId = Number(decoded.staffId);
+    const resolvedUserId = Number.isFinite(userId) && userId > 0 ? userId : 0;
+    const resolvedStaffId = Number.isFinite(staffId) && staffId > 0 ? staffId : 0;
+
+    if (!role || (!resolvedUserId && !(role === 'STAFF' && resolvedStaffId))) {
+      res.status(401).json({ error: 'Invalid or expired token.' });
+      return;
+    }
 
     // אחרי העברת בעלות הטוקן הישן עדיין נושא SUPER_ADMIN. בודקים מול מסד הנתונים כדי לנתק את הסשן.
-    if (decoded.role === 'SUPER_ADMIN') {
+    if (role === 'SUPER_ADMIN') {
       const record = await prisma.user.findUnique({
-        where: { id: decoded.userId },
+        where: { id: resolvedUserId },
         select: { role: true },
       });
       if (!record || record.role !== 'SUPER_ADMIN') {
@@ -43,11 +55,13 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
       }
     }
 
-    // הנגשת המזהה תחת שני המפתחות (id ו-userId) במקביל לסנכרון מלא
+    // הנגשת המזהה תחת שני המפתחות (id ו-userId) במקביל לסנכרון מלא.
+    // טוקן STAFF יכול לשאת staffId לצד userId — שומרים את שניהם לזרימת יומן Google.
     (req as any).user = {
-      id: decoded.userId,
-      userId: decoded.userId,
-      role: decoded.role
+      id: resolvedUserId,
+      userId: resolvedUserId,
+      ...(resolvedStaffId ? { staffId: resolvedStaffId } : {}),
+      role,
     };
 
     next();

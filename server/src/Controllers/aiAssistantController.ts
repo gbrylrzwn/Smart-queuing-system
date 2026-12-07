@@ -29,7 +29,7 @@ SmartQueue (תור חכם) היא מערכת ישראלית לקביעת תור�
 9. כלי מנהל מערכת: סטטוס מנוי ותעריף, מכסות הודעות, ימי ניסיון ברירת מחדל, מצב תחזוקה, מספר וואטסאפ לתמיכה ושדרוג, וסיכומי פלטפורמה מצרפיים בלבד.
 
 כללי מענה:
-- ענה בעברית טבעית, יסודית וברורה, בלי כוכביות Markdown.
+- ענה בעברית טבעית, תמציתית וברורה, בלי כוכביות Markdown ובלי הקדמה. כלול כל נתון וצעד שדרושים לתשובה מלאה.
 - ענה על כל שאלה פתוחה בצורה מועילה ועניינית. בשאלות על SmartQueue התבסס על היכולות למעלה ועל ההקשר המצורף, והסבר את הזרימה במוצר כשזה עוזר.
 - אל תמציא מספרים, שמות, מחירים, שעות או סטטוסים שאינם בהקשר. אם חסר נתון — אמור זאת במפורש.
 - בידוד מידע: מותר להשתמש רק בהקשר של המשתמש המחובר. אסור לחשוף נתונים פרטיים של עסק אחר או של משתמש אחר (טלפון, דוא"ל, סיסמה, הכנסות, רשימת לקוחות, תוכן תורים או הערות CRM) מעבר למה שההקשר של התפקיד הזה כולל במפורש.
@@ -211,7 +211,12 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
           address: myBusiness.address,
           services: myBusiness.services,
           workingHours: myBusiness.workingHours,
-          staff: myBusiness.staff,
+          staff: myBusiness.staff.map((member) => ({
+            name: member.name,
+            openDays: (member.workingHours || [])
+              .filter((hours) => hours.isOpen)
+              .map((hours) => `${hours.day}:${hours.openTime}-${hours.closeTime}`),
+          })),
           subscriptionStatus: myBusiness.subscriptionStatus,
           trialEndsAt: myBusiness.trialEndsAt ? isoDate(myBusiness.trialEndsAt) : null,
           monthlyFee: myBusiness.monthlyFee,
@@ -227,7 +232,7 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
           maxNoShowsAllowed: myBusiness.maxNoShowsAllowed,
           flashDiscountPercent: myBusiness.flashDiscountPercent,
           upcomingAppointmentsCount: upcomingApps.length,
-          upcomingScheduleSample: upcomingApps.slice(0, 10).map((appointment) => ({
+          upcomingScheduleSample: upcomingApps.slice(0, 8).map((appointment) => ({
             date: isoDate(appointment.date),
             time: `${appointment.startTime}-${appointment.endTime}`,
             service: appointment.service?.name,
@@ -237,12 +242,12 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
           monthlyRevenueILS: monthlyRevenue,
           invoicesThisMonth: invoices._count,
           invoicesAmountThisMonthILS: Number(invoices._sum.amount || 0),
-          waitlist: waiting.map((item) => ({
+          waitlist: waiting.slice(0, 8).map((item) => ({
             date: isoDate(item.date),
             service: item.service?.name,
             clientName: item.client?.name,
           })),
-          upcomingClosures: closures.map((item) => ({
+          upcomingClosures: closures.slice(0, 8).map((item) => ({
             date: isoDate(item.date),
             from: item.startTime,
             to: item.endTime,

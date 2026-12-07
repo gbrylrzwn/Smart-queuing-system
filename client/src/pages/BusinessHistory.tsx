@@ -239,6 +239,7 @@ const BusinessHistory: React.FC = () => {
                                     סל מחזור (ניתנים לשחזור)
                                 </button>
                                 {trashMode ? (
+                                    appointments.length > 0 ? (
                                     <button
                                         type="button"
                                         onClick={emptyTrash}
@@ -247,7 +248,9 @@ const BusinessHistory: React.FC = () => {
                                     >
                                         {clearing ? 'מרוקן...' : 'ריקון הסל לצמיתות'}
                                     </button>
+                                    ) : null
                                 ) : (
+                                    appointments.length > 0 ? (
                                     <button
                                         type="button"
                                         onClick={clearAllHistory}
@@ -256,6 +259,7 @@ const BusinessHistory: React.FC = () => {
                                     >
                                         {clearing ? 'מעביר...' : 'מחיקת כל ההיסטוריה'}
                                     </button>
+                                    ) : null
                                 )}
                             </div>
                         </div>

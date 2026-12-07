@@ -27,6 +27,8 @@ import PrivacyPolicy from '../pages/PrivacyPolicy';
 import SystemGuide from '../pages/SystemGuide';
 import StatusPage from '../pages/StatusPage';
 import StaffDashboard from '../pages/StaffDashboard';
+import StaffHistory from '../pages/StaffHistory';
+import StaffProfile from '../pages/StaffProfile';
 import BusinessSubscription from '../pages/BusinessSubscription';
 import BusinessSupport from '../pages/BusinessSupport';
 import BusinessCheckout from '../pages/BusinessCheckout';
@@ -110,6 +112,8 @@ const AppRouter: React.FC = () => {
     user?.role === 'BUSINESS_OWNER' ||
     user?.role === 'STAFF' ||
     currentPath === '/staff-dashboard' ||
+    currentPath === '/staff-history' ||
+    currentPath === '/staff-profile' ||
     currentPath === '/login' ||
     currentPath === '/register' ||
     currentPath.startsWith('/waiting-room') ||
@@ -162,6 +166,8 @@ const AppRouter: React.FC = () => {
         </Route>
         <Route element={<ProtectedRoute allowedRoles={['STAFF']} />}>
           <Route path="/staff-dashboard" element={<StaffDashboard />} />
+          <Route path="/staff-history" element={<StaffHistory />} />
+          <Route path="/staff-profile" element={<StaffProfile />} />
         </Route>
 
         <Route element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']} />}>

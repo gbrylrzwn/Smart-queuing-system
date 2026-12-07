@@ -1235,4 +1235,18 @@ export class AdminController {
     }
   }
 
+  /**
+   * יתרה חיה של ספק ה-SMS החיצוני ומספר הודעות יוצאות משוער לפלטפורמה.
+   * GET /api/admin/sms-provider-balance
+   */
+  public static async getSmsProviderBalance(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const balance = await SmsService.getExternalProviderBalance();
+      res.status(200).json(balance);
+    } catch (error) {
+      next(error);
+    }
+  }
+
 }
