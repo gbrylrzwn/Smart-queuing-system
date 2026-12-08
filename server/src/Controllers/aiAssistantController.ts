@@ -102,7 +102,7 @@ const requireAiUser = async (
     return { userId: authUser.userId, role: 'CLIENT', clientMode: true };
   }
   if (!AI_FULL_ROLES.has(dbRole) && !AI_FULL_ROLES.has(tokenRole)) {
-    res.status(403).json({ error: 'העוזר החכם זמין לבעלי עסקים ולמנהלי המערכת בלבד.' });
+    res.status(403).json({ error: 'אין הרשאה להשתמש בעוזר החכם.' });
     return null;
   }
   const role = dbRole === 'BUSINESS_OWNER' || dbRole === 'SUPER_ADMIN' ? dbRole : tokenRole;
@@ -553,7 +553,7 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       })}
       `.trim();
     } else {
-      res.status(403).json({ error: 'העוזר החכם זמין לבעלי עסקים ולמנהלי המערכת בלבד.' });
+      res.status(403).json({ error: 'אין הרשאה להשתמש בעוזר החכם.' });
       return;
     }
 
@@ -586,7 +586,7 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
 
     if (wantsStream) {
       if (!clientMayUseAssistant && role !== 'BUSINESS_OWNER' && role !== 'SUPER_ADMIN' && role !== 'ADMIN') {
-        res.status(403).json({ error: 'העוזר החכם זמין לבעלי עסקים ולמנהלי המערכת בלבד.' });
+        res.status(403).json({ error: 'אין הרשאה להשתמש בעוזר החכם.' });
         return;
       }
       beginSse();

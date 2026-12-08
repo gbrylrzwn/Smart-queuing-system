@@ -839,7 +839,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
           sender: 'ASSISTANT',
           text: serverError || (isClient
             ? 'עוזר קביעת התורים זמין ללקוחות מחוברים בלבד.'
-            : 'העוזר החכם זמין לבעלי עסקים ולמנהלי המערכת בלבד.'),
+            : 'אין הרשאה להשתמש בעוזר החכם.'),
         };
       } else if (!response.ok) {
         throw new Error('stream-http');
@@ -881,7 +881,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
             sender: 'ASSISTANT',
             text: deniedText || (isClient
               ? 'עוזר קביעת התורים זמין ללקוחות מחוברים בלבד.'
-              : 'העוזר החכם זמין לבעלי עסקים ולמנהלי המערכת בלבד.'),
+              : 'אין הרשאה להשתמש בעוזר החכם.'),
           };
         }
       }
