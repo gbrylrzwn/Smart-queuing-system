@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
+import { authMiddleware as verifyToken } from '../Middlewares/authMiddleware';
 import {
   askAiAssistant,
+  askClientAiChat,
   createAiConversation,
   deleteAiConversation,
   deleteAllAiConversations,
@@ -23,5 +25,6 @@ router.delete('/conversations', deleteAllAiConversations);
 router.put('/conversations/:id', updateAiConversation);
 router.delete('/conversations/:id', deleteAiConversation);
 router.post('/assistant', aiLimiter, askAiAssistant);
+router.post('/client-chat', aiLimiter, verifyToken, askClientAiChat);
 
 export default router;

@@ -789,9 +789,10 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
     streamingRef.current = true;
     stopSpeaking();
 
+    const assistantPath = isClient ? '/ai/client-chat' : '/ai/assistant';
     const payload = {
       question: display === 'מה מופיע בתמונה?' && !clean ? '' : display,
-      image: attachment ? { mimeType: attachment.mimeType, data: attachment.data } : undefined,
+      image: !isClient && attachment ? { mimeType: attachment.mimeType, data: attachment.data } : undefined,
       history: updatedHistory.slice(-6).map((message) => ({ sender: message.sender, text: message.text })),
       currentPath: window.location.pathname,
       stream: true,
@@ -813,7 +814,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
     try {
       const token = localStorage.getItem('token');
       const base = String(axiosClient.defaults.baseURL || '').replace(/\/$/, '');
-      const response = await fetch(`${base}/ai/assistant`, {
+      const response = await fetch(`${base}${assistantPath}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -823,29 +824,20 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
         body: JSON.stringify(payload),
       });
       const contentType = response.headers.get('content-type') || '';
-      if (response.status === 403) {
+      if (response.status === 401 || response.status === 403) {
         let serverError = '';
-        let deniedAnswer = '';
         try {
           const denied = await response.json();
-          serverError = String(denied?.error || '');
-          deniedAnswer = String(denied?.answer || '');
+          serverError = String(denied?.error || denied?.answer || '');
         } catch {
           serverError = '';
         }
-        if (isClient && isConversationHistoryDenial(403, serverError)) {
-          throw new Error('history-denied');
-        }
-        if (isClient && deniedAnswer) {
-          assistantMessage = { sender: 'ASSISTANT', text: deniedAnswer };
-        } else {
-          assistantMessage = {
-            sender: 'ASSISTANT',
-            text: serverError || (isClient
-              ? 'עוזר קביעת התורים זמין ללקוחות מחוברים בלבד.'
-              : 'אין הרשאה להשתמש בעוזר החכם.'),
-          };
-        }
+        assistantMessage = {
+          sender: 'ASSISTANT',
+          text: serverError || (isClient
+            ? 'עוזר קביעת התורים זמין ללקוחות מחוברים בלבד.'
+            : 'אין הרשאה להשתמש בעוזר החכם.'),
+        };
       } else if (!response.ok) {
         throw new Error('stream-http');
       } else if (contentType.includes('text/event-stream') && response.body) {
@@ -865,9 +857,9 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
       }
     } catch (err: any) {
       try {
-        const res = await axiosClient.post('/ai/assistant', {
+        const res = await axiosClient.post(assistantPath, {
           question: payload.question,
-          image: payload.image,
+          image: isClient ? undefined : payload.image,
           history: payload.history,
           currentPath: payload.currentPath,
         });
@@ -878,11 +870,8 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
         };
       } catch (fallbackErr: any) {
         const deniedText = String(fallbackErr?.response?.data?.error || '');
-        const deniedStatus = Number(fallbackErr?.response?.status || err?.response?.status || 0);
-        const fallbackAnswer = String(fallbackErr?.response?.data?.answer || '');
-        if (isClient && isConversationHistoryDenial(deniedStatus, deniedText)) {
-          if (fallbackAnswer) assistantMessage = { sender: 'ASSISTANT', text: fallbackAnswer };
-        } else if (deniedStatus === 403) {
+        const deniedStatus = Number(fallbackErr?.response?.status || 0);
+        if (deniedStatus === 401 || deniedStatus === 403) {
           assistantMessage = {
             sender: 'ASSISTANT',
             text: deniedText || (isClient
