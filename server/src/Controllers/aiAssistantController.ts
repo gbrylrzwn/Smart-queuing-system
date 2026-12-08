@@ -351,17 +351,39 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       return;
     }
 
+    const wantsStream = req.body?.stream === true || String(req.headers.accept || '').includes('text/event-stream');
+    const beginSse = () => {
+      res.status(200);
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      if (typeof res.flushHeaders === 'function') res.flushHeaders();
+    };
+    const writeSse = (payload: Record<string, unknown>) => {
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      const flushable = res as Response & { flush?: () => void };
+      if (typeof flushable.flush === 'function') flushable.flush();
+    };
+
     let dailyRemaining: number | undefined;
     if (actor.clientMode) {
       const quota = await reserveClientDailyMessage(actor.userId);
       dailyRemaining = quota.remaining;
       if (!quota.allowed) {
-        res.status(200).json({
+        const limitPayload = {
           answer: CLIENT_DAILY_LIMIT_MESSAGE,
           offerCopy: false,
           limitReached: true,
           dailyRemaining: 0,
-        });
+        };
+        if (wantsStream) {
+          beginSse();
+          writeSse({ done: true, ...limitPayload });
+          res.end();
+          return;
+        }
+        res.status(200).json(limitPayload);
         return;
       }
     }
@@ -560,28 +582,27 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       bookingAssistant: actor.clientMode,
     };
     const quotaFields = actor.clientMode ? { dailyRemaining, limitReached: false } : {};
-    const wantsStream = req.body?.stream === true || String(req.headers.accept || '').includes('text/event-stream');
+    const clientMayUseAssistant = actor.clientMode || role === 'CLIENT';
 
     if (wantsStream) {
-      res.status(200);
-      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache, no-transform');
-      res.setHeader('Connection', 'keep-alive');
-      res.setHeader('X-Accel-Buffering', 'no');
-      if (typeof res.flushHeaders === 'function') res.flushHeaders();
-      const writeEvent = (payload: Record<string, unknown>) => {
-        res.write(`data: ${JSON.stringify(payload)}\n\n`);
-        const flushable = res as Response & { flush?: () => void };
-        if (typeof flushable.flush === 'function') flushable.flush();
-      };
+      if (!clientMayUseAssistant && role !== 'BUSINESS_OWNER' && role !== 'SUPER_ADMIN' && role !== 'ADMIN') {
+        res.status(403).json({ error: 'העוזר החכם זמין לבעלי עסקים ולמנהלי המערכת בלבד.' });
+        return;
+      }
+      beginSse();
       try {
-        const result = await AiService.streamAssistantAnswer(request, (delta) => {
-          if (delta) writeEvent({ delta });
-        });
-        writeEvent({ done: true, answer: result.answer, offerCopy: result.offerCopy, ...quotaFields });
+        const result = await AiService.streamAssistantAnswer(
+          clientMayUseAssistant
+            ? { ...request, image: null, bookingAssistant: true }
+            : request,
+          (delta) => {
+            if (delta) writeSse({ delta });
+          },
+        );
+        writeSse({ done: true, answer: result.answer, offerCopy: result.offerCopy, ...quotaFields });
       } catch (streamError) {
         console.error('askAiAssistant stream error:', streamError);
-        writeEvent({
+        writeSse({
           done: true,
           answer: 'לא הצלחתי לשלוף את נתוני החשבון כרגע. נסה לשאול שוב בעוד רגע.',
           offerCopy: false,

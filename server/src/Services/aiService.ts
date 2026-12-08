@@ -421,6 +421,10 @@ const buildContents = (contents: ChatTurn[], question: string, image?: Assistant
   return turns;
 };
 
+/** אותו הרכב הודעות למצב JSON ולזרם SSE, כולל לקוח מחובר בלי תמונה. */
+const preparedContents = (input: AssistantRequest): ChatTurn[] =>
+  buildContents(input.contents, input.question, assistantImage(input));
+
 const postStreamContent = async (
   apiKey: string,
   modelName: string,
@@ -596,7 +600,7 @@ export class AiService {
     const result = await generateWithGemini(
       apiKeys,
       input.systemInstruction,
-      buildContents(input.contents, input.question, assistantImage(input))
+      preparedContents(input)
     );
     if (result.ok) {
       return { answer: cleanupAnswer(result.text), offerCopy };
@@ -618,7 +622,7 @@ export class AiService {
   ): Promise<{ answer: string; offerCopy: boolean }> {
     const offerCopy = wantsCopy(input.question);
     const apiKeys = readGeminiApiKeys();
-    const contents = buildContents(input.contents, input.question, assistantImage(input));
+    const contents = preparedContents(input);
 
     if (apiKeys.length === 0) {
       console.error('[Gemini] GEMINI_API_KEY is missing on the server. status=0 reason=API key not configured');
