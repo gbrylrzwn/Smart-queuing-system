@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
+import { Prisma } from '@prisma/client';
 import prisma from '../Config/db';
 import { NotificationService } from '../Services/notificationService';
 import { emailError, mobilePhoneError } from '../Utils/inputValidation';
@@ -14,6 +15,40 @@ const accountDeletionOtpStore = new Map<number, { code: string; expiresAt: numbe
 const ACCOUNT_DELETION_OTP_TTL_MS = 10 * 60 * 1000;
 
 const normalizePhone = (raw: string): string => raw.replace(/[^0-9]/g, '');
+
+const israeliNationalDigits = (raw: string): string => {
+  let digits = normalizePhone(raw);
+  if (digits.startsWith('00972')) digits = digits.slice(5);
+  else if (digits.startsWith('972')) digits = digits.slice(3);
+  else if (digits.startsWith('0')) digits = digits.slice(1);
+  return digits;
+};
+
+const phoneLookupCandidates = (raw: string): string[] => {
+  const trimmed = String(raw || '').trim();
+  const digits = normalizePhone(trimmed);
+  const candidates = new Set<string>();
+  if (trimmed) candidates.add(trimmed);
+  if (digits) candidates.add(digits);
+  const national = israeliNationalDigits(trimmed);
+  if (national.length >= 8) {
+    const local = `0${national}`;
+    const intl = `972${national}`;
+    candidates.add(national);
+    candidates.add(local);
+    candidates.add(intl);
+    candidates.add(`+${intl}`);
+    candidates.add(`00${intl}`);
+  }
+  return Array.from(candidates);
+};
+
+const phoneDigitKeys = (raw: string): string[] => {
+  const national = israeliNationalDigits(raw);
+  if (national.length < 8) return [];
+  const intl = `972${national}`;
+  return Array.from(new Set([national, `0${national}`, intl, `00${intl}`]));
+};
 
 const maskEmailAddress = (email: string): string => {
   const [local, domain] = email.split('@');
@@ -224,39 +259,70 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
       return;
     }
 
-    const digits = normalizePhone(identifier);
-    const phoneCandidates = new Set<string>();
-    if (identifier) phoneCandidates.add(identifier);
-    if (digits) phoneCandidates.add(digits);
-    if (digits.startsWith('972') && digits.length >= 11) {
-      phoneCandidates.add(`0${digits.slice(3)}`);
+    const email = identifier.includes('@') ? identifier.toLowerCase() : '';
+    const phoneCandidates = phoneLookupCandidates(identifier);
+    const digitKeys = phoneDigitKeys(identifier);
+    const filters: Prisma.UserWhereInput[] = [];
+    if (email) {
+      filters.push({ email: { equals: email, mode: 'insensitive' } });
+      filters.push({ secondaryEmail: { equals: email, mode: 'insensitive' } });
     }
-    if (digits.startsWith('0') && digits.length >= 9) {
-      phoneCandidates.add(`972${digits.slice(1)}`);
+    if (phoneCandidates.length) {
+      filters.push({ phone: { in: phoneCandidates } });
+      filters.push({ secondaryPhone: { in: phoneCandidates } });
+    }
+    if (digitKeys.length) {
+      const digitRows = await prisma.$queryRaw<Array<{ id: number }>>(Prisma.sql`
+        SELECT id FROM "User"
+        WHERE regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') IN (${Prisma.join(digitKeys)})
+           OR regexp_replace(COALESCE("secondaryPhone", ''), '[^0-9]', '', 'g') IN (${Prisma.join(digitKeys)})
+      `);
+      const digitIds = digitRows
+        .map((row) => Number(row.id))
+        .filter((id) => Number.isInteger(id) && id > 0);
+      if (digitIds.length) filters.push({ id: { in: digitIds } });
     }
 
-    const user = await prisma.user.findFirst({
-      where: {
-        OR: [
-          { email: identifier.toLowerCase() },
-          ...Array.from(phoneCandidates).map((phone) => ({ phone })),
-        ]
+    const accounts = filters.length
+      ? await prisma.user.findMany({ where: { OR: filters } })
+      : [];
+
+    const passwordMatches: typeof accounts = [];
+    for (const account of accounts) {
+      let passwordOk = false;
+      try {
+        passwordOk = await bcrypt.compare(password, account.password);
+      } catch {
+        passwordOk = false;
       }
-    });
-
-    if (!user) {
-      res.status(404).json({
-        error: 'לא נמצא חשבון עם פרטים אלו. נראה שעדיין לא נרשמת למערכת.',
-        notRegistered: true
-      });
-      return;
+      if (passwordOk) passwordMatches.push(account);
     }
 
-    const isPasswordValid = await bcrypt.compare(password, user.password);
-    if (!isPasswordValid) {
+    if (!passwordMatches.length) {
+      if (!accounts.length) {
+        res.status(404).json({
+          error: 'לא נמצא חשבון עם פרטים אלו. נראה שעדיין לא נרשמת למערכת.',
+          notRegistered: true
+        });
+        return;
+      }
       res.status(401).json({ error: 'הסיסמה שהוזנה שגויה. אנא נסה שנית.' });
       return;
     }
+
+    const rankAccount = (account: (typeof passwordMatches)[number]) => {
+      let rank = account.updatedAt.getTime() / 1e15;
+      if (email && account.email?.toLowerCase() === email) rank += 8;
+      if (email && account.secondaryEmail?.toLowerCase() === email) rank += 4;
+      if (account.phone === identifier || account.secondaryPhone === identifier) rank += 3;
+      const primaryDigits = normalizePhone(account.phone || '');
+      const secondaryDigits = normalizePhone(account.secondaryPhone || '');
+      if (digitKeys.includes(primaryDigits)) rank += 2;
+      if (digitKeys.includes(secondaryDigits)) rank += 1;
+      return rank;
+    };
+    passwordMatches.sort((left, right) => rankAccount(right) - rankAccount(left));
+    const user = passwordMatches[0];
 
     if (user.role === 'STAFF') {
       const staffAccount = await prisma.staff.findUnique({
@@ -802,17 +868,6 @@ export const updatePassword = async (req: Request, res: Response, next: NextFunc
   } catch (error) {
     next(error);
   }
-};
-
-const phoneLookupCandidates = (raw: string): string[] => {
-  const trimmed = String(raw || '').trim();
-  const digits = normalizePhone(trimmed);
-  const candidates = new Set<string>();
-  if (trimmed) candidates.add(trimmed);
-  if (digits) candidates.add(digits);
-  if (digits.startsWith('972') && digits.length >= 11) candidates.add(`0${digits.slice(3)}`);
-  if (digits.startsWith('0') && digits.length >= 9) candidates.add(`972${digits.slice(1)}`);
-  return Array.from(candidates);
 };
 
 export const transferSystemOwnership = async (req: Request, res: Response, next: NextFunction): Promise<void> => {

@@ -364,12 +364,15 @@ const readAssistantStream = async (
   };
 };
 
+const isConversationHistoryDenial = (status?: number, message?: string) =>
+  status === 403 && String(message || '').includes('היסטוריית השיחות');
+
 export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClose }) => {
   const { user, loading: authLoading } = useAuth();
-  const role = String(user?.role || '');
+  const role = String(user?.role || '').trim().toUpperCase();
   const isClient = role === 'CLIENT';
   const isAdmin = role === 'SUPER_ADMIN' || role === 'ADMIN';
-  const fullMode = role === 'BUSINESS_OWNER' || isAdmin;
+  const fullMode = !isClient && (role === 'BUSINESS_OWNER' || isAdmin);
   const canUseAssistant = fullMode || isClient;
 
   const quickQuestions = isClient ? CLIENT_QUESTIONS : isAdmin ? ADMIN_QUESTIONS : BUSINESS_OWNER_QUESTIONS;
@@ -408,7 +411,12 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const threadsRef = useRef<SavedThread[]>([]);
   const activeKeyRef = useRef('');
-  const remoteRef = useRef(true);
+  const remoteRef = useRef(fullMode && !isClient);
+  const remoteUserRef = useRef<number>(user?.id ?? 0);
+  if (isClient || (user?.id ?? 0) !== remoteUserRef.current) {
+    remoteUserRef.current = user?.id ?? 0;
+    remoteRef.current = fullMode && !isClient;
+  }
   const dirtyRef = useRef(false);
   const streamingRef = useRef(false);
   const windowSizeRef = useRef(windowSize);
@@ -530,7 +538,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
     let cancelled = false;
     const welcome = welcomeMessage;
     const sessionActiveId = readAiSession().activeId;
-    if (!fullMode) {
+    if (isClient || !fullMode) {
       remoteRef.current = false;
       const kept = threadsRef.current.find((thread) => thread.localKey === activeKeyRef.current);
       if (!kept || !kept.messages.some((message) => message.sender === 'USER')) {
@@ -567,7 +575,11 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
         remoteRef.current = true;
         applyLoaded((res.data?.conversations || []).map(mapServerThread));
       } catch (err: any) {
-        if (cancelled || err?.response?.status === 403) return;
+        if (cancelled || isClient) return;
+        if (err?.response?.status === 403 || isConversationHistoryDenial(err?.response?.status, err?.response?.data?.error)) {
+          remoteRef.current = false;
+          return;
+        }
         remoteRef.current = false;
         applyLoaded(readLocalThreads(user.id));
       } finally {
@@ -578,7 +590,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
     return () => {
       cancelled = true;
     };
-  }, [canUseAssistant, fullMode, user?.id, isOpen, historyReady, welcomeMessage]);
+  }, [canUseAssistant, fullMode, isClient, user?.id, isOpen, historyReady, welcomeMessage]);
 
   useEffect(() => {
     if (!user?.id || !historyReady || !fullMode) return;
@@ -729,8 +741,11 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
   };
 
   const persistThread = async (thread: SavedThread): Promise<SavedThread> => {
+    if (isClient || !fullMode || !remoteRef.current) {
+      remoteRef.current = false;
+      return thread;
+    }
     const body = { title: thread.title, messages: stripMessages(thread.messages) };
-    if (!remoteRef.current) return thread;
     try {
       if (thread.id) {
         await axiosClient.put(`/ai/conversations/${thread.id}`, body);
@@ -746,6 +761,11 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
         title: String(res.data?.conversation?.title || thread.title),
       };
     } catch (err: any) {
+      const denied = String(err?.response?.data?.error || '');
+      if (isConversationHistoryDenial(err?.response?.status, denied) || isClient) {
+        remoteRef.current = false;
+        return thread;
+      }
       if (err?.response?.status === 403) throw err;
       remoteRef.current = false;
       return thread;
@@ -814,6 +834,8 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
       sender: 'ASSISTANT',
       text: 'לא הצלחתי להתחבר כרגע. נסה לשאול שוב בעוד רגע.',
     };
+    let historyDenied = false;
+    const connectionError = 'לא הצלחתי להתחבר כרגע. נסה לשאול שוב בעוד רגע.';
     try {
       const token = localStorage.getItem('token');
       const base = String(axiosClient.defaults.baseURL || '').replace(/\/$/, '');
@@ -829,18 +851,28 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
       const contentType = response.headers.get('content-type') || '';
       if (response.status === 403) {
         let serverError = '';
+        let deniedAnswer = '';
         try {
           const denied = await response.json();
           serverError = String(denied?.error || '');
+          deniedAnswer = String(denied?.answer || '');
         } catch {
           serverError = '';
         }
-        assistantMessage = {
-          sender: 'ASSISTANT',
-          text: serverError || (isClient
-            ? 'עוזר קביעת התורים זמין ללקוחות מחוברים בלבד.'
-            : 'אין הרשאה להשתמש בעוזר החכם.'),
-        };
+        if (isClient && isConversationHistoryDenial(403, serverError)) {
+          historyDenied = true;
+          throw new Error('history-denied');
+        }
+        if (isClient && deniedAnswer) {
+          assistantMessage = { sender: 'ASSISTANT', text: deniedAnswer };
+        } else {
+          assistantMessage = {
+            sender: 'ASSISTANT',
+            text: serverError || (isClient
+              ? 'עוזר קביעת התורים זמין ללקוחות מחוברים בלבד.'
+              : 'אין הרשאה להשתמש בעוזר החכם.'),
+          };
+        }
       } else if (!response.ok) {
         throw new Error('stream-http');
       } else if (contentType.includes('text/event-stream') && response.body) {
@@ -876,7 +908,12 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
         };
       } catch (fallbackErr: any) {
         const deniedText = String(fallbackErr?.response?.data?.error || '');
-        if (fallbackErr?.response?.status === 403 || err?.response?.status === 403) {
+        const deniedStatus = Number(fallbackErr?.response?.status || err?.response?.status || 0);
+        const fallbackAnswer = String(fallbackErr?.response?.data?.answer || '');
+        if (isClient && isConversationHistoryDenial(deniedStatus, deniedText)) {
+          historyDenied = true;
+          if (fallbackAnswer) assistantMessage = { sender: 'ASSISTANT', text: fallbackAnswer };
+        } else if (deniedStatus === 403) {
           assistantMessage = {
             sender: 'ASSISTANT',
             text: deniedText || (isClient
@@ -890,7 +927,12 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
       setLoading(false);
     }
 
-    const nextMessages = [...updatedHistory, assistantMessage];
+    if (isClient && historyDenied && assistantMessage.text === connectionError) {
+      assistantMessage = { sender: 'ASSISTANT', text: '' };
+    }
+    const nextMessages = [...updatedHistory, assistantMessage].filter((message, index, list) =>
+      !(isClient && historyDenied && index === list.length - 1 && message.sender === 'ASSISTANT' && !message.text)
+    );
     setMessages(nextMessages);
     const current = threadsRef.current.find((thread) => thread.localKey === activeKeyRef.current) || makeDraft(welcomeMessage);
     const updated: SavedThread = {
@@ -900,7 +942,8 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
       updatedAt: new Date().toISOString(),
       messages: nextMessages.map((message) => ({ sender: message.sender, text: message.text, offerCopy: message.offerCopy })),
     };
-    if (!fullMode) {
+    if (isClient || !fullMode) {
+      remoteRef.current = false;
       storeThread(current.localKey, updated, nextMessages);
       return;
     }
@@ -948,9 +991,11 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
     });
     if (!ok) return;
     try {
-      if (remoteRef.current && thread.id) await axiosClient.delete(`/ai/conversations/${thread.id}`);
+      if (!isClient && fullMode && remoteRef.current && thread.id) await axiosClient.delete(`/ai/conversations/${thread.id}`);
     } catch (err: any) {
-      if (err?.response?.status !== 404) {
+      if (isClient || isConversationHistoryDenial(err?.response?.status, err?.response?.data?.error)) {
+        remoteRef.current = false;
+      } else if (err?.response?.status !== 404) {
         showToast(err.response?.data?.error || 'מחיקת השיחה נכשלה. השיחה נשארה שמורה.');
         return;
       }
@@ -981,9 +1026,11 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
     });
     if (!ok) return;
     try {
-      if (remoteRef.current) await axiosClient.delete('/ai/conversations');
+      if (!isClient && fullMode && remoteRef.current) await axiosClient.delete('/ai/conversations');
     } catch (err: any) {
-      if (err?.response?.status !== 404) {
+      if (isClient || isConversationHistoryDenial(err?.response?.status, err?.response?.data?.error)) {
+        remoteRef.current = false;
+      } else if (err?.response?.status !== 404) {
         showToast(err.response?.data?.error || 'מחיקת השיחות נכשלה. הן נשארו שמורות.');
         return;
       }
@@ -1005,12 +1052,16 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
     }
     const updated: SavedThread = { ...thread, title, customTitle: true, updatedAt: new Date().toISOString() };
     try {
-      if (remoteRef.current && thread.id) {
+      if (!isClient && fullMode && remoteRef.current && thread.id) {
         await axiosClient.put(`/ai/conversations/${thread.id}`, { titleOnly: true, title });
       }
     } catch (err: any) {
-      showToast(err.response?.data?.error || 'עריכת שם השיחה נכשלה.');
-      return;
+      if (isClient || isConversationHistoryDenial(err?.response?.status, err?.response?.data?.error)) {
+        remoteRef.current = false;
+      } else {
+        showToast(err.response?.data?.error || 'עריכת שם השיחה נכשלה.');
+        return;
+      }
     }
     setThreads((prev) => prev.map((item) => (item.localKey === thread.localKey ? updated : item)));
     if (user?.id) {
