@@ -2,13 +2,7 @@ import { Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { Prisma } from '@prisma/client';
 import prisma from '../Config/db';
-import {
-  AiService,
-  CLIENT_DAILY_LIMIT_MESSAGE,
-  CLIENT_DAILY_MESSAGE_LIMIT,
-  consumeClientDailyMessageMemory,
-  rememberClientDailyCount,
-} from '../Services/aiService';
+import { AiService } from '../Services/aiService';
 
 const AI_FULL_ROLES = new Set(['BUSINESS_OWNER', 'SUPER_ADMIN', 'ADMIN']);
 
@@ -102,55 +96,6 @@ const requireAiUser = async (
   }
   const role = dbRole === 'BUSINESS_OWNER' || dbRole === 'SUPER_ADMIN' ? dbRole : tokenRole;
   return { userId: authUser.userId, role, clientMode: false };
-};
-
-const israelDayKey = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });
-
-let aiUsageReady: Promise<void> | null = null;
-
-const ensureAiUsageStore = async () => {
-  if (!aiUsageReady) {
-    aiUsageReady = prisma.$executeRawUnsafe(`
-      CREATE TABLE IF NOT EXISTS "AiDailyUsage" (
-        "userId" INTEGER NOT NULL,
-        "dayKey" VARCHAR(10) NOT NULL,
-        "messageCount" INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY ("userId", "dayKey")
-      )
-    `).then(() => undefined).catch((error) => {
-      aiUsageReady = null;
-      throw error;
-    });
-  }
-  await aiUsageReady;
-};
-
-const reserveClientDailyMessage = async (
-  userId: number,
-): Promise<{ allowed: boolean; remaining: number }> => {
-  const dayKey = israelDayKey();
-  try {
-    await ensureAiUsageStore();
-    const rows = await prisma.$queryRaw<Array<{ messageCount: number }>>(Prisma.sql`
-      INSERT INTO "AiDailyUsage" ("userId", "dayKey", "messageCount")
-      VALUES (${userId}, ${dayKey}, 1)
-      ON CONFLICT ("userId", "dayKey")
-      DO UPDATE SET "messageCount" = "AiDailyUsage"."messageCount" + 1
-      WHERE "AiDailyUsage"."messageCount" < ${CLIENT_DAILY_MESSAGE_LIMIT}
-      RETURNING "messageCount"
-    `);
-    const used = Number(rows[0]?.messageCount);
-    if (!rows[0] || !Number.isFinite(used)) {
-      rememberClientDailyCount(userId, dayKey, CLIENT_DAILY_MESSAGE_LIMIT);
-      return { allowed: false, remaining: 0 };
-    }
-    rememberClientDailyCount(userId, dayKey, used);
-    return { allowed: true, remaining: Math.max(0, CLIENT_DAILY_MESSAGE_LIMIT - used) };
-  } catch (error) {
-    console.error('ai daily usage db fallback:', error);
-    const memory = consumeClientDailyMessageMemory(userId, dayKey);
-    return { allowed: memory.allowed, remaining: memory.remaining };
-  }
 };
 
 const openPublicBusinessWhere = (now: Date): Prisma.BusinessWhereInput => ({
@@ -361,28 +306,6 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       if (typeof flushable.flush === 'function') flushable.flush();
     };
 
-    let dailyRemaining: number | undefined;
-    if (actor.clientMode) {
-      const quota = await reserveClientDailyMessage(actor.userId);
-      dailyRemaining = quota.remaining;
-      if (!quota.allowed) {
-        const limitPayload = {
-          answer: CLIENT_DAILY_LIMIT_MESSAGE,
-          offerCopy: false,
-          limitReached: true,
-          dailyRemaining: 0,
-        };
-        if (wantsStream) {
-          beginSse();
-          writeSse({ done: true, ...limitPayload });
-          res.end();
-          return;
-        }
-        res.status(200).json(limitPayload);
-        return;
-      }
-    }
-
     const userId = actor.userId;
     const currentPath = String(req.body?.currentPath || '/');
     const rawHistory = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
@@ -576,7 +499,6 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       image: actor.clientMode ? null : image,
       bookingAssistant: actor.clientMode,
     };
-    const quotaFields = actor.clientMode ? { dailyRemaining, limitReached: false } : {};
     const clientMayUseAssistant = actor.clientMode || role === 'CLIENT';
 
     if (wantsStream) {
@@ -594,14 +516,13 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
             if (delta) writeSse({ delta });
           },
         );
-        writeSse({ done: true, answer: result.answer, offerCopy: result.offerCopy, ...quotaFields });
+        writeSse({ done: true, answer: result.answer, offerCopy: result.offerCopy });
       } catch (streamError) {
         console.error('askAiAssistant stream error:', streamError);
         writeSse({
           done: true,
           answer: 'לא הצלחתי לשלוף את נתוני החשבון כרגע. נסה לשאול שוב בעוד רגע.',
           offerCopy: false,
-          ...quotaFields,
         });
       }
       res.end();
@@ -613,7 +534,6 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
     res.json({
       answer: result.answer,
       offerCopy: result.offerCopy,
-      ...quotaFields,
     });
   } catch (err: any) {
     console.error('askAiAssistant error:', err);

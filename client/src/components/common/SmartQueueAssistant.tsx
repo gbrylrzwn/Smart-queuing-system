@@ -62,8 +62,6 @@ const CLIENT_QUESTIONS = [
   'איך מבטלים תור או נרשמים לרשימת המתנה?',
 ];
 
-const CLIENT_DAILY_LIMIT_TEXT = 'הגעת למכסת 10 ההודעות היומית של עוזר קביעת התורים. אפשר להמשיך לשאול שוב מחר.';
-
 const storageKey = (userId: number) => `smartqueue-ai-conversations:${userId}`;
 
 const stripMessages = (messages: ChatMessage[]) =>
@@ -315,7 +313,7 @@ const readSavedAiPosition = (width: number, height: number) => {
 const readAssistantStream = async (
   response: Response,
   onDelta: (delta: string) => void,
-): Promise<{ answer: string; offerCopy: boolean; limitReached: boolean; dailyRemaining: number | null }> => {
+): Promise<{ answer: string; offerCopy: boolean }> => {
   const reader = response.body?.getReader();
   if (!reader) throw new Error('no-body');
   const decoder = new TextDecoder();
@@ -323,8 +321,6 @@ const readAssistantStream = async (
   let accumulated = '';
   let offerCopy = false;
   let finalAnswer = '';
-  let limitReached = false;
-  let dailyRemaining: number | null = null;
   const consume = (block: string) => {
     const line = block.split('\n').find((item) => item.trim().startsWith('data:'));
     if (!line) return;
@@ -343,8 +339,6 @@ const readAssistantStream = async (
     if (event.done) {
       offerCopy = Boolean(event.offerCopy);
       if (typeof event.answer === 'string') finalAnswer = event.answer;
-      limitReached = Boolean(event.limitReached);
-      if (typeof event.dailyRemaining === 'number') dailyRemaining = event.dailyRemaining;
     }
   };
   while (true) {
@@ -359,8 +353,6 @@ const readAssistantStream = async (
   return {
     answer: finalAnswer || accumulated || 'לא התקבלה תשובה כרגע.',
     offerCopy,
-    limitReached,
-    dailyRemaining,
   };
 };
 
@@ -394,8 +386,6 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
     const session = readAiSession();
     return readSavedAiPosition(size.width, session.minimized ? 52 : size.height);
   });
-  const [dailyLimitReached, setDailyLimitReached] = useState(false);
-  const [dailyRemaining, setDailyRemaining] = useState<number | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([{ sender: 'ASSISTANT', text: welcomeMessage }]);
   const [threads, setThreads] = useState<SavedThread[]>([]);
   const [activeKey, setActiveKey] = useState('');
@@ -524,8 +514,6 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
 
   useEffect(() => {
     setHistoryReady(false);
-    setDailyLimitReached(false);
-    setDailyRemaining(null);
     setThreads([]);
     setActiveKey('');
     setMessages([{ sender: 'ASSISTANT', text: welcomeMessage }]);
@@ -783,22 +771,10 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
     if (saved.localKey !== previousKey) setActiveKey(saved.localKey);
   };
 
-  const applyQuota = (limitReached: boolean, remaining: number | null) => {
-    if (typeof remaining === 'number') {
-      setDailyRemaining(remaining);
-      if (remaining <= 0) setDailyLimitReached(true);
-    }
-    if (limitReached) setDailyLimitReached(true);
-  };
-
   const sendQuestion = async (textToAsk: string, imageFile?: AttachedImage | null) => {
     const clean = textToAsk.trim();
     const attachment = fullMode ? imageFile || null : null;
     if ((!clean && !attachment) || loading) return;
-    if (isClient && dailyLimitReached) {
-      showToast(CLIENT_DAILY_LIMIT_TEXT);
-      return;
-    }
 
     const display = clean || 'מה מופיע בתמונה?';
     const historyText = attachment ? `${display}\n[תמונה מצורפת]` : display;
@@ -874,7 +850,6 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
         throw new Error('stream-http');
       } else if (contentType.includes('text/event-stream') && response.body) {
         const result = await readAssistantStream(response, appendDelta);
-        applyQuota(result.limitReached, result.dailyRemaining);
         assistantMessage = {
           sender: 'ASSISTANT',
           text: result.answer || 'לא התקבלה תשובה כרגע.',
@@ -882,7 +857,6 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
         };
       } else {
         const data = await response.json();
-        applyQuota(Boolean(data?.limitReached), typeof data?.dailyRemaining === 'number' ? data.dailyRemaining : null);
         assistantMessage = {
           sender: 'ASSISTANT',
           text: data?.answer || 'לא התקבלה תשובה כרגע.',
@@ -897,7 +871,6 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
           history: payload.history,
           currentPath: payload.currentPath,
         });
-        applyQuota(Boolean(res.data?.limitReached), typeof res.data?.dailyRemaining === 'number' ? res.data.dailyRemaining : null);
         assistantMessage = {
           sender: 'ASSISTANT',
           text: res.data?.answer || 'לא התקבלה תשובה כרגע.',
@@ -1390,8 +1363,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
                   key={qText}
                   type="button"
                   onClick={() => sendQuestion(qText)}
-                  disabled={isClient && dailyLimitReached}
-                  className="px-2.5 py-1 bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 rounded-full text-[10px] font-bold whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50"
+                  className="px-2.5 py-1 bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 rounded-full text-[10px] font-bold whitespace-nowrap transition-colors cursor-pointer"
                 >
                   {qText}
                 </button>
@@ -1405,11 +1377,6 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
               }}
               className="p-2 bg-white border-t border-slate-100 space-y-1.5"
             >
-              {isClient && dailyRemaining !== null && (
-                <p className="px-1 text-[10px] font-bold text-slate-500">
-                  {dailyRemaining > 0 ? `נותרו ${dailyRemaining} הודעות להיום` : 'המכסה היומית נוצלה. אפשר להמשיך מחר.'}
-                </p>
-              )}
               {fullMode && attachedImage && (
                 <div className="flex items-center gap-2 px-1">
                   <img src={attachedImage.preview} alt="תצוגה מקדימה" className="h-10 w-10 rounded-lg object-cover border border-slate-200" />
@@ -1458,7 +1425,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
                 />
                 <button
                   type="submit"
-                  disabled={(!question.trim() && !(fullMode && attachedImage)) || loading || (isClient && dailyLimitReached)}
+                  disabled={(!question.trim() && !(fullMode && attachedImage)) || loading}
                   className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-xs font-black rounded-xl transition-colors cursor-pointer"
                 >
                   שלח
