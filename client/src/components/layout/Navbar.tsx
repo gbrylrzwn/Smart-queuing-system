@@ -310,8 +310,13 @@ const Navbar: React.FC = () => {
                                             </Link>
                                             <Link
                                                 to="/business-history"
-                                                className="hidden lg:inline-block text-slate-700 hover:bg-slate-100 px-3 py-1.5 rounded-xl transition-all font-bold"
+                                                className="hidden lg:inline-flex items-center gap-1.5 text-slate-700 hover:bg-slate-100 px-3 py-1.5 rounded-xl transition-all font-bold"
                                             >
+                                                <svg className="w-4 h-4 text-slate-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                                                    <path strokeLinecap="round" strokeLinejoin="round" d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                                                    <path strokeLinecap="round" strokeLinejoin="round" d="M3 3v5h5" />
+                                                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 7v5l4 2" />
+                                                </svg>
                                                 היסטוריית תורים
                                             </Link>
                                         </>
@@ -680,6 +685,11 @@ const Navbar: React.FC = () => {
                                             }}
                                             className="w-full text-right px-4 py-3 text-sm font-bold text-slate-800 bg-slate-50 hover:bg-slate-100 rounded-xl transition-all flex items-center gap-3 cursor-pointer"
                                         >
+                                            <svg className="w-4 h-4 text-slate-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                                                <path strokeLinecap="round" strokeLinejoin="round" d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                                                <path strokeLinecap="round" strokeLinejoin="round" d="M3 3v5h5" />
+                                                <path strokeLinecap="round" strokeLinejoin="round" d="M12 7v5l4 2" />
+                                            </svg>
                                             <span>היסטוריית תורים ולקוחות</span>
                                         </button>
                                         <button

@@ -199,6 +199,15 @@ type ResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 
 const AI_SESSION_KEY = 'smartqueue-ai-session';
 const AI_OPEN_EVENT = 'smartqueue-ai-open';
+const AI_LAUNCHER_HIDDEN_KEY = 'smartqueue-ai-launcher-hidden';
+
+const readLauncherHidden = () => {
+  try {
+    return localStorage.getItem(AI_LAUNCHER_HIDDEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
 
 type AiSession = {
   open: boolean;
@@ -371,6 +380,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
       : 'שלום! אני היועץ העסקי החכם שלך. אפשר לבקש ממני לנסח הודעות שיווק בוואטסאפ, לנתח את היומן וההכנסות שלך או לקבל רעיונות להגדלת התפוסה.';
 
   const [isOpen, setIsOpen] = useState<boolean>(() => readAiSession().open);
+  const [launcherHidden, setLauncherHidden] = useState<boolean>(readLauncherHidden);
   const [question, setQuestion] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
   const [minimized, setMinimized] = useState<boolean>(() => readAiSession().minimized);
@@ -591,29 +601,51 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
     onClose?.();
   };
 
+  const hideLauncher = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setLauncherHidden(true);
+    try {
+      localStorage.setItem(AI_LAUNCHER_HIDDEN_KEY, '1');
+    } catch {
+      // ההסתרה נשארת במצב הרכיב גם אם האחסון חסום
+    }
+  };
+
   if (authLoading || !canUseAssistant) return null;
 
   if (!isOpen) {
+    if (launcherHidden) return null;
     const launcherLabel = isClient ? 'עוזר קביעת תורים' : isAdmin ? 'עוזר מנהל המערכת' : 'היועץ העסקי החכם';
     return (
-      <button
-        type="button"
-        dir="rtl"
-        title={launcherLabel}
-        aria-label={launcherLabel}
-        onClick={() => {
-          setIsOpen(true);
-          setMinimized(false);
-        }}
-        className="fixed bottom-4 left-4 z-[9999] h-12 px-3.5 rounded-full bg-gradient-to-r from-blue-600 to-indigo-700 text-white shadow-2xl flex items-center gap-2 cursor-pointer"
-      >
-        <span className="w-7 h-7 rounded-lg bg-white/15 flex items-center justify-center shrink-0" aria-hidden="true">
-          <svg className="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
-          </svg>
-        </span>
-        <span className="text-xs font-black whitespace-nowrap">{isClient ? 'עוזר קביעת תורים' : 'עוזר חכם'}</span>
-      </button>
+      <div dir="rtl" className="fixed bottom-4 left-4 z-[9999] h-12 ps-3.5 pe-1.5 rounded-full bg-gradient-to-r from-blue-600 to-indigo-700 text-white shadow-2xl flex items-center gap-1">
+        <button
+          type="button"
+          title={launcherLabel}
+          aria-label={launcherLabel}
+          onClick={() => {
+            setIsOpen(true);
+            setMinimized(false);
+          }}
+          className="h-12 flex items-center gap-2 cursor-pointer"
+        >
+          <span className="w-7 h-7 rounded-lg bg-white/15 flex items-center justify-center shrink-0" aria-hidden="true">
+            <svg className="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+            </svg>
+          </span>
+          <span className="text-xs font-black whitespace-nowrap">{isClient ? 'עוזר קביעת תורים' : 'עוזר חכם'}</span>
+        </button>
+        <button
+          type="button"
+          title="הסתר מהמסך"
+          aria-label="הסתר מהמסך"
+          onClick={hideLauncher}
+          className="w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+        >
+          <span aria-hidden="true" className="text-sm font-black leading-none">✕</span>
+        </button>
+      </div>
     );
   }
 
