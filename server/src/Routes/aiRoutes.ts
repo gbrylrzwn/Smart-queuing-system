@@ -24,7 +24,7 @@ router.post('/conversations', createAiConversation);
 router.delete('/conversations', deleteAllAiConversations);
 router.put('/conversations/:id', updateAiConversation);
 router.delete('/conversations/:id', deleteAiConversation);
-router.post('/assistant', aiLimiter, askAiAssistant);
+router.post('/assistant', aiLimiter, verifyToken, askAiAssistant);
 router.post('/client-chat', aiLimiter, verifyToken, askClientAiChat);
 
 export default router;

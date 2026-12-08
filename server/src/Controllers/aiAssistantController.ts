@@ -341,9 +341,13 @@ const writeAssistantDone = (
 
 export const askAiAssistant = async (req: Request, res: Response): Promise<void> => {
   try {
-    const actor = await requireAiUser(req, res);
-    if (!actor) return;
-    const role = actor.role;
+    const authUser = req.user;
+    if (!authUser) {
+      res.status(401).json({ error: 'יש להתחבר כדי להשתמש בעוזר החכם.' });
+      return;
+    }
+    const role = String(authUser.role || '').trim().toUpperCase();
+    const clientMode = role === 'CLIENT';
     let image: { mimeType: string; data: string } | null = null;
     try {
       image = readAttachedImage(req.body?.image);
@@ -351,7 +355,7 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       res.status(400).json({ error: imageError?.message || 'התמונה אינה תקינה.' });
       return;
     }
-    if (actor.clientMode && image) {
+    if (clientMode && image) {
       res.status(400).json({ error: 'עוזר קביעת התורים מקבל שאלות בטקסט בלבד, בלי תמונות.' });
       return;
     }
@@ -373,7 +377,7 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
     const wantsStream = chatBody.stream;
     const writeSse = (payload: Record<string, unknown>) => writeAssistantSse(res, payload);
 
-    const userId = actor.userId;
+    const userId = Number(authUser.id) || 0;
     const currentPath = String(req.body?.currentPath || '/');
     const nowStr = new Date().toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' });
     const today = startOfToday();
@@ -387,7 +391,7 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
     const identity = `משתמש מחובר: ${accountName || 'לא מחובר'}. תפקיד: ${role}. תאריך ושעה בישראל: ${nowStr}. עמוד נוכחי: ${currentPath}.`;
     let scopedContext = '';
 
-    if (actor.clientMode || role === 'CLIENT') {
+    if (clientMode) {
       scopedContext = await buildClientBookingContext(userId, identity, today);
     } else if (role === 'BUSINESS_OWNER' && userId) {
       const myBusiness = await prisma.business.findFirst({
@@ -537,8 +541,10 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       })}
       `.trim();
     } else {
-      res.status(403).json({ error: 'אין הרשאה להשתמש בעוזר החכם.' });
-      return;
+      scopedContext = `
+      ${identity}
+      תפקיד העוזר: עוזר SmartQueue למשתמש המחובר. עזור לפי מדריך הפלטפורמה. אל תמציא נתונים פרטיים שאינם בהקשר.
+      `.trim();
     }
 
     const imageNote = image
@@ -551,20 +557,15 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       systemInstruction,
       contents: conversationContents,
       question: rawQuestion,
-      image: actor.clientMode ? null : image,
-      bookingAssistant: actor.clientMode,
+      image: clientMode ? null : image,
+      bookingAssistant: clientMode,
     };
-    const clientMayUseAssistant = actor.clientMode || role === 'CLIENT';
 
     if (wantsStream) {
-      if (!clientMayUseAssistant && role !== 'BUSINESS_OWNER' && role !== 'SUPER_ADMIN' && role !== 'ADMIN') {
-        res.status(403).json({ error: 'אין הרשאה להשתמש בעוזר החכם.' });
-        return;
-      }
       beginAssistantSse(res);
       try {
         const result = await AiService.streamAssistantAnswer(
-          clientMayUseAssistant
+          clientMode
             ? { ...request, image: null, bookingAssistant: true }
             : request,
           (delta) => {
@@ -752,34 +753,18 @@ ${JSON.stringify(context)}
 export const askClientAiChat = async (req: Request, res: Response): Promise<void> => {
   try {
     const actor = req.user;
-    const tokenRole = String(actor?.role || '').trim().toUpperCase();
-    if (!actor || tokenRole === 'STAFF') {
-      if (tokenRole === 'STAFF') {
-        res.status(403).json({ error: 'העוזר החכם אינו זמין לאנשי הצוות.' });
-        return;
-      }
+    if (!actor) {
       res.status(401).json({ error: 'יש להתחבר כדי להשתמש בעוזר קביעת התורים.' });
       return;
     }
 
-    const userId = Number(actor.id);
-    if (!userId) {
-      res.status(401).json({ error: 'יש להתחבר כדי להשתמש בעוזר קביעת התורים.' });
-      return;
-    }
-
-    const record = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { name: true, role: true },
-    });
-    if (!record) {
-      res.status(401).json({ error: 'יש להתחבר כדי להשתמש בעוזר קביעת התורים.' });
-      return;
-    }
-    if (String(record.role).toUpperCase() === 'STAFF') {
-      res.status(403).json({ error: 'העוזר החכם אינו זמין לאנשי הצוות.' });
-      return;
-    }
+    const userId = Number(actor.id) || 0;
+    const record = userId
+      ? await prisma.user.findUnique({
+          where: { id: userId },
+          select: { name: true },
+        })
+      : null;
 
     try {
       if (readAttachedImage(req.body?.image)) {
@@ -802,7 +787,7 @@ export const askClientAiChat = async (req: Request, res: Response): Promise<void
       return;
     }
 
-    const systemInstruction = await buildClientChatSystemPrompt(userId, record.name || '');
+    const systemInstruction = await buildClientChatSystemPrompt(userId, record?.name || '');
     const request = {
       systemInstruction,
       contents: toConversationContents(chatBody.history, rawQuestion),
