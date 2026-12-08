@@ -2,9 +2,15 @@ import { Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { Prisma } from '@prisma/client';
 import prisma from '../Config/db';
-import { AiService } from '../Services/aiService';
+import {
+  AiService,
+  CLIENT_DAILY_LIMIT_MESSAGE,
+  CLIENT_DAILY_MESSAGE_LIMIT,
+  consumeClientDailyMessageMemory,
+  rememberClientDailyCount,
+} from '../Services/aiService';
 
-const AI_ALLOWED_ROLES = new Set(['BUSINESS_OWNER', 'SUPER_ADMIN', 'ADMIN']);
+const AI_FULL_ROLES = new Set(['BUSINESS_OWNER', 'SUPER_ADMIN', 'ADMIN']);
 
 const CATEGORY_LABELS: Record<string, string> = {
   HAIR_SALON: 'מספרה ועיצוב שיער',
@@ -67,10 +73,14 @@ const startOfToday = () => {
 const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 
-const requireAiUser = async (req: Request, res: Response): Promise<{ userId: number; role: string } | null> => {
+const requireAiUser = async (
+  req: Request,
+  res: Response,
+  options?: { allowClient?: boolean },
+): Promise<{ userId: number; role: string; clientMode: boolean } | null> => {
   const authUser = extractOptionalUser(req);
-  if (!authUser || !AI_ALLOWED_ROLES.has(authUser.role)) {
-    res.status(403).json({ error: 'העוזר החכם זמין לבעלי עסקים ולמנהלי המערכת בלבד.' });
+  if (!authUser) {
+    res.status(403).json({ error: 'יש להתחבר כדי להשתמש בעוזר החכם.' });
     return null;
   }
   const record = await prisma.user.findUnique({
@@ -78,12 +88,142 @@ const requireAiUser = async (req: Request, res: Response): Promise<{ userId: num
     select: { role: true },
   });
   const dbRole = String(record?.role || '');
-  if (!record || dbRole === 'CLIENT' || dbRole === 'STAFF') {
+  if (!record || dbRole === 'STAFF') {
+    res.status(403).json({ error: 'העוזר החכם אינו זמין לאנשי הצוות.' });
+    return null;
+  }
+  if (dbRole === 'CLIENT') {
+    if (!options?.allowClient) {
+      res.status(403).json({ error: 'היסטוריית השיחות זמינה לבעלי עסקים ולמנהלי המערכת בלבד.' });
+      return null;
+    }
+    return { userId: authUser.userId, role: 'CLIENT', clientMode: true };
+  }
+  if (!AI_FULL_ROLES.has(dbRole) && !AI_FULL_ROLES.has(authUser.role)) {
     res.status(403).json({ error: 'העוזר החכם זמין לבעלי עסקים ולמנהלי המערכת בלבד.' });
     return null;
   }
   const role = dbRole === 'BUSINESS_OWNER' || dbRole === 'SUPER_ADMIN' ? dbRole : authUser.role;
-  return { userId: authUser.userId, role };
+  return { userId: authUser.userId, role, clientMode: false };
+};
+
+const israelDayKey = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });
+
+let aiUsageReady: Promise<void> | null = null;
+
+const ensureAiUsageStore = async () => {
+  if (!aiUsageReady) {
+    aiUsageReady = prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "AiDailyUsage" (
+        "userId" INTEGER NOT NULL,
+        "dayKey" VARCHAR(10) NOT NULL,
+        "messageCount" INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY ("userId", "dayKey")
+      )
+    `).then(() => undefined).catch((error) => {
+      aiUsageReady = null;
+      throw error;
+    });
+  }
+  await aiUsageReady;
+};
+
+const reserveClientDailyMessage = async (
+  userId: number,
+): Promise<{ allowed: boolean; remaining: number }> => {
+  const dayKey = israelDayKey();
+  try {
+    await ensureAiUsageStore();
+    const rows = await prisma.$queryRaw<Array<{ messageCount: number }>>(Prisma.sql`
+      INSERT INTO "AiDailyUsage" ("userId", "dayKey", "messageCount")
+      VALUES (${userId}, ${dayKey}, 1)
+      ON CONFLICT ("userId", "dayKey")
+      DO UPDATE SET "messageCount" = "AiDailyUsage"."messageCount" + 1
+      WHERE "AiDailyUsage"."messageCount" < ${CLIENT_DAILY_MESSAGE_LIMIT}
+      RETURNING "messageCount"
+    `);
+    const used = Number(rows[0]?.messageCount);
+    if (!rows[0] || !Number.isFinite(used)) {
+      rememberClientDailyCount(userId, dayKey, CLIENT_DAILY_MESSAGE_LIMIT);
+      return { allowed: false, remaining: 0 };
+    }
+    rememberClientDailyCount(userId, dayKey, used);
+    return { allowed: true, remaining: Math.max(0, CLIENT_DAILY_MESSAGE_LIMIT - used) };
+  } catch (error) {
+    console.error('ai daily usage db fallback:', error);
+    const memory = consumeClientDailyMessageMemory(userId, dayKey);
+    return { allowed: memory.allowed, remaining: memory.remaining };
+  }
+};
+
+const buildClientBookingContext = async (userId: number, identity: string, today: Date) => {
+  const now = new Date();
+  const [appointments, businesses, favorites] = await Promise.all([
+    prisma.appointment.findMany({
+      where: {
+        clientId: userId,
+        isDeleted: false,
+        status: { in: ['CONFIRMED', 'PENDING'] },
+        date: { gte: today },
+      },
+      include: {
+        service: { select: { name: true, price: true, durationMinutes: true } },
+        business: { select: { name: true, address: true, category: true } },
+      },
+      orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
+      take: 12,
+    }),
+    prisma.business.findMany({
+      where: {
+        subscriptionStatus: { not: 'SUSPENDED' },
+        NOT: {
+          AND: [{ subscriptionStatus: 'TRIAL' }, { trialEndsAt: { lt: now } }],
+        },
+      },
+      select: {
+        name: true,
+        category: true,
+        address: true,
+        services: { select: { name: true, price: true, durationMinutes: true }, take: 6 },
+      },
+      orderBy: { name: 'asc' },
+      take: 30,
+    }),
+    prisma.favorite.findMany({
+      where: { userId },
+      select: { business: { select: { name: true, category: true, address: true } } },
+      take: 12,
+    }),
+  ]);
+
+  return `
+${identity}
+תפקיד העוזר: עוזר קביעת תורים וגילוי עסקים עבור הלקוח המחובר בלבד.
+עזור למצוא עסק ושירות, להבין מחיר ומשך טיפול, ולהסביר איך קובעים תור, מבטלים תור או נרשמים לרשימת המתנה במסכי SmartQueue.
+אל תקבע ואל תבטל תור בעצמך, ואל תמציא שעה פנויה. אם חסר מידע על זמינות — הפנה את הלקוח לבחירת העסק והשירות במערכת.
+מותר להשתמש רק בתורים של הלקוח הזה, במועדפים שלו וברשימת העסקים הציבורית למטה. אסור לחשוף טלפון, דוא"ל, הכנסות, לקוחות אחרים או תורים של מישהו אחר.
+${JSON.stringify({
+  upcomingAppointments: appointments.map((appointment) => ({
+    date: isoDate(appointment.date),
+    time: `${appointment.startTime}-${appointment.endTime}`,
+    status: appointment.status,
+    service: appointment.service?.name,
+    business: appointment.business?.name,
+    address: appointment.business?.address,
+  })),
+  favorites: favorites.map((item) => ({
+    name: item.business?.name,
+    category: CATEGORY_LABELS[item.business?.category || ''] || item.business?.category,
+    address: item.business?.address,
+  })),
+  businesses: businesses.map((business) => ({
+    name: business.name,
+    category: CATEGORY_LABELS[business.category] || business.category,
+    address: business.address,
+    services: business.services,
+  })),
+})}
+`.trim();
 };
 
 const readAttachedImage = (value: unknown): { mimeType: string; data: string } | null => {
@@ -103,7 +243,7 @@ const readAttachedImage = (value: unknown): { mimeType: string; data: string } |
 
 export const askAiAssistant = async (req: Request, res: Response): Promise<void> => {
   try {
-    const actor = await requireAiUser(req, res);
+    const actor = await requireAiUser(req, res, { allowClient: true });
     if (!actor) return;
     const role = actor.role;
     let image: { mimeType: string; data: string } | null = null;
@@ -111,6 +251,10 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       image = readAttachedImage(req.body?.image);
     } catch (imageError: any) {
       res.status(400).json({ error: imageError?.message || 'התמונה אינה תקינה.' });
+      return;
+    }
+    if (actor.clientMode && image) {
+      res.status(400).json({ error: 'עוזר קביעת התורים מקבל שאלות בטקסט בלבד, בלי תמונות.' });
       return;
     }
 
@@ -125,6 +269,21 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
     if (rawQuestion.length > 400) {
       res.status(400).json({ error: 'השאלה ארוכה מדי (עד 400 תווים).' });
       return;
+    }
+
+    let dailyRemaining: number | undefined;
+    if (actor.clientMode) {
+      const quota = await reserveClientDailyMessage(actor.userId);
+      dailyRemaining = quota.remaining;
+      if (!quota.allowed) {
+        res.status(200).json({
+          answer: CLIENT_DAILY_LIMIT_MESSAGE,
+          offerCopy: false,
+          limitReached: true,
+          dailyRemaining: 0,
+        });
+        return;
+      }
     }
 
     const userId = actor.userId;
@@ -289,6 +448,8 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
         defaultTrialDays: settings?.defaultTrialDays ?? 14,
       })}
       `.trim();
+    } else if (actor.clientMode && userId) {
+      scopedContext = await buildClientBookingContext(userId, identity, today);
     } else {
       res.status(403).json({ error: 'העוזר החכם זמין לבעלי עסקים ולמנהלי המערכת בלבד.' });
       return;
@@ -315,8 +476,10 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       systemInstruction,
       contents: conversationContents,
       question: rawQuestion,
-      image,
+      image: actor.clientMode ? null : image,
+      bookingAssistant: actor.clientMode,
     };
+    const quotaFields = actor.clientMode ? { dailyRemaining, limitReached: false } : {};
     const wantsStream = req.body?.stream === true || String(req.headers.accept || '').includes('text/event-stream');
 
     if (wantsStream) {
@@ -335,13 +498,14 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
         const result = await AiService.streamAssistantAnswer(request, (delta) => {
           if (delta) writeEvent({ delta });
         });
-        writeEvent({ done: true, answer: result.answer, offerCopy: result.offerCopy });
+        writeEvent({ done: true, answer: result.answer, offerCopy: result.offerCopy, ...quotaFields });
       } catch (streamError) {
         console.error('askAiAssistant stream error:', streamError);
         writeEvent({
           done: true,
           answer: 'לא הצלחתי לשלוף את נתוני החשבון כרגע. נסה לשאול שוב בעוד רגע.',
           offerCopy: false,
+          ...quotaFields,
         });
       }
       res.end();
@@ -353,6 +517,7 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
     res.json({
       answer: result.answer,
       offerCopy: result.offerCopy,
+      ...quotaFields,
     });
   } catch (err: any) {
     console.error('askAiAssistant error:', err);

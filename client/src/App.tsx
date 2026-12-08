@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import AppRouter from './router/appRouter';
 import { GlobalAlertModal } from './components/common/GlobalAlertModal';
 import { InstallPromptBanner } from './components/common/InstallPromptBanner';
+import { SmartQueueAssistant } from './components/common/SmartQueueAssistant';
 
 const App: React.FC = () => {
   useEffect(() => {
@@ -50,7 +51,7 @@ const App: React.FC = () => {
   return (
     <div className="min-h-screen bg-gray-50 text-right font-sans antialiased text-gray-900 flex flex-col" dir="rtl">
       <div className="flex-1 flex flex-col">
-        <AppRouter />
+        <AppRouter shellAssistant={false} />
       </div>
 
       <footer className="bg-white border-t border-slate-200/80 py-5 px-4 text-center text-xs text-slate-500">
@@ -76,6 +77,7 @@ const App: React.FC = () => {
 
       <GlobalAlertModal />
       <InstallPromptBanner />
+      <SmartQueueAssistant />
     </div>
   );
 };

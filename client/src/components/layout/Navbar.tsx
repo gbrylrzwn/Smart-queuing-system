@@ -4,7 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import axiosClient from '../../api/axiosClient';
 import { registerBiometricPasskey, getBiometricCapability, BiometricCapability } from '../../utils/passkeyHelper';
 import { SmartQueueLogo } from '../common/SmartQueueLogo';
-import { SmartQueueAssistant } from '../common/SmartQueueAssistant';
+import { openSmartQueueAssistant } from '../common/SmartQueueAssistant';
 import { isAppointmentNoticeExpired, NoticeSchedule } from '../../utils/notificationExpiry';
 import { showToast } from '../common/GlobalAlertModal';
 
@@ -46,7 +46,6 @@ const Navbar: React.FC = () => {
 
     const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
     const [isShareOpen, setIsShareOpen] = useState<boolean>(false);
-    const [isAiOpen, setIsAiOpen] = useState<boolean>(false);
     const [biometricCap, setBiometricCap] = useState<BiometricCapability>({
         supported: false,
         label: '',
@@ -577,6 +576,19 @@ const Navbar: React.FC = () => {
                                             </svg>
                                             <span>העסקים המועדפים שלי</span>
                                         </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setIsDrawerOpen(false);
+                                                openSmartQueueAssistant();
+                                            }}
+                                            className="w-full text-right px-4 py-3 text-sm font-bold text-blue-700 bg-blue-50/80 hover:bg-blue-100/80 rounded-xl transition-all flex items-center gap-3 cursor-pointer"
+                                        >
+                                            <svg className="w-4 h-4 text-blue-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                                                <path strokeLinecap="round" strokeLinejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+                                            </svg>
+                                            <span>עוזר קביעת תורים</span>
+                                        </button>
 
                                         <div className="flex flex-col gap-1">
                                             <button
@@ -781,7 +793,7 @@ const Navbar: React.FC = () => {
                                             type="button"
                                             onClick={() => {
                                                 setIsDrawerOpen(false);
-                                                setIsAiOpen(true);
+                                                openSmartQueueAssistant();
                                             }}
                                             className="w-full text-right px-4 py-3 text-sm font-black text-blue-700 bg-blue-50/80 hover:bg-blue-100/80 rounded-xl transition-all flex items-center gap-3 cursor-pointer"
                                         >
@@ -795,7 +807,7 @@ const Navbar: React.FC = () => {
                                     type="button"
                                     onClick={() => {
                                         setIsDrawerOpen(false);
-                                        setIsAiOpen(true);
+                                        openSmartQueueAssistant();
                                     }}
                                     className="w-full text-right px-4 py-3 text-sm font-bold text-blue-700 bg-blue-50/80 hover:bg-blue-100/80 rounded-xl transition-all flex items-center gap-3 group cursor-pointer"
                                 >
@@ -1016,7 +1028,6 @@ const Navbar: React.FC = () => {
                 </div>
             </div>
 
-            <SmartQueueAssistant isOpen={isAiOpen} onClose={() => setIsAiOpen(false)} />
         </>
     );
 };

@@ -38,8 +38,8 @@ type SpeechRec = {
 };
 
 interface SmartQueueAssistantProps {
-  isOpen: boolean;
-  onClose: () => void;
+  isOpen?: boolean;
+  onClose?: () => void;
 }
 
 const BUSINESS_OWNER_QUESTIONS = [
@@ -54,6 +54,15 @@ const ADMIN_QUESTIONS = [
   'אילו עסקים בתקופת ניסיון כרגע?',
   'הצג סיכום פעילות יומי בפלטפורמה',
 ];
+
+const CLIENT_QUESTIONS = [
+  'איך קובעים תור בעסק?',
+  'אילו עסקים ושירותים זמינים?',
+  'מה התורים הקרובים שלי?',
+  'איך מבטלים תור או נרשמים לרשימת המתנה?',
+];
+
+const CLIENT_DAILY_LIMIT_TEXT = 'הגעת למכסת 10 ההודעות היומית של עוזר קביעת התורים. אפשר להמשיך לשאול שוב מחר.';
 
 const storageKey = (userId: number) => `smartqueue-ai-conversations:${userId}`;
 
@@ -188,7 +197,53 @@ const compressImageFile = (file: File): Promise<AttachedImage> =>
 
 type ResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 
-const AI_SIZE_KEY = 'smartqueue-ai-window-size';
+const AI_SESSION_KEY = 'smartqueue-ai-session';
+const AI_OPEN_EVENT = 'smartqueue-ai-open';
+
+type AiSession = {
+  open: boolean;
+  minimized: boolean;
+  activeId: string;
+  width: number;
+  height: number;
+};
+
+const emptyAiSession = (): AiSession => ({
+  open: false,
+  minimized: false,
+  activeId: '',
+  width: 0,
+  height: 0,
+});
+
+const readAiSession = (): AiSession => {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(AI_SESSION_KEY) || '');
+    return {
+      open: Boolean(raw?.open),
+      minimized: Boolean(raw?.minimized),
+      activeId: String(raw?.activeId || ''),
+      width: Number(raw?.width) || 0,
+      height: Number(raw?.height) || 0,
+    };
+  } catch {
+    return emptyAiSession();
+  }
+};
+
+const writeAiSession = (patch: Partial<AiSession>) => {
+  try {
+    const next = { ...readAiSession(), ...patch };
+    sessionStorage.setItem(AI_SESSION_KEY, JSON.stringify(next));
+  } catch {
+    // מצב החלון נשאר בזיכרון הרכיב גם אם האחסון חסום
+  }
+};
+
+export function openSmartQueueAssistant() {
+  writeAiSession({ open: true, minimized: false });
+  window.dispatchEvent(new CustomEvent(AI_OPEN_EVENT));
+}
 
 const clampAiSize = (width: number, height: number) => {
   const viewportW = typeof window === 'undefined' ? 1280 : window.innerWidth;
@@ -201,22 +256,18 @@ const clampAiSize = (width: number, height: number) => {
   };
 };
 
-const readAiSize = () => {
-  try {
-    const raw = JSON.parse(localStorage.getItem(AI_SIZE_KEY) || '');
-    if (raw && Number(raw.width) > 0 && Number(raw.height) > 0) {
-      return clampAiSize(Number(raw.width), Number(raw.height));
-    }
-  } catch {
-    // גודל ברירת מחדל
+const readSavedAiSize = () => {
+  const session = readAiSession();
+  if (session.width >= 320 && session.height >= 280) {
+    return clampAiSize(session.width, session.height);
   }
-  return clampAiSize(760, 640);
+  return null;
 };
 
 const readAssistantStream = async (
   response: Response,
   onDelta: (delta: string) => void,
-): Promise<{ answer: string; offerCopy: boolean }> => {
+): Promise<{ answer: string; offerCopy: boolean; limitReached: boolean; dailyRemaining: number | null }> => {
   const reader = response.body?.getReader();
   if (!reader) throw new Error('no-body');
   const decoder = new TextDecoder();
@@ -224,6 +275,8 @@ const readAssistantStream = async (
   let accumulated = '';
   let offerCopy = false;
   let finalAnswer = '';
+  let limitReached = false;
+  let dailyRemaining: number | null = null;
   const consume = (block: string) => {
     const line = block.split('\n').find((item) => item.trim().startsWith('data:'));
     if (!line) return;
@@ -242,6 +295,8 @@ const readAssistantStream = async (
     if (event.done) {
       offerCopy = Boolean(event.offerCopy);
       if (typeof event.answer === 'string') finalAnswer = event.answer;
+      limitReached = Boolean(event.limitReached);
+      if (typeof event.dailyRemaining === 'number') dailyRemaining = event.dailyRemaining;
     }
   };
   while (true) {
@@ -253,25 +308,37 @@ const readAssistantStream = async (
     for (const chunk of chunks) consume(chunk);
   }
   if (buffer.trim()) consume(buffer);
-  return { answer: finalAnswer || accumulated || 'לא התקבלה תשובה כרגע.', offerCopy };
+  return {
+    answer: finalAnswer || accumulated || 'לא התקבלה תשובה כרגע.',
+    offerCopy,
+    limitReached,
+    dailyRemaining,
+  };
 };
 
-export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen, onClose }) => {
-  const { user } = useAuth();
+export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClose }) => {
+  const { user, loading: authLoading } = useAuth();
   const role = String(user?.role || '');
-  const canUseAssistant = role === 'BUSINESS_OWNER' || role === 'SUPER_ADMIN' || role === 'ADMIN';
+  const isClient = role === 'CLIENT';
   const isAdmin = role === 'SUPER_ADMIN' || role === 'ADMIN';
+  const fullMode = role === 'BUSINESS_OWNER' || isAdmin;
+  const canUseAssistant = fullMode || isClient;
 
-  const quickQuestions = isAdmin ? ADMIN_QUESTIONS : BUSINESS_OWNER_QUESTIONS;
-  const welcomeMessage = isAdmin
-    ? 'שלום מנהל המערכת! אפשר לשאול אותי על נתוני הפלטפורמה, עסקים רשומים, מנויים ותפעול המערכת.'
-    : 'שלום! אני היועץ העסקי החכם שלך. אפשר לבקש ממני לנסח הודעות שיווק בוואטסאפ, לנתח את היומן וההכנסות שלך או לקבל רעיונות להגדלת התפוסה.';
+  const quickQuestions = isClient ? CLIENT_QUESTIONS : isAdmin ? ADMIN_QUESTIONS : BUSINESS_OWNER_QUESTIONS;
+  const welcomeMessage = isClient
+    ? 'שלום! אני עוזר קביעת התורים. אפשר לשאול אותי על עסקים, שירותים, תורים קרובים, ביטול תור ורשימת המתנה.'
+    : isAdmin
+      ? 'שלום מנהל המערכת! אפשר לשאול אותי על נתוני הפלטפורמה, עסקים רשומים, מנויים ותפעול המערכת.'
+      : 'שלום! אני היועץ העסקי החכם שלך. אפשר לבקש ממני לנסח הודעות שיווק בוואטסאפ, לנתח את היומן וההכנסות שלך או לקבל רעיונות להגדלת התפוסה.';
 
+  const [isOpen, setIsOpen] = useState<boolean>(() => readAiSession().open);
   const [question, setQuestion] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
-  const [minimized, setMinimized] = useState<boolean>(false);
+  const [minimized, setMinimized] = useState<boolean>(() => readAiSession().minimized);
   const [expanded, setExpanded] = useState<boolean>(true);
-  const [windowSize, setWindowSize] = useState(readAiSize);
+  const [windowSize, setWindowSize] = useState(() => readSavedAiSize() || clampAiSize(760, 640));
+  const [dailyLimitReached, setDailyLimitReached] = useState(false);
+  const [dailyRemaining, setDailyRemaining] = useState<number | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([{ sender: 'ASSISTANT', text: welcomeMessage }]);
   const [threads, setThreads] = useState<SavedThread[]>([]);
   const [activeKey, setActiveKey] = useState('');
@@ -291,6 +358,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
   const dirtyRef = useRef(false);
   const streamingRef = useRef(false);
   const windowSizeRef = useRef(windowSize);
+  const sizeAppliedForUser = useRef<number | null>(null);
 
   useEffect(() => {
     threadsRef.current = threads;
@@ -302,8 +370,35 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
 
   useEffect(() => {
     windowSizeRef.current = windowSize;
-    localStorage.setItem(AI_SIZE_KEY, JSON.stringify(windowSize));
-  }, [windowSize]);
+    if (!user?.id || sizeAppliedForUser.current !== user.id) return;
+    writeAiSession({ width: windowSize.width, height: windowSize.height });
+  }, [windowSize, user?.id]);
+
+  useEffect(() => {
+    writeAiSession({ open: isOpen, minimized });
+  }, [isOpen, minimized]);
+
+  useEffect(() => {
+    if (!activeKey) return;
+    const thread = threads.find((item) => item.localKey === activeKey);
+    writeAiSession({ activeId: thread?.id ? String(thread.id) : activeKey });
+  }, [activeKey, threads]);
+
+  useEffect(() => {
+    const onOpen = () => {
+      setIsOpen(true);
+      setMinimized(false);
+    };
+    window.addEventListener(AI_OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(AI_OPEN_EVENT, onOpen);
+  }, []);
+
+  useEffect(() => {
+    if (!user?.id || !canUseAssistant || sizeAppliedForUser.current === user.id) return;
+    sizeAppliedForUser.current = user.id;
+    const saved = readSavedAiSize();
+    setWindowSize(saved || clampAiSize(isClient ? 400 : 760, isClient ? 560 : 640));
+  }, [user?.id, canUseAssistant, isClient]);
 
   useEffect(() => {
     const onResize = () => setWindowSize((current) => clampAiSize(current.width, current.height));
@@ -313,13 +408,32 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
 
   useEffect(() => {
     setHistoryReady(false);
+    setDailyLimitReached(false);
+    setDailyRemaining(null);
+    setThreads([]);
+    setActiveKey('');
+    setMessages([{ sender: 'ASSISTANT', text: welcomeMessage }]);
+    setAttachedImage(null);
     dirtyRef.current = false;
-  }, [user?.id]);
+  }, [user?.id, welcomeMessage]);
 
   useEffect(() => {
     if (!canUseAssistant || !user?.id || !isOpen || historyReady) return;
     let cancelled = false;
     const welcome = welcomeMessage;
+    const sessionActiveId = readAiSession().activeId;
+    if (!fullMode) {
+      remoteRef.current = false;
+      const kept = threadsRef.current.find((thread) => thread.localKey === activeKeyRef.current);
+      if (!kept || !kept.messages.some((message) => message.sender === 'USER')) {
+        const draft = kept?.messages.length ? kept : makeDraft(welcome);
+        setThreads([draft]);
+        setActiveKey(draft.localKey);
+        setMessages(draft.messages.length ? draft.messages : [{ sender: 'ASSISTANT', text: welcome }]);
+      }
+      setHistoryReady(true);
+      return;
+    }
     const applyLoaded = (loaded: SavedThread[]) => {
       if (dirtyRef.current) return;
       if (loaded.length === 0) {
@@ -329,9 +443,13 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
         setMessages(draft.messages);
         return;
       }
+      const match = sessionActiveId
+        ? loaded.find((thread) => String(thread.id || '') === sessionActiveId || thread.localKey === sessionActiveId)
+        : undefined;
+      const chosen = match || loaded[0];
       setThreads(loaded);
-      setActiveKey(loaded[0].localKey);
-      setMessages(loaded[0].messages.length ? loaded[0].messages : [{ sender: 'ASSISTANT', text: welcome }]);
+      setActiveKey(chosen.localKey);
+      setMessages(chosen.messages.length ? chosen.messages : [{ sender: 'ASSISTANT', text: welcome }]);
     };
 
     (async () => {
@@ -352,12 +470,12 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
     return () => {
       cancelled = true;
     };
-  }, [canUseAssistant, user?.id, isOpen, historyReady, welcomeMessage]);
+  }, [canUseAssistant, fullMode, user?.id, isOpen, historyReady, welcomeMessage]);
 
   useEffect(() => {
-    if (!user?.id || !historyReady) return;
+    if (!user?.id || !historyReady || !fullMode) return;
     writeLocalThreads(user.id, threads);
-  }, [threads, user?.id, historyReady]);
+  }, [threads, user?.id, historyReady, fullMode]);
 
   useEffect(() => {
     if (!minimized && isOpen) {
@@ -370,7 +488,12 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
     recognitionRef.current?.stop();
   }, []);
 
-  if (!canUseAssistant || !isOpen) return null;
+  const closeAssistant = () => {
+    setIsOpen(false);
+    onClose?.();
+  };
+
+  if (authLoading || !canUseAssistant || !isOpen) return null;
 
   const stopSpeaking = () => {
     window.speechSynthesis?.cancel();
@@ -486,10 +609,22 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
     if (saved.localKey !== previousKey) setActiveKey(saved.localKey);
   };
 
+  const applyQuota = (limitReached: boolean, remaining: number | null) => {
+    if (typeof remaining === 'number') {
+      setDailyRemaining(remaining);
+      if (remaining <= 0) setDailyLimitReached(true);
+    }
+    if (limitReached) setDailyLimitReached(true);
+  };
+
   const sendQuestion = async (textToAsk: string, imageFile?: AttachedImage | null) => {
     const clean = textToAsk.trim();
-    const attachment = imageFile || null;
+    const attachment = fullMode ? imageFile || null : null;
     if ((!clean && !attachment) || loading) return;
+    if (isClient && dailyLimitReached) {
+      showToast(CLIENT_DAILY_LIMIT_TEXT);
+      return;
+    }
 
     const display = clean || 'מה מופיע בתמונה?';
     const historyText = attachment ? `${display}\n[תמונה מצורפת]` : display;
@@ -539,14 +674,24 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
       });
       const contentType = response.headers.get('content-type') || '';
       if (response.status === 403) {
+        let serverError = '';
+        try {
+          const denied = await response.json();
+          serverError = String(denied?.error || '');
+        } catch {
+          serverError = '';
+        }
         assistantMessage = {
           sender: 'ASSISTANT',
-          text: 'העוזר החכם זמין לבעלי עסקים ולמנהלי המערכת בלבד.',
+          text: serverError || (isClient
+            ? 'עוזר קביעת התורים זמין ללקוחות מחוברים בלבד.'
+            : 'העוזר החכם זמין לבעלי עסקים ולמנהלי המערכת בלבד.'),
         };
       } else if (!response.ok) {
         throw new Error('stream-http');
       } else if (contentType.includes('text/event-stream') && response.body) {
         const result = await readAssistantStream(response, appendDelta);
+        applyQuota(result.limitReached, result.dailyRemaining);
         assistantMessage = {
           sender: 'ASSISTANT',
           text: result.answer || 'לא התקבלה תשובה כרגע.',
@@ -554,6 +699,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
         };
       } else {
         const data = await response.json();
+        applyQuota(Boolean(data?.limitReached), typeof data?.dailyRemaining === 'number' ? data.dailyRemaining : null);
         assistantMessage = {
           sender: 'ASSISTANT',
           text: data?.answer || 'לא התקבלה תשובה כרגע.',
@@ -568,16 +714,20 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
           history: payload.history,
           currentPath: payload.currentPath,
         });
+        applyQuota(Boolean(res.data?.limitReached), typeof res.data?.dailyRemaining === 'number' ? res.data.dailyRemaining : null);
         assistantMessage = {
           sender: 'ASSISTANT',
           text: res.data?.answer || 'לא התקבלה תשובה כרגע.',
           offerCopy: Boolean(res.data?.offerCopy),
         };
       } catch (fallbackErr: any) {
+        const deniedText = String(fallbackErr?.response?.data?.error || '');
         if (fallbackErr?.response?.status === 403 || err?.response?.status === 403) {
           assistantMessage = {
             sender: 'ASSISTANT',
-            text: 'העוזר החכם זמין לבעלי עסקים ולמנהלי המערכת בלבד.',
+            text: deniedText || (isClient
+              ? 'עוזר קביעת התורים זמין ללקוחות מחוברים בלבד.'
+              : 'העוזר החכם זמין לבעלי עסקים ולמנהלי המערכת בלבד.'),
           };
         }
       }
@@ -596,6 +746,10 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
       updatedAt: new Date().toISOString(),
       messages: nextMessages.map((message) => ({ sender: message.sender, text: message.text, offerCopy: message.offerCopy })),
     };
+    if (!fullMode) {
+      storeThread(current.localKey, updated, nextMessages);
+      return;
+    }
     try {
       const saved = await persistThread(updated);
       storeThread(current.localKey, { ...saved, messages: nextMessages }, nextMessages);
@@ -783,29 +937,33 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
               </svg>
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-black truncate">{isAdmin ? 'עוזר מנהל המערכת' : 'היועץ העסקי החכם'}</p>
-              <p className="text-[10px] text-blue-100">מחובר לנתונים של התפקיד שלך בלבד</p>
+              <p className="text-xs font-black truncate">{isClient ? 'עוזר קביעת תורים' : isAdmin ? 'עוזר מנהל המערכת' : 'היועץ העסקי החכם'}</p>
+              <p className="text-[10px] text-blue-100">{isClient ? 'קביעת תורים וגילוי עסקים' : 'מחובר לנתונים של התפקיד שלך בלבד'}</p>
             </div>
           </div>
           <div className="flex items-center gap-1 shrink-0">
             {!minimized && (
               <>
-                <button
-                  type="button"
-                  title="שיחות שמורות"
-                  onClick={() => setDrawerOpen((prev) => !prev)}
-                  className="px-2 h-6 rounded-md bg-white/10 hover:bg-white/20 text-white text-[10px] font-bold cursor-pointer"
-                >
-                  שיחות
-                </button>
-                <button
-                  type="button"
-                  title="שיחה חדשה"
-                  onClick={startNewChat}
-                  className="px-2 h-6 rounded-md bg-white/10 hover:bg-white/20 text-white text-[10px] font-bold cursor-pointer"
-                >
-                  שיחה חדשה +
-                </button>
+                {fullMode && (
+                  <>
+                    <button
+                      type="button"
+                      title="שיחות שמורות"
+                      onClick={() => setDrawerOpen((prev) => !prev)}
+                      className="px-2 h-6 rounded-md bg-white/10 hover:bg-white/20 text-white text-[10px] font-bold cursor-pointer"
+                    >
+                      שיחות
+                    </button>
+                    <button
+                      type="button"
+                      title="שיחה חדשה"
+                      onClick={startNewChat}
+                      className="px-2 h-6 rounded-md bg-white/10 hover:bg-white/20 text-white text-[10px] font-bold cursor-pointer"
+                    >
+                      שיחה חדשה +
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   title="נקה שיחה"
@@ -814,18 +972,20 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
                 >
                   נקה
                 </button>
-                <button
-                  type="button"
-                  title={expanded ? 'הקטן חלונית' : 'הגדל חלונית'}
-                  onClick={() => {
-                    const nextExpanded = !expanded;
-                    setExpanded(nextExpanded);
-                    setWindowSize(clampAiSize(nextExpanded ? 860 : 560, nextExpanded ? 720 : 480));
-                  }}
-                  className="w-6 h-6 rounded-md bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center justify-center cursor-pointer"
-                >
-                  {expanded ? '⤡' : '⤢'}
-                </button>
+                {fullMode && (
+                  <button
+                    type="button"
+                    title={expanded ? 'הקטן חלונית' : 'הגדל חלונית'}
+                    onClick={() => {
+                      const nextExpanded = !expanded;
+                      setExpanded(nextExpanded);
+                      setWindowSize(clampAiSize(nextExpanded ? 860 : 560, nextExpanded ? 720 : 480));
+                    }}
+                    className="w-6 h-6 rounded-md bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center justify-center cursor-pointer"
+                  >
+                    {expanded ? '⤡' : '⤢'}
+                  </button>
+                )}
               </>
             )}
             <button
@@ -839,7 +999,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
             <button
               type="button"
               title="סגור"
-              onClick={onClose}
+              onClick={closeAssistant}
               className="w-6 h-6 rounded-md bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center justify-center cursor-pointer"
             >
               ✕
@@ -854,7 +1014,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
                 <div key={`${activeKey}-${idx}`} className={`flex ${msg.sender === 'USER' ? 'justify-start' : 'justify-end'}`}>
                   <div
                     className={`max-w-[88%] px-3 py-2 rounded-2xl leading-relaxed whitespace-pre-line ${
-                      expanded ? 'text-sm' : 'text-xs'
+                      fullMode && expanded ? 'text-sm' : 'text-xs'
                     } ${
                       msg.sender === 'USER'
                         ? 'bg-blue-600 text-white font-semibold rounded-tr-sm'
@@ -902,7 +1062,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
               )}
               <div ref={bottomRef} />
 
-              {drawerOpen && (
+              {fullMode && drawerOpen && (
                 <div className="absolute inset-0 z-10 bg-white flex flex-col">
                   <div className="px-3 py-2 border-b border-slate-100 flex items-center justify-between gap-2">
                     <p className="text-sm font-black text-slate-900">שיחות שמורות</p>
@@ -968,7 +1128,8 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
                   key={qText}
                   type="button"
                   onClick={() => sendQuestion(qText)}
-                  className="px-2.5 py-1 bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 rounded-full text-[10px] font-bold whitespace-nowrap transition-colors cursor-pointer"
+                  disabled={isClient && dailyLimitReached}
+                  className="px-2.5 py-1 bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 rounded-full text-[10px] font-bold whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50"
                 >
                   {qText}
                 </button>
@@ -982,7 +1143,12 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
               }}
               className="p-2 bg-white border-t border-slate-100 space-y-1.5"
             >
-              {attachedImage && (
+              {isClient && dailyRemaining !== null && (
+                <p className="px-1 text-[10px] font-bold text-slate-500">
+                  {dailyRemaining > 0 ? `נותרו ${dailyRemaining} הודעות להיום` : 'המכסה היומית נוצלה. אפשר להמשיך מחר.'}
+                </p>
+              )}
+              {fullMode && attachedImage && (
                 <div className="flex items-center gap-2 px-1">
                   <img src={attachedImage.preview} alt="תצוגה מקדימה" className="h-10 w-10 rounded-lg object-cover border border-slate-200" />
                   <span className="text-[10px] font-bold text-slate-500">תמונה כווצה ומוכנה לשליחה</span>
@@ -990,24 +1156,28 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
                 </div>
               )}
               <div className="flex items-center gap-1.5">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/gif"
-                  className="hidden"
-                  onChange={(event) => {
-                    onPickImage(event.target.files?.[0]);
-                    event.target.value = '';
-                  }}
-                />
-                <button
-                  type="button"
-                  title="צרף תמונה"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-black cursor-pointer"
-                >
-                  🖼️
-                </button>
+                {fullMode && (
+                  <>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      className="hidden"
+                      onChange={(event) => {
+                        onPickImage(event.target.files?.[0]);
+                        event.target.value = '';
+                      }}
+                    />
+                    <button
+                      type="button"
+                      title="צרף תמונה"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-black cursor-pointer"
+                    >
+                      🖼️
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   title={listening ? 'עצור הכתבה' : 'הכתבה קולית'}
@@ -1021,12 +1191,12 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
                   maxLength={350}
                   value={question}
                   onChange={(e) => setQuestion(e.target.value)}
-                  placeholder={isAdmin ? 'שאלה, הכתבה או תמונה למנהל המערכת...' : 'בקש ניסוח הודעה, ניתוח יומן או עזרה...'}
+                  placeholder={isClient ? 'שאלה על עסק, שירות או קביעת תור...' : isAdmin ? 'שאלה, הכתבה או תמונה למנהל המערכת...' : 'בקש ניסוח הודעה, ניתוח יומן או עזרה...'}
                   className="flex-1 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-blue-500"
                 />
                 <button
                   type="submit"
-                  disabled={(!question.trim() && !attachedImage) || loading}
+                  disabled={(!question.trim() && !(fullMode && attachedImage)) || loading || (isClient && dailyLimitReached)}
                   className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-xs font-black rounded-xl transition-colors cursor-pointer"
                 >
                   שלח

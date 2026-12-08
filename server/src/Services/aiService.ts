@@ -8,7 +8,49 @@ type AssistantRequest = {
   contents: ChatTurn[];
   question: string;
   image?: AssistantImage | null;
+  /** לקוח מחובר: עוזר קביעת תורים בלבד, בלי תמונה גם אם נשלחה בבקשה. */
+  bookingAssistant?: boolean;
 };
+
+export const CLIENT_DAILY_MESSAGE_LIMIT = 10;
+
+export const CLIENT_DAILY_LIMIT_MESSAGE =
+  'הגעת למכסת 10 ההודעות היומית של עוזר קביעת התורים. אפשר להמשיך לשאול שוב מחר.';
+
+const clientDailyUsage = new Map<string, number>();
+
+const clientUsageKey = (userId: number, dayKey: string) => `${userId}:${dayKey}`;
+
+const pruneClientDailyUsage = (dayKey: string) => {
+  const suffix = `:${dayKey}`;
+  for (const key of clientDailyUsage.keys()) {
+    if (!key.endsWith(suffix)) clientDailyUsage.delete(key);
+  }
+};
+
+export const rememberClientDailyCount = (userId: number, dayKey: string, count: number) => {
+  pruneClientDailyUsage(dayKey);
+  clientDailyUsage.set(clientUsageKey(userId, dayKey), Math.max(0, Math.round(count)));
+};
+
+/** גיבוי בזיכרון כששמירת המונה בבסיס הנתונים אינה זמינה. */
+export const consumeClientDailyMessageMemory = (
+  userId: number,
+  dayKey: string,
+): { allowed: boolean; used: number; remaining: number } => {
+  pruneClientDailyUsage(dayKey);
+  const key = clientUsageKey(userId, dayKey);
+  const used = clientDailyUsage.get(key) || 0;
+  if (used >= CLIENT_DAILY_MESSAGE_LIMIT) {
+    return { allowed: false, used, remaining: 0 };
+  }
+  const next = used + 1;
+  clientDailyUsage.set(key, next);
+  return { allowed: true, used: next, remaining: CLIENT_DAILY_MESSAGE_LIMIT - next };
+};
+
+const assistantImage = (input: AssistantRequest): AssistantImage | null =>
+  input.bookingAssistant ? null : input.image || null;
 
 type GeminiFailure = {
   ok: false;
@@ -554,7 +596,7 @@ export class AiService {
     const result = await generateWithGemini(
       apiKeys,
       input.systemInstruction,
-      buildContents(input.contents, input.question, input.image)
+      buildContents(input.contents, input.question, assistantImage(input))
     );
     if (result.ok) {
       return { answer: cleanupAnswer(result.text), offerCopy };
@@ -576,7 +618,7 @@ export class AiService {
   ): Promise<{ answer: string; offerCopy: boolean }> {
     const offerCopy = wantsCopy(input.question);
     const apiKeys = readGeminiApiKeys();
-    const contents = buildContents(input.contents, input.question, input.image);
+    const contents = buildContents(input.contents, input.question, assistantImage(input));
 
     if (apiKeys.length === 0) {
       console.error('[Gemini] GEMINI_API_KEY is missing on the server. status=0 reason=API key not configured');

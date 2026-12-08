@@ -21,6 +21,7 @@ import AdminBilling from '../pages/AdminBilling';
 import HealthDeclarationPage from '../pages/HealthDeclarationPage';
 
 import ProtectedRoute from '../components/auth/ProtectedRoute';
+import { SmartQueueAssistant } from '../components/common/SmartQueueAssistant';
 
 import BusinessInvoices from '../pages/BusinessInvoices';
 import PrivacyPolicy from '../pages/PrivacyPolicy';
@@ -84,7 +85,7 @@ const LaunchFreezeBanner: React.FC = () => (
   </div>
 );
 
-const AppRouter: React.FC = () => {
+const AppRouter: React.FC<{ shellAssistant?: boolean }> = ({ shellAssistant = true }) => {
   const { user } = useAuth();
   const [maintenanceMode, setMaintenanceMode] = useState<boolean>(false);
   const [launchFreezeMode, setLaunchFreezeMode] = useState<boolean>(false);
@@ -101,10 +102,7 @@ const AppRouter: React.FC = () => {
 
   const currentPath = window.location.pathname;
 
-  // 1. הקפאת תחזוקה מלאה — חוסמת את כולם מלבד מנהל המערכת ומסך ההתחברות
-  if (maintenanceMode && user?.role !== 'SUPER_ADMIN' && currentPath !== '/login') {
-    return <MaintenanceBanner />;
-  }
+  const showMaintenance = maintenanceMode && user?.role !== 'SUPER_ADMIN' && currentPath !== '/login';
 
   // 2. הקפאת השקה — מאפשרת לבעלי עסקים להירשם ולהתחבר, אך מקפיאה כניסת לקוחות קצה
   const isAllowedDuringLaunch =
@@ -120,11 +118,15 @@ const AppRouter: React.FC = () => {
     currentPath.startsWith('/kiosk') ||
     currentPath === '/display-login';
 
-  if (launchFreezeMode && !isAllowedDuringLaunch) {
-    return <LaunchFreezeBanner />;
-  }
+  const showLaunchFreeze = !showMaintenance && launchFreezeMode && !isAllowedDuringLaunch;
 
   return (
+    <>
+    {showMaintenance ? (
+      <MaintenanceBanner />
+    ) : showLaunchFreeze ? (
+      <LaunchFreezeBanner />
+    ) : (
     <BrowserRouter>
       <Routes>
         <Route path="/" element={<Home />} />
@@ -178,6 +180,9 @@ const AppRouter: React.FC = () => {
         <Route path="*" element={<Home />} />
       </Routes>
     </BrowserRouter>
+    )}
+    {shellAssistant ? <SmartQueueAssistant /> : null}
+    </>
   );
 };
 
