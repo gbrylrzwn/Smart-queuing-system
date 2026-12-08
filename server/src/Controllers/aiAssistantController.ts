@@ -76,7 +76,6 @@ const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const requireAiUser = async (
   req: Request,
   res: Response,
-  options?: { allowClient?: boolean },
 ): Promise<{ userId: number; role: string; clientMode: boolean } | null> => {
   const authUser = extractOptionalUser(req);
   if (!authUser) {
@@ -93,12 +92,8 @@ const requireAiUser = async (
     res.status(403).json({ error: 'העוזר החכם אינו זמין לאנשי הצוות.' });
     return null;
   }
-  const clientAccount = dbRole === 'CLIENT' || (options?.allowClient === true && tokenRole === 'CLIENT' && !AI_FULL_ROLES.has(dbRole));
+  const clientAccount = dbRole === 'CLIENT' || (tokenRole === 'CLIENT' && !AI_FULL_ROLES.has(dbRole));
   if (clientAccount) {
-    if (!options?.allowClient) {
-      res.status(403).json({ error: 'היסטוריית השיחות זמינה לבעלי עסקים ולמנהלי המערכת בלבד.' });
-      return null;
-    }
     return { userId: authUser.userId, role: 'CLIENT', clientMode: true };
   }
   if (!AI_FULL_ROLES.has(dbRole) && !AI_FULL_ROLES.has(tokenRole)) {
@@ -323,7 +318,7 @@ const readAttachedImage = (value: unknown): { mimeType: string; data: string } |
 
 export const askAiAssistant = async (req: Request, res: Response): Promise<void> => {
   try {
-    const actor = await requireAiUser(req, res, { allowClient: true });
+    const actor = await requireAiUser(req, res);
     if (!actor) return;
     const role = actor.role;
     let image: { mimeType: string; data: string } | null = null;

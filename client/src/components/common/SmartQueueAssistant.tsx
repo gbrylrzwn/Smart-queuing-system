@@ -834,8 +834,6 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
       sender: 'ASSISTANT',
       text: 'לא הצלחתי להתחבר כרגע. נסה לשאול שוב בעוד רגע.',
     };
-    let historyDenied = false;
-    const connectionError = 'לא הצלחתי להתחבר כרגע. נסה לשאול שוב בעוד רגע.';
     try {
       const token = localStorage.getItem('token');
       const base = String(axiosClient.defaults.baseURL || '').replace(/\/$/, '');
@@ -860,7 +858,6 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
           serverError = '';
         }
         if (isClient && isConversationHistoryDenial(403, serverError)) {
-          historyDenied = true;
           throw new Error('history-denied');
         }
         if (isClient && deniedAnswer) {
@@ -911,7 +908,6 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
         const deniedStatus = Number(fallbackErr?.response?.status || err?.response?.status || 0);
         const fallbackAnswer = String(fallbackErr?.response?.data?.answer || '');
         if (isClient && isConversationHistoryDenial(deniedStatus, deniedText)) {
-          historyDenied = true;
           if (fallbackAnswer) assistantMessage = { sender: 'ASSISTANT', text: fallbackAnswer };
         } else if (deniedStatus === 403) {
           assistantMessage = {
@@ -927,12 +923,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
       setLoading(false);
     }
 
-    if (isClient && historyDenied && assistantMessage.text === connectionError) {
-      assistantMessage = { sender: 'ASSISTANT', text: '' };
-    }
-    const nextMessages = [...updatedHistory, assistantMessage].filter((message, index, list) =>
-      !(isClient && historyDenied && index === list.length - 1 && message.sender === 'ASSISTANT' && !message.text)
-    );
+    const nextMessages = [...updatedHistory, assistantMessage];
     setMessages(nextMessages);
     const current = threadsRef.current.find((thread) => thread.localKey === activeKeyRef.current) || makeDraft(welcomeMessage);
     const updated: SavedThread = {
