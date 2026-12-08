@@ -4,6 +4,7 @@ import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
 import { showConfirm, showToast } from '../components/common/GlobalAlertModal';
+import InfrastructureQuickLinks from '../components/admin/InfrastructureQuickLinks';
 import HebrewDatePicker from '../components/common/HebrewDatePicker';
 import { formatHebrewFullDate } from '../utils/hebrewCalendar';
 
@@ -760,6 +761,20 @@ const AdminDashboard: React.FC = () => {
                             >
                                 💳 גבייה ותשלומים
                             </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const node = document.getElementById('infrastructure-links');
+                                    if (node) {
+                                        node.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                        return;
+                                    }
+                                    navigate('/admin/billing#infrastructure-links');
+                                }}
+                                className="px-4 py-2.5 bg-slate-800 hover:bg-slate-900 text-white text-xs font-black rounded-xl transition-all cursor-pointer"
+                            >
+                                קישורים מהירים לתשתיות
+                            </button>
 
                             <button
                                 type="button"
@@ -770,6 +785,7 @@ const AdminDashboard: React.FC = () => {
                             </button>
                         </div>
                     </div>
+                    <InfrastructureQuickLinks />
                     {activeTab === 'BUSINESSES' && (
                     <>
                     <div className={`p-4 sm:px-6 rounded-2xl border shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-w-0 ${maintenanceMode ? 'bg-red-50 border-red-200' : 'bg-white border-gray-100'}`}>

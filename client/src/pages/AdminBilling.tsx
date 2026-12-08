@@ -4,6 +4,7 @@ import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
 import { showToast } from '../components/common/GlobalAlertModal';
+import InfrastructureQuickLinks, { TWILIO_BILLING_URL } from '../components/admin/InfrastructureQuickLinks';
 import { bankAccountError, bankBranchError, mobilePhoneError } from '../utils/validation';
 
 const DETAIL_FIELDS: { key: string; label: string }[] = [
@@ -358,14 +359,24 @@ const AdminBilling: React.FC = () => {
                 <h2 className="text-base font-black text-gray-900">יתרת ספק SMS חיצוני</h2>
                 <p className="text-xs text-gray-500 mt-1">יתרה חיה מחשבון Twilio ומספר הודעות יוצאות משוער שנותרו לפלטפורמה.</p>
               </div>
-              <button
-                type="button"
-                onClick={refreshSmsBalance}
-                disabled={smsBalanceLoading}
-                className="h-10 px-4 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs font-black rounded-xl cursor-pointer shrink-0"
-              >
-                {smsBalanceLoading ? 'מרענן...' : 'רענן יתרת ספק SMS'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <a
+                  href={TWILIO_BILLING_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-10 px-4 inline-flex items-center bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl"
+                >
+                  טען יתרה באתר ספק SMS (Twilio)
+                </a>
+                <button
+                  type="button"
+                  onClick={refreshSmsBalance}
+                  disabled={smsBalanceLoading}
+                  className="h-10 px-4 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs font-black rounded-xl cursor-pointer shrink-0"
+                >
+                  {smsBalanceLoading ? 'מרענן...' : 'רענן יתרת ספק SMS'}
+                </button>
+              </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
               <div className="rounded-2xl bg-slate-50 border border-slate-100 p-4">
@@ -392,6 +403,7 @@ const AdminBilling: React.FC = () => {
               <p className="text-xs font-bold text-red-600 mt-3">{smsBalance.error}</p>
             )}
           </section>
+          <InfrastructureQuickLinks />
           <form onSubmit={handleSaveReceiving} className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs space-y-4">
             <div>
               <h2 className="text-base font-black text-gray-900">פרטי קבלת תשלום</h2>
