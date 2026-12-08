@@ -311,12 +311,44 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       });
     }
 
-    const result = await AiService.generateAssistantAnswer({
+    const request = {
       systemInstruction,
       contents: conversationContents,
       question: rawQuestion,
       image,
-    });
+    };
+    const wantsStream = req.body?.stream === true || String(req.headers.accept || '').includes('text/event-stream');
+
+    if (wantsStream) {
+      res.status(200);
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      if (typeof res.flushHeaders === 'function') res.flushHeaders();
+      const writeEvent = (payload: Record<string, unknown>) => {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+        const flushable = res as Response & { flush?: () => void };
+        if (typeof flushable.flush === 'function') flushable.flush();
+      };
+      try {
+        const result = await AiService.streamAssistantAnswer(request, (delta) => {
+          if (delta) writeEvent({ delta });
+        });
+        writeEvent({ done: true, answer: result.answer, offerCopy: result.offerCopy });
+      } catch (streamError) {
+        console.error('askAiAssistant stream error:', streamError);
+        writeEvent({
+          done: true,
+          answer: 'לא הצלחתי לשלוף את נתוני החשבון כרגע. נסה לשאול שוב בעוד רגע.',
+          offerCopy: false,
+        });
+      }
+      res.end();
+      return;
+    }
+
+    const result = await AiService.generateAssistantAnswer(request);
 
     res.json({
       answer: result.answer,
@@ -324,6 +356,10 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
     });
   } catch (err: any) {
     console.error('askAiAssistant error:', err);
+    if (res.headersSent) {
+      res.end();
+      return;
+    }
     res.json({
       answer: 'לא הצלחתי לשלוף את נתוני החשבון כרגע. נסה לשאול שוב בעוד רגע.',
       offerCopy: false,

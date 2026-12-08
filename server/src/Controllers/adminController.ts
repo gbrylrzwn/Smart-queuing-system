@@ -1249,4 +1249,23 @@ export class AdminController {
     }
   }
 
+  /**
+   * עדכון ידני של מאגר הודעות ה-SMS שנרכש לפלטפורמה.
+   * PUT /api/admin/sms-manual-pool
+   */
+  public static async updateManualSmsPool(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const pool = Number(req.body?.pool ?? req.body?.manualSmsPool);
+      if (!Number.isFinite(pool) || pool < 0 || pool > 10000000) {
+        res.status(400).json({ error: 'יש להזין מספר הודעות תקין.' });
+        return;
+      }
+      const manualSmsPool = await SmsService.setManualSmsPool(pool);
+      res.status(200).json({ message: 'מאגר ה-SMS הידני עודכן.', manualSmsPool });
+    } catch (error) {
+      next(error);
+    }
+  }
+
 }

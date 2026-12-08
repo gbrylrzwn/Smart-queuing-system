@@ -504,11 +504,16 @@ export class StaffAuthController {
         clientName: appointment.client?.name || appointment.walkInName || 'לקוח מזדמן',
         serviceName: appointment.service?.name || 'שירות',
       }));
-      const monthRows = rows.filter((row) => new Date(row.date).getTime() >= monthStart.getTime());
-      const countStatus = (list: typeof rows, status: string) => list.filter((row) => row.status === status).length;
+      const hidden = await StaffAuthController.hiddenHistoryIds(staffProfile.id);
+      const visibleRows = rows.filter((row) => !hidden.ids.has(row.id));
+      const trashedRows = rows.filter((row) => hidden.trashIds.has(row.id));
+      const viewingTrash = String(req.query.trash || '') === '1';
+      const monthRows = visibleRows.filter((row) => new Date(row.date).getTime() >= monthStart.getTime());
+      const countStatus = (list: typeof visibleRows, status: string) => list.filter((row) => row.status === status).length;
       res.status(200).json({
         businessName: staffProfile.business?.name || '',
-        appointments: rows,
+        appointments: viewingTrash ? trashedRows : visibleRows,
+        trashCount: trashedRows.length,
         monthlySummary: {
           monthLabel: monthStart.toLocaleDateString('he-IL', { month: 'long', year: 'numeric' }),
           total: monthRows.length,
@@ -517,6 +522,149 @@ export class StaffAuthController {
           noShow: countStatus(monthRows, 'NO_SHOW'),
         },
       });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  private static async hiddenHistoryIds(staffId: number): Promise<{ ids: Set<number>; trashIds: Set<number> }> {
+    const hiddenRows = await prisma.$queryRawUnsafe<Array<{ appointmentId: number; purged: boolean }>>(
+      `SELECT "appointmentId", "purged" FROM "StaffHistoryHide" WHERE "staffId" = $1`,
+      staffId,
+    );
+    const ids = new Set(hiddenRows.map((row) => Number(row.appointmentId)));
+    const trashIds = new Set(hiddenRows.filter((row) => !row.purged).map((row) => Number(row.appointmentId)));
+    return { ids, trashIds };
+  }
+
+  private static async findOwnHistoryAppointment(userId: number, appointmentId: number) {
+    if ((Number.isNaN(userId) || !userId) || !appointmentId || Number.isNaN(appointmentId)) return null;
+    await ensureRuntimeColumns();
+    const staffProfile = await prisma.staff.findUnique({
+      where: { userId },
+      include: { business: { select: { id: true, subscriptionStatus: true } } },
+    });
+    if (!staffProfile) return { error: 'פרופיל איש הצוות לא נמצא או שגישתו הוסרה.', status: 404 as const };
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const appointment = await prisma.appointment.findFirst({
+      where: {
+        id: appointmentId,
+        staffId: staffProfile.id,
+        businessId: staffProfile.businessId,
+        isDeleted: false,
+        OR: [
+          { status: { in: ['PAID', 'CANCELED', 'NO_SHOW'] } },
+          { date: { lt: startOfToday } },
+        ],
+      },
+      select: { id: true },
+    });
+    if (!appointment) return { error: 'הרשומה לא נמצאה בהיסטוריה האישית.', status: 404 as const };
+    return { staffId: staffProfile.id, appointmentId: appointment.id, subscriptionStatus: staffProfile.business?.subscriptionStatus };
+  }
+
+  // הסתרה מהרשימה האישית בלבד. רשומת התור והחשבונאות של העסק נשארות.
+  public static async hideMyHistoryRow(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = Number((req as any).user?.userId || (req as any).user?.id);
+      if ((req as any).user?.role !== 'STAFF') {
+        res.status(403).json({ error: 'גישה זו מיועדת לאנשי צוות בלבד.' });
+        return;
+      }
+      const appointmentId = Number(req.params.appointmentId);
+      const owned = await StaffAuthController.findOwnHistoryAppointment(userId, appointmentId);
+      if (!owned || 'error' in owned) {
+        res.status(owned?.status || 404).json({ error: owned?.error || 'הרשומה לא נמצאה בהיסטוריה האישית.' });
+        return;
+      }
+      if (StaffAuthController.denyIfBusinessSuspended(res, owned.subscriptionStatus)) return;
+      await prisma.$executeRawUnsafe(
+        `INSERT INTO "StaffHistoryHide" ("staffId", "appointmentId", "hiddenAt")
+         VALUES ($1, $2, CURRENT_TIMESTAMP)
+         ON CONFLICT ("staffId", "appointmentId") DO NOTHING`,
+        owned.staffId,
+        owned.appointmentId,
+      );
+      res.status(200).json({ message: 'הרשומה הועברה לסל המחזור האישי. הרישום של העסק נשמר.' });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async restoreMyHistoryRow(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = Number((req as any).user?.userId || (req as any).user?.id);
+      if ((req as any).user?.role !== 'STAFF') {
+        res.status(403).json({ error: 'גישה זו מיועדת לאנשי צוות בלבד.' });
+        return;
+      }
+      const appointmentId = Number(req.params.appointmentId);
+      const owned = await StaffAuthController.findOwnHistoryAppointment(userId, appointmentId);
+      if (!owned || 'error' in owned) {
+        res.status(owned?.status || 404).json({ error: owned?.error || 'הרשומה לא נמצאה בסל המחזור.' });
+        return;
+      }
+      if (StaffAuthController.denyIfBusinessSuspended(res, owned.subscriptionStatus)) return;
+      await prisma.$executeRawUnsafe(
+        `DELETE FROM "StaffHistoryHide" WHERE "staffId" = $1 AND "appointmentId" = $2`,
+        owned.staffId,
+        owned.appointmentId,
+      );
+      res.status(200).json({ message: 'הרשומה שוחזרה להיסטוריה האישית.' });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async emptyMyHistoryTrash(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = Number((req as any).user?.userId || (req as any).user?.id);
+      if ((req as any).user?.role !== 'STAFF') {
+        res.status(403).json({ error: 'גישה זו מיועדת לאנשי צוות בלבד.' });
+        return;
+      }
+      await ensureRuntimeColumns();
+      const staffProfile = await prisma.staff.findUnique({
+        where: { userId },
+        include: { business: { select: { subscriptionStatus: true } } },
+      });
+      if (!staffProfile) {
+        res.status(404).json({ error: 'פרופיל איש הצוות לא נמצא או שגישתו הוסרה.' });
+        return;
+      }
+      if (StaffAuthController.denyIfBusinessSuspended(res, staffProfile.business?.subscriptionStatus)) return;
+      const removed = await prisma.$executeRawUnsafe(
+        `UPDATE "StaffHistoryHide" SET "purged" = true WHERE "staffId" = $1 AND "purged" = false`,
+        staffProfile.id,
+      );
+      res.status(200).json({ message: 'סל המחזור האישי רוקן. הרישומים של העסק נשמרו.', removed: Number(removed) || 0 });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  // מחיקת חשבון הכניסה האישי. כרטיס הצוות, התורים והנהלת החשבונות של העסק נשארים.
+  public static async deleteMyStaffAccount(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = Number((req as any).user?.userId || (req as any).user?.id);
+      if (!userId || Number.isNaN(userId)) {
+        res.status(401).json({ error: 'משתמש לא מורשה במערכת.' });
+        return;
+      }
+      const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, role: true } });
+      if (!user || user.role !== 'STAFF') {
+        res.status(403).json({ error: 'מחיקת חשבון זו מיועדת לאנשי צוות בלבד.' });
+        return;
+      }
+      const staff = await prisma.staff.findUnique({ where: { userId }, select: { id: true } });
+      await prisma.$transaction(async (tx) => {
+        if (staff) {
+          await tx.staff.update({ where: { id: staff.id }, data: { userId: null } });
+        }
+        await tx.user.delete({ where: { id: userId } });
+      });
+      res.status(200).json({ message: 'חשבון איש הצוות נמחק. הרישומים של העסק נשמרו.' });
     } catch (error) {
       next(error);
     }

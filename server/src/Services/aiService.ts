@@ -379,6 +379,166 @@ const buildContents = (contents: ChatTurn[], question: string, image?: Assistant
   return turns;
 };
 
+const postStreamContent = async (
+  apiKey: string,
+  modelName: string,
+  systemInstruction: string,
+  contents: ChatTurn[],
+  disableThinking: boolean
+): Promise<{ response: Response; data: any }> => {
+  const response = await fetch(
+    `${geminiHost()}/models/${modelName}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      signal: AbortSignal.timeout(60000),
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemInstruction }] },
+        contents,
+        generationConfig: {
+          temperature: 0.7,
+          maxOutputTokens: 4096,
+          ...(disableThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+        },
+      }),
+    }
+  );
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    return { response, data };
+  }
+  return { response, data: null };
+};
+
+const readGeminiStream = async (response: Response, onDelta: (delta: string) => void): Promise<string> => {
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let full = '';
+  const consume = (block: string) => {
+    for (const line of block.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) continue;
+      const payload = trimmed.slice(5).trim();
+      if (!payload || payload === '[DONE]') continue;
+      try {
+        const text = extractAnswerText(JSON.parse(payload));
+        if (!text) continue;
+        const delta = full && text.startsWith(full) ? text.slice(full.length) : text;
+        full = full && text.startsWith(full) ? text : `${full}${text}`;
+        if (delta) onDelta(delta);
+      } catch {
+        // קטע חלקי לא שובר את הזרם
+      }
+    }
+  };
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split('\n\n');
+    buffer = parts.pop() || '';
+    for (const part of parts) consume(part);
+  }
+  if (buffer.trim()) consume(buffer);
+  return full;
+};
+
+const streamWithGemini = async (
+  apiKeys: string[],
+  systemInstruction: string,
+  contents: ChatTurn[],
+  onDelta: (delta: string) => void
+): Promise<GeminiSuccess | GeminiFailure> => {
+  const deadKeys = new Set<string>();
+  const cached = cachedFlash && Date.now() - cachedFlash.at < FLASH_TTL_MS ? orderFlashModels(cachedFlash.names) : null;
+  let models = cached && cached.length > 0 ? [...cached] : orderFlashModels(PRIORITY_FLASH);
+  let refreshed = false;
+  let lastAuth: GeminiFailure | null = null;
+  let lastSoft: GeminiFailure | null = null;
+  let emittedText = '';
+  const emit = (delta: string) => {
+    emittedText += delta;
+    onDelta(delta);
+  };
+
+  for (let keyIndex = 0; keyIndex < apiKeys.length; keyIndex += 1) {
+    const apiKey = apiKeys[keyIndex];
+    if (deadKeys.has(apiKey)) continue;
+    let attempted = false;
+
+    for (let index = 0; index < models.length; index += 1) {
+      const modelName = models[index];
+      if (isModelExhausted(apiKey, modelName)) continue;
+      attempted = true;
+      try {
+        const textOnly = !contents.some((turn) => turn.parts.some((part) => Boolean(part.inlineData)));
+        let { response, data } = await postStreamContent(apiKey, modelName, systemInstruction, contents, textOnly);
+        let reason = data ? readErrorReason(data) : '';
+
+        if (!response.ok && textOnly && /thinking/i.test(reason)) {
+          const retry = await postStreamContent(apiKey, modelName, systemInstruction, contents, false);
+          response = retry.response;
+          data = retry.data;
+          reason = data ? readErrorReason(data) : '';
+        }
+
+        if (response.ok) {
+          const text = await readGeminiStream(response, emit);
+          if (text.trim() || emittedText.trim()) return { ok: true, text: text || emittedText };
+          lastSoft = { ok: false, kind: 'unavailable', status: response.status, reason: 'empty stream text' };
+          continue;
+        }
+
+        reason = readErrorReason(data);
+        const retired = isRetiredModel(response.status, reason);
+        const quota = isQuotaExhausted(response.status, reason);
+        if (retired || quota) {
+          if (retired) {
+            for (const key of apiKeys) markModelExhausted(key, modelName);
+          } else {
+            markModelExhausted(apiKey, modelName);
+          }
+          lastSoft = { ok: false, kind: 'unavailable', status: response.status, reason };
+          if (retired && !refreshed) {
+            cachedFlash = null;
+            refreshed = true;
+            const again = await discoverGeminiFlashModels(apiKey);
+            if (again.ok) {
+              for (const name of again.models) {
+                if (!models.includes(name)) models.push(name);
+              }
+            }
+          }
+          continue;
+        }
+
+        if (isAuthFailure(response.status, reason)) {
+          deadKeys.add(apiKey);
+          lastAuth = { ok: false, kind: 'auth', status: response.status, reason };
+          break;
+        }
+        lastSoft = { ok: false, kind: 'unavailable', status: response.status, reason };
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : 'unknown';
+        console.error(`[Gemini] streamGenerateContent failed status=0 model=${modelName} reason=${reason}`);
+        if (emittedText.trim()) return { ok: true, text: emittedText };
+        lastSoft = { ok: false, kind: 'unavailable', status: 0, reason };
+      }
+    }
+
+    if (!attempted) {
+      lastSoft = { ok: false, kind: 'unavailable', status: 429, reason: 'all candidate models temporarily exhausted' };
+    }
+  }
+
+  return lastSoft ?? lastAuth ?? { ok: false, kind: 'unavailable', status: 0, reason: 'no live Gemini stream' };
+};
+
 export class AiService {
   public static async generateAssistantAnswer(
     input: AssistantRequest
@@ -407,5 +567,42 @@ export class AiService {
 
     console.error(`[Gemini] live answer unavailable status=${result.status} reason=${result.reason}`);
     return { answer: UNAVAILABLE_MESSAGE, offerCopy: false };
+  }
+
+  /** זורם טוקנים ברגע שהם מגיעים. אם הזרם נכשל לפני הטקסט הראשון, נופל לתשובה המלאה הקיימת. */
+  public static async streamAssistantAnswer(
+    input: AssistantRequest,
+    onDelta: (delta: string) => void,
+  ): Promise<{ answer: string; offerCopy: boolean }> {
+    const offerCopy = wantsCopy(input.question);
+    const apiKeys = readGeminiApiKeys();
+    const contents = buildContents(input.contents, input.question, input.image);
+
+    if (apiKeys.length === 0) {
+      console.error('[Gemini] GEMINI_API_KEY is missing on the server. status=0 reason=API key not configured');
+      return { answer: AUTH_MESSAGE, offerCopy: false };
+    }
+
+    let emitted = false;
+    const streamed = await streamWithGemini(apiKeys, input.systemInstruction, contents, (delta) => {
+      emitted = true;
+      onDelta(delta);
+    });
+    if (streamed.ok) {
+      return { answer: cleanupAnswer(streamed.text), offerCopy };
+    }
+
+    if (!emitted) {
+      const fallback = await generateWithGemini(apiKeys, input.systemInstruction, contents);
+      if (fallback.ok) {
+        const answer = cleanupAnswer(fallback.text);
+        if (answer) onDelta(answer);
+        return { answer, offerCopy };
+      }
+      if (fallback.kind === 'auth') return { answer: AUTH_MESSAGE, offerCopy: false };
+    }
+
+    console.error(`[Gemini] stream unavailable status=${streamed.status} reason=${streamed.reason}`);
+    return { answer: streamed.kind === 'auth' ? AUTH_MESSAGE : UNAVAILABLE_MESSAGE, offerCopy: false };
   }
 }

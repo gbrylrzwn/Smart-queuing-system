@@ -339,6 +339,7 @@ model SystemSettings {
   smsUnitPrice               Float    @default(0.29) // מחיר להודעת SMS בודדת, בש"ח, לרכישת תוספת מכסה
   smsProviderExhausted       Boolean  @default(false) // ספק ה-SMS החיצוני החזיר מכסה/יתרה שנגמרה
   smsProviderExhaustedAt     DateTime?
+  platformSmsPool            Int      @default(0) // מאגר הודעות SMS ידני של הפלטפורמה, גם לפני חיבור Twilio
   updatedBy                  String? // שם מנהל המערכת שעדכן לאחרונה את פרטי קבלת התשלום
   receivingUpdatedAt         DateTime? // חותמת העדכון האחרון של חשבון הקבלה, בנפרד משמירת מחירון
   updatedAt             DateTime @updatedAt

@@ -149,7 +149,9 @@ const AdminDashboard: React.FC = () => {
     const [activityTo, setActivityTo] = useState('');
     const [activityLoading, setActivityLoading] = useState(false);
     const [clearingActivity, setClearingActivity] = useState(false);
-    const [activityTrash, setActivityTrash] = useState(false);
+    const [activityTrashOpen, setActivityTrashOpen] = useState(false);
+    const [activityTrashRows, setActivityTrashRows] = useState<any[]>([]);
+    const [activityTrashLoading, setActivityTrashLoading] = useState(false);
     const [smsProviderAlert, setSmsProviderAlert] = useState(false);
     const [resettingSmsAlert, setResettingSmsAlert] = useState(false);
     const [approvingSms, setApprovingSms] = useState(false);
@@ -414,22 +416,42 @@ const AdminDashboard: React.FC = () => {
         }
     };
 
-    const loadActivity = async (filters?: { q?: string; from?: string; to?: string; trash?: boolean }) => {
-        const viewingTrash = filters?.trash ?? activityTrash;
+    const loadActivityTrash = async () => {
+        const res = await axiosClient.get('/admin/activity', { params: { trash: '1' } });
+        const events = Array.isArray(res.data?.events) ? res.data.events : [];
+        setActivityTrashRows(events);
+        return events;
+    };
+
+    const loadActivity = async (filters?: { q?: string; from?: string; to?: string }) => {
         const next = {
             q: filters?.q ?? activityQuery,
             from: filters?.from ?? activityFrom,
             to: filters?.to ?? activityTo,
-            trash: viewingTrash ? '1' : undefined,
         };
         setActivityLoading(true);
         try {
-            const res = await axiosClient.get('/admin/activity', { params: next });
+            const [res] = await Promise.all([
+                axiosClient.get('/admin/activity', { params: next }),
+                loadActivityTrash().catch(() => undefined),
+            ]);
             setActivityRows(Array.isArray(res.data?.events) ? res.data.events : []);
         } catch (err: any) {
             showToast(err.response?.data?.error || 'טעינת היסטוריית הפעילות נכשלה.');
         } finally {
             setActivityLoading(false);
+        }
+    };
+
+    const openActivityTrash = async () => {
+        setActivityTrashOpen(true);
+        setActivityTrashLoading(true);
+        try {
+            await loadActivityTrash();
+        } catch (err: any) {
+            showToast(err.response?.data?.error || 'טעינת סל המחזור נכשלה.');
+        } finally {
+            setActivityTrashLoading(false);
         }
     };
 
@@ -453,6 +475,7 @@ const AdminDashboard: React.FC = () => {
         try {
             await axiosClient.delete(`/admin/activity/${id}`);
             setActivityRows((prev) => prev.filter((row) => row.id !== id));
+            loadActivityTrash().catch(() => undefined);
             showToast('הרשומה הועברה לסל המחזור.');
         } catch (err: any) {
             showToast(err.response?.data?.error || 'העברת הרשומה לסל נכשלה.');
@@ -462,8 +485,8 @@ const AdminDashboard: React.FC = () => {
     const restoreActivity = async (id: number) => {
         try {
             await axiosClient.post(`/admin/activity/${id}/restore`);
-            setActivityRows((prev) => prev.filter((row) => row.id !== id));
             showToast('הרשומה שוחזרה להיסטוריה.');
+            await loadActivity();
         } catch (err: any) {
             showToast(err.response?.data?.error || 'שחזור הרשומה נכשל.');
         }
@@ -482,6 +505,7 @@ const AdminDashboard: React.FC = () => {
             setClearingActivity(true);
             const res = await axiosClient.delete('/admin/activity');
             setActivityRows([]);
+            loadActivityTrash().catch(() => undefined);
             showToast(res.data?.message || 'היסטוריית הפעילות הועברה לסל המחזור.');
         } catch (err: any) {
             showToast(err.response?.data?.error || 'העברת ההיסטוריה לסל נכשלה.');
@@ -496,7 +520,7 @@ const AdminDashboard: React.FC = () => {
         try {
             setClearingActivity(true);
             const res = await axiosClient.delete('/admin/activity/trash');
-            setActivityRows([]);
+            setActivityTrashRows([]);
             showToast(res.data?.message || 'סל המחזור רוקן.');
         } catch (err: any) {
             showToast(err.response?.data?.error || 'ריקון הסל נכשל.');
@@ -1927,34 +1951,22 @@ const AdminDashboard: React.FC = () => {
                             </form>
                             <div className="px-4 sm:px-5 py-3 border-b border-gray-100 flex flex-wrap items-center justify-between gap-3">
                                 <div>
-                                    <p className="text-xs font-black text-gray-800">{activityTrash ? 'סל מחזור (ניתנים לשחזור)' : 'יומן פעילות המערכת'}</p>
-                                    <p className="text-[11px] text-gray-500 mt-1">{activityTrash ? 'אפשר לשחזר כל רשומה, או לרוקן את הסל לצמיתות.' : 'מחיקה מעבירה את הרשומה לסל מחזור.'}</p>
+                                    <p className="text-xs font-black text-gray-800">יומן פעילות המערכת</p>
+                                    <p className="text-[11px] text-gray-500 mt-1">מחיקה מעבירה את הרשומה לסל מחזור.</p>
                                 </div>
                                 <div className="flex items-center gap-2">
                                     <button
                                         type="button"
-                                        onClick={() => {
-                                            const next = !activityTrash;
-                                            setActivityTrash(next);
-                                            loadActivity({ trash: next });
-                                        }}
-                                        className={`px-3 py-2 rounded-xl text-[11px] font-black cursor-pointer border ${activityTrash ? 'bg-amber-600 text-white border-amber-600' : 'bg-amber-50 text-amber-800 border-amber-100'}`}
+                                        onClick={openActivityTrash}
+                                        className="px-3 py-2 rounded-xl text-[11px] font-black cursor-pointer border bg-amber-50 text-amber-800 border-amber-100"
                                     >
-                                        סל מחזור (ניתנים לשחזור)
+                                        {`סל מחזור (${activityTrashRows.length})`}
                                     </button>
-                                    {activityTrash ? (
-                                        activityRows.length > 0 ? (
-                                        <button type="button" onClick={emptyActivityTrash} disabled={clearingActivity} className="px-3 py-2 bg-red-600 hover:bg-red-700 disabled:bg-gray-300 text-white text-[11px] font-black rounded-xl cursor-pointer">
-                                            {clearingActivity ? 'מרוקן...' : 'ריקון הסל לצמיתות'}
-                                        </button>
-                                        ) : null
-                                    ) : (
-                                        activityRows.length > 0 ? (
+                                    {activityRows.length > 0 ? (
                                         <button type="button" onClick={clearAllActivity} disabled={clearingActivity} className="px-3 py-2 bg-red-600 hover:bg-red-700 disabled:bg-gray-300 text-white text-[11px] font-black rounded-xl cursor-pointer">
                                             {clearingActivity ? 'מעביר...' : 'מחיקת כל ההיסטוריה'}
                                         </button>
-                                        ) : null
-                                    )}
+                                    ) : null}
                                 </div>
                             </div>
                             <div className="overflow-x-auto">
@@ -1982,15 +1994,9 @@ const AdminDashboard: React.FC = () => {
                                                 <td className="py-3 px-4 font-black text-gray-900">{row.title}</td>
                                                 <td className="py-3 px-4 font-bold text-gray-600">{row.detail}</td>
                                                 <td className="py-3 px-4">
-                                                    {activityTrash ? (
-                                                        <button type="button" onClick={() => restoreActivity(row.id)} className="px-3 py-1.5 bg-emerald-50 text-emerald-800 border border-emerald-100 rounded-xl text-[11px] font-black cursor-pointer">
-                                                            שחזור
-                                                        </button>
-                                                    ) : (
-                                                        <button type="button" onClick={() => deleteActivity(row.id)} className="px-3 py-1.5 bg-red-50 text-red-700 border border-red-100 rounded-xl text-[11px] font-black cursor-pointer">
-                                                            מחיקה
-                                                        </button>
-                                                    )}
+                                                    <button type="button" onClick={() => deleteActivity(row.id)} className="px-3 py-1.5 bg-red-50 text-red-700 border border-red-100 rounded-xl text-[11px] font-black cursor-pointer">
+                                                        מחיקה
+                                                    </button>
                                                 </td>
                                             </tr>
                                         ))}
@@ -2001,6 +2007,64 @@ const AdminDashboard: React.FC = () => {
                     )}
                 </div>
             </div>
+            {activityTrashOpen && (
+                <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={() => setActivityTrashOpen(false)}>
+                    <div className="bg-white w-full max-w-5xl max-h-[88vh] rounded-3xl border border-gray-100 shadow-xl overflow-hidden flex flex-col" onClick={(event) => event.stopPropagation()} dir="rtl">
+                        <div className="p-4 sm:p-5 border-b border-gray-100 flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <h2 className="text-sm font-black text-gray-900">{`סל מחזור (${activityTrashRows.length})`}</h2>
+                                <p className="text-[11px] text-gray-500 mt-1">אפשר לשחזר כל רשומה, או לרוקן את הסל לצמיתות.</p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <button type="button" onClick={() => setActivityTrashOpen(false)} className="px-3 py-1.5 bg-slate-100 text-slate-800 rounded-xl text-[11px] font-black cursor-pointer">
+                                    חזרה להיסטוריה
+                                </button>
+                                {activityTrashRows.length > 0 ? (
+                                    <button type="button" onClick={emptyActivityTrash} disabled={clearingActivity} className="px-3 py-1.5 bg-red-600 hover:bg-red-700 disabled:bg-gray-300 text-white rounded-xl text-[11px] font-black cursor-pointer">
+                                        {clearingActivity ? 'מרוקן...' : 'ריקון הסל לצמיתות'}
+                                    </button>
+                                ) : null}
+                            </div>
+                        </div>
+                        <div className="overflow-auto">
+                            <table className="w-full min-w-[760px] text-right text-xs">
+                                <thead className="bg-gray-50 text-gray-500 font-black">
+                                    <tr>
+                                        <th className="py-3 px-4">מועד</th>
+                                        <th className="py-3 px-4">סוג</th>
+                                        <th className="py-3 px-4">אירוע</th>
+                                        <th className="py-3 px-4">פרטים</th>
+                                        <th className="py-3 px-4">פעולה</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-gray-100">
+                                    {activityTrashLoading ? (
+                                        <tr><td colSpan={5} className="py-8 px-4 text-gray-400">טוען את סל המחזור...</td></tr>
+                                    ) : activityTrashRows.length === 0 ? (
+                                        <tr><td colSpan={5} className="py-8 px-4 text-gray-400">סל המחזור ריק.</td></tr>
+                                    ) : activityTrashRows.map((row) => (
+                                        <tr key={row.id}>
+                                            <td className="py-3 px-4 font-bold text-gray-700">
+                                                <span dir="ltr" className="inline-block">{row.occurredAt ? new Date(row.occurredAt).toLocaleString('he-IL') : ''}</span>
+                                            </td>
+                                            <td className="py-3 px-4">
+                                                <span className="px-2 py-1 rounded-full bg-slate-100 text-slate-700 text-[10px] font-black">{activityTypeLabel(row.eventType)}</span>
+                                            </td>
+                                            <td className="py-3 px-4 font-black text-gray-900">{row.title}</td>
+                                            <td className="py-3 px-4 font-bold text-gray-600">{row.detail}</td>
+                                            <td className="py-3 px-4">
+                                                <button type="button" onClick={() => restoreActivity(row.id)} className="px-3 py-1.5 bg-emerald-50 text-emerald-800 border border-emerald-100 rounded-xl text-[11px] font-black cursor-pointer">
+                                                    שחזור
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

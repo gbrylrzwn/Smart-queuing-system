@@ -27,6 +27,7 @@ router.post('/activity/:id/restore', authMiddleware, roleMiddleware(['SUPER_ADMI
 router.delete('/activity/:id', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.deleteActivityEntry);
 router.get('/sms-provider-alert', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.getSmsProviderAlert);
 router.get('/sms-provider-balance', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.getSmsProviderBalance);
+router.put('/sms-manual-pool', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.updateManualSmsPool);
 router.post('/sms-provider-alert/reset', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.resetSmsProviderAlert);
 router.post('/support/businesses/:businessId/approve-sms-quota', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.approveSmsQuotaRequest);
 router.post('/support/threads/:id/reply', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.replyToSupportThread);

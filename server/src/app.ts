@@ -37,7 +37,14 @@ const app: Application = express();
 app.set('trust proxy', 1);
 
 app.use(helmet());
-app.use(compression());
+app.use(compression({
+  filter: (req, res) => {
+    const accept = String(req.headers.accept || '');
+    const type = String(res.getHeader('Content-Type') || '');
+    if (accept.includes('text/event-stream') || type.includes('text/event-stream')) return false;
+    return compression.filter(req, res);
+  },
+}));
 
 const cleanClientUrl = process.env.CLIENT_URL?.replace(/\/$/, '');
 const allowedOrigins = [

@@ -52,6 +52,30 @@ export class SmsService {
     });
   }
 
+  /** מאגר הודעות שנרכש ידנית, גם לפני שמפתחות Twilio מחוברים. */
+  static async getManualSmsPool(): Promise<number> {
+    await ensureRuntimeColumns();
+    const rows = await prisma.$queryRawUnsafe<Array<{ platformSmsPool: number | null }>>(
+      `SELECT "platformSmsPool" FROM "SystemSettings" WHERE id = 1`,
+    );
+    const value = Number(rows[0]?.platformSmsPool ?? 0);
+    return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+  }
+
+  static async setManualSmsPool(count: number): Promise<number> {
+    await ensureRuntimeColumns();
+    const pool = Math.max(0, Math.floor(count));
+    const existing = await prisma.systemSettings.findUnique({ where: { id: 1 }, select: { id: true } });
+    if (!existing) {
+      await prisma.systemSettings.create({ data: { id: 1, supportPhone: '972500000000' } });
+    }
+    await prisma.$executeRawUnsafe(
+      `UPDATE "SystemSettings" SET "platformSmsPool" = $1 WHERE id = 1`,
+      pool,
+    );
+    return pool;
+  }
+
   /**
    * שליחה לספק ה-SMS החיצוני. true רק אחרי אישור הספק.
    * כשל מכסה/יתרה מדליק התראה למנהל המערכת ולא נספר כשליחה שחויבה לעסק.
@@ -128,6 +152,8 @@ export class SmsService {
    */
   static async getExternalProviderBalance(): Promise<{
     configured: boolean;
+    awaitingKeys: boolean;
+    manualSmsPool: number;
     balance: number | null;
     currency: string | null;
     estimatedRemainingSms: number | null;
@@ -136,8 +162,11 @@ export class SmsService {
     fetchedAt: string | null;
     error: string | null;
   }> {
+    const manualSmsPool = await this.getManualSmsPool().catch(() => 0);
     const empty = {
       configured: false,
+      awaitingKeys: false,
+      manualSmsPool,
       balance: null as number | null,
       currency: null as string | null,
       estimatedRemainingSms: null as number | null,
@@ -160,8 +189,10 @@ export class SmsService {
       if (!accountSid || !authToken) {
         return {
           ...empty,
+          awaitingKeys: true,
+          manualSmsPool,
           unitPrice: Number.isFinite(settingsUnit) ? settingsUnit : null,
-          error: 'חסרים פרטי חשבון Twilio בשרת (TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN).',
+          error: null,
         };
       }
 
@@ -178,6 +209,7 @@ export class SmsService {
         return {
           ...empty,
           configured: true,
+          manualSmsPool,
           unitPrice: Number.isFinite(settingsUnit) ? settingsUnit : null,
           error: 'לא הצלחנו לקרוא את היתרה החיה מספק ה-SMS.',
         };
@@ -196,6 +228,8 @@ export class SmsService {
 
       return {
         configured: true,
+        awaitingKeys: false,
+        manualSmsPool,
         balance: Number.isFinite(balance) ? balance : null,
         currency,
         estimatedRemainingSms,
@@ -208,7 +242,7 @@ export class SmsService {
       };
     } catch (error) {
       console.error('sms provider balance skipped:', error);
-      return { ...empty, configured: true, error: 'לא הצלחנו לקרוא את היתרה החיה מספק ה-SMS.' };
+      return { ...empty, configured: true, manualSmsPool, error: 'לא הצלחנו לקרוא את היתרה החיה מספק ה-SMS.' };
     }
   }
 }

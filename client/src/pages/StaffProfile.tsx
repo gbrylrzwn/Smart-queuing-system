@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
-import { showToast } from '../components/common/GlobalAlertModal';
+import { showConfirm, showToast } from '../components/common/GlobalAlertModal';
 import { registerBiometricPasskey, getBiometricCapability, BiometricCapability } from '../utils/passkeyHelper';
 import { emailError, mobilePhoneError } from '../utils/validation';
 
 const StaffProfile: React.FC = () => {
-  const { user, updateUser } = useAuth();
+  const { user, updateUser, logout } = useAuth();
+  const navigate = useNavigate();
   const [name, setName] = useState(user?.name || '');
   const [phone, setPhone] = useState(user?.phone || '');
   const [email, setEmail] = useState(user?.email || '');
@@ -20,6 +21,7 @@ const StaffProfile: React.FC = () => {
   const [passwordSaving, setPasswordSaving] = useState(false);
   const [biometricCap, setBiometricCap] = useState<BiometricCapability>({ supported: false, label: '' });
   const [biometricBusy, setBiometricBusy] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   useEffect(() => {
     if (!user) return;
@@ -98,6 +100,27 @@ const StaffProfile: React.FC = () => {
     }
   };
 
+  const deleteStaffAccount = async () => {
+    const ok = await showConfirm({
+      title: 'מחיקת חשבון איש צוות',
+      message: 'האם למחוק את חשבון איש הצוות? הגישה האישית תוסר לצמיתות. היומן, התורים והרישומים החשבונאיים של העסק נשמרים.',
+      confirmText: 'כן, מחק את החשבון',
+      cancelText: 'ביטול',
+      isDanger: true,
+    });
+    if (!ok) return;
+    try {
+      setDeletingAccount(true);
+      const res = await axiosClient.delete('/staff/my-account');
+      showToast(res.data?.message || 'חשבון איש הצוות נמחק.');
+      logout();
+      navigate('/login', { replace: true });
+    } catch (err: any) {
+      showToast(err.response?.data?.error || 'מחיקת חשבון איש הצוות נכשלה.');
+      setDeletingAccount(false);
+    }
+  };
+
   const enableBiometric = async () => {
     try {
       setBiometricBusy(true);
@@ -168,6 +191,21 @@ const StaffProfile: React.FC = () => {
           ) : (
             <p className="text-[11px] font-bold text-slate-400 mt-3">הגדרת זיהוי ביומטרי זמינה ממכשיר שתומך בטביעת אצבע או בזיהוי פנים.</p>
           )}
+        </section>
+
+        <section className="bg-white p-6 rounded-3xl border border-red-100 shadow-xs">
+          <h2 className="text-base font-black text-red-700">מחיקת חשבון איש צוות</h2>
+          <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+            לעזיבת מקום העבודה: המחיקה מסירה את חשבון הכניסה האישי. כרטיס הצוות, היומן והרישומים של העסק נשארים אצל בעל העסק.
+          </p>
+          <button
+            type="button"
+            disabled={deletingAccount}
+            onClick={deleteStaffAccount}
+            className="mt-4 w-full py-2.5 bg-white hover:bg-red-600 text-red-600 hover:text-white border border-red-200 text-xs font-black rounded-xl cursor-pointer"
+          >
+            {deletingAccount ? 'מוחק...' : 'מחיקת חשבון איש צוות'}
+          </button>
         </section>
       </main>
     </div>

@@ -186,6 +186,76 @@ const compressImageFile = (file: File): Promise<AttachedImage> =>
     image.src = url;
   });
 
+type ResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+
+const AI_SIZE_KEY = 'smartqueue-ai-window-size';
+
+const clampAiSize = (width: number, height: number) => {
+  const viewportW = typeof window === 'undefined' ? 1280 : window.innerWidth;
+  const viewportH = typeof window === 'undefined' ? 800 : window.innerHeight;
+  const maxW = Math.max(320, Math.floor(viewportW * 0.95));
+  const maxH = Math.max(280, Math.floor(viewportH * 0.88));
+  return {
+    width: Math.min(maxW, Math.max(320, Math.round(width))),
+    height: Math.min(maxH, Math.max(280, Math.round(height))),
+  };
+};
+
+const readAiSize = () => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(AI_SIZE_KEY) || '');
+    if (raw && Number(raw.width) > 0 && Number(raw.height) > 0) {
+      return clampAiSize(Number(raw.width), Number(raw.height));
+    }
+  } catch {
+    // גודל ברירת מחדל
+  }
+  return clampAiSize(760, 640);
+};
+
+const readAssistantStream = async (
+  response: Response,
+  onDelta: (delta: string) => void,
+): Promise<{ answer: string; offerCopy: boolean }> => {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('no-body');
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let accumulated = '';
+  let offerCopy = false;
+  let finalAnswer = '';
+  const consume = (block: string) => {
+    const line = block.split('\n').find((item) => item.trim().startsWith('data:'));
+    if (!line) return;
+    const payload = line.trim().slice(5).trim();
+    if (!payload) return;
+    let event: any;
+    try {
+      event = JSON.parse(payload);
+    } catch {
+      return;
+    }
+    if (typeof event.delta === 'string' && event.delta) {
+      accumulated += event.delta;
+      onDelta(event.delta);
+    }
+    if (event.done) {
+      offerCopy = Boolean(event.offerCopy);
+      if (typeof event.answer === 'string') finalAnswer = event.answer;
+    }
+  };
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const chunks = buffer.split('\n\n');
+    buffer = chunks.pop() || '';
+    for (const chunk of chunks) consume(chunk);
+  }
+  if (buffer.trim()) consume(buffer);
+  return { answer: finalAnswer || accumulated || 'לא התקבלה תשובה כרגע.', offerCopy };
+};
+
 export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen, onClose }) => {
   const { user } = useAuth();
   const role = String(user?.role || '');
@@ -201,6 +271,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
   const [loading, setLoading] = useState<boolean>(false);
   const [minimized, setMinimized] = useState<boolean>(false);
   const [expanded, setExpanded] = useState<boolean>(true);
+  const [windowSize, setWindowSize] = useState(readAiSize);
   const [messages, setMessages] = useState<ChatMessage[]>([{ sender: 'ASSISTANT', text: welcomeMessage }]);
   const [threads, setThreads] = useState<SavedThread[]>([]);
   const [activeKey, setActiveKey] = useState('');
@@ -218,6 +289,8 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
   const activeKeyRef = useRef('');
   const remoteRef = useRef(true);
   const dirtyRef = useRef(false);
+  const streamingRef = useRef(false);
+  const windowSizeRef = useRef(windowSize);
 
   useEffect(() => {
     threadsRef.current = threads;
@@ -226,6 +299,17 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
   useEffect(() => {
     activeKeyRef.current = activeKey;
   }, [activeKey]);
+
+  useEffect(() => {
+    windowSizeRef.current = windowSize;
+    localStorage.setItem(AI_SIZE_KEY, JSON.stringify(windowSize));
+  }, [windowSize]);
+
+  useEffect(() => {
+    const onResize = () => setWindowSize((current) => clampAiSize(current.width, current.height));
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   useEffect(() => {
     setHistoryReady(false);
@@ -277,7 +361,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
 
   useEffect(() => {
     if (!minimized && isOpen) {
-      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+      bottomRef.current?.scrollIntoView({ behavior: streamingRef.current ? 'auto' : 'smooth' });
     }
   }, [messages, loading, minimized, isOpen]);
 
@@ -410,39 +494,95 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
     const display = clean || 'מה מופיע בתמונה?';
     const historyText = attachment ? `${display}\n[תמונה מצורפת]` : display;
     const updatedHistory = [...messages, { sender: 'USER' as const, text: historyText, imagePreview: attachment?.preview }];
-    setMessages(updatedHistory);
+    setMessages([...updatedHistory, { sender: 'ASSISTANT', text: '' }]);
     setQuestion('');
     setAttachedImage(null);
     setLoading(true);
     setMinimized(false);
     setDrawerOpen(false);
     dirtyRef.current = true;
+    streamingRef.current = true;
     stopSpeaking();
 
+    const payload = {
+      question: display === 'מה מופיע בתמונה?' && !clean ? '' : display,
+      image: attachment ? { mimeType: attachment.mimeType, data: attachment.data } : undefined,
+      history: updatedHistory.slice(-6).map((message) => ({ sender: message.sender, text: message.text })),
+      currentPath: window.location.pathname,
+      stream: true,
+    };
+    const appendDelta = (delta: string) => {
+      setMessages((prev) => {
+        const next = [...prev];
+        const last = next[next.length - 1];
+        if (last?.sender === 'ASSISTANT') {
+          next[next.length - 1] = { ...last, text: `${last.text}${delta}` };
+        }
+        return next;
+      });
+    };
     let assistantMessage: ChatMessage = {
       sender: 'ASSISTANT',
       text: 'לא הצלחתי להתחבר כרגע. נסה לשאול שוב בעוד רגע.',
     };
     try {
-      const res = await axiosClient.post('/ai/assistant', {
-        question: display === 'מה מופיע בתמונה?' && !clean ? '' : display,
-        image: attachment ? { mimeType: attachment.mimeType, data: attachment.data } : undefined,
-        history: updatedHistory.slice(-6).map((message) => ({ sender: message.sender, text: message.text })),
-        currentPath: window.location.pathname,
+      const token = localStorage.getItem('token');
+      const base = String(axiosClient.defaults.baseURL || '').replace(/\/$/, '');
+      const response = await fetch(`${base}/ai/assistant`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(payload),
       });
-      assistantMessage = {
-        sender: 'ASSISTANT',
-        text: res.data?.answer || 'לא התקבלה תשובה כרגע.',
-        offerCopy: Boolean(res.data?.offerCopy),
-      };
-    } catch (err: any) {
-      if (err?.response?.status === 403) {
+      const contentType = response.headers.get('content-type') || '';
+      if (response.status === 403) {
         assistantMessage = {
           sender: 'ASSISTANT',
           text: 'העוזר החכם זמין לבעלי עסקים ולמנהלי המערכת בלבד.',
         };
+      } else if (!response.ok) {
+        throw new Error('stream-http');
+      } else if (contentType.includes('text/event-stream') && response.body) {
+        const result = await readAssistantStream(response, appendDelta);
+        assistantMessage = {
+          sender: 'ASSISTANT',
+          text: result.answer || 'לא התקבלה תשובה כרגע.',
+          offerCopy: result.offerCopy,
+        };
+      } else {
+        const data = await response.json();
+        assistantMessage = {
+          sender: 'ASSISTANT',
+          text: data?.answer || 'לא התקבלה תשובה כרגע.',
+          offerCopy: Boolean(data?.offerCopy),
+        };
+      }
+    } catch (err: any) {
+      try {
+        const res = await axiosClient.post('/ai/assistant', {
+          question: payload.question,
+          image: payload.image,
+          history: payload.history,
+          currentPath: payload.currentPath,
+        });
+        assistantMessage = {
+          sender: 'ASSISTANT',
+          text: res.data?.answer || 'לא התקבלה תשובה כרגע.',
+          offerCopy: Boolean(res.data?.offerCopy),
+        };
+      } catch (fallbackErr: any) {
+        if (fallbackErr?.response?.status === 403 || err?.response?.status === 403) {
+          assistantMessage = {
+            sender: 'ASSISTANT',
+            text: 'העוזר החכם זמין לבעלי עסקים ולמנהלי המערכת בלבד.',
+          };
+        }
       }
     } finally {
+      streamingRef.current = false;
       setLoading(false);
     }
 
@@ -588,16 +728,53 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
     }
   };
 
+  const beginResize = (edge: ResizeEdge) => (event: React.PointerEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const start = windowSizeRef.current;
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      let width = start.width;
+      let height = start.height;
+      if (edge.includes('e')) width = start.width + dx;
+      if (edge.includes('w')) width = start.width - dx;
+      if (edge.includes('s')) height = start.height + dy;
+      if (edge.includes('n')) height = start.height - dy;
+      const next = clampAiSize(width, height);
+      windowSizeRef.current = next;
+      setWindowSize(next);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  const resizeHandles: { edge: ResizeEdge; className: string }[] = [
+    { edge: 'n', className: 'top-0 left-3 right-3 h-2 cursor-ns-resize' },
+    { edge: 's', className: 'bottom-0 left-3 right-3 h-2 cursor-ns-resize' },
+    { edge: 'e', className: 'right-0 top-3 bottom-3 w-2 cursor-ew-resize' },
+    { edge: 'w', className: 'left-0 top-3 bottom-3 w-2 cursor-ew-resize' },
+    { edge: 'ne', className: 'top-0 right-0 h-4 w-4 cursor-nesw-resize border-t-2 border-r-2 border-slate-300 rounded-tr-xl' },
+    { edge: 'nw', className: 'top-0 left-0 h-4 w-4 cursor-nwse-resize border-t-2 border-l-2 border-slate-300 rounded-tl-xl' },
+    { edge: 'se', className: 'bottom-0 right-0 h-4 w-4 cursor-nwse-resize border-b-2 border-r-2 border-slate-300 rounded-br-xl' },
+    { edge: 'sw', className: 'bottom-0 left-0 h-4 w-4 cursor-nesw-resize border-b-2 border-l-2 border-slate-300 rounded-bl-xl' },
+  ];
+
+  const showTyping = loading && messages[messages.length - 1]?.sender === 'ASSISTANT' && !messages[messages.length - 1]?.text;
+
   return (
     <div
-      className={`fixed bottom-3 left-3 z-40 transition-all duration-200 pointer-events-auto ${
-        expanded
-          ? 'w-[calc(100vw-1.5rem)] max-w-[860px]'
-          : 'w-[calc(100vw-1.5rem)] max-w-[680px]'
-      }`}
+      className="fixed bottom-3 left-3 z-40 max-w-[95vw] max-h-[88vh] pointer-events-auto"
+      style={minimized ? { width: windowSize.width } : { width: windowSize.width, height: windowSize.height }}
       dir="rtl"
     >
-      <div className="relative bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
+      <div className={`relative bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col ${minimized ? '' : 'h-full min-h-0'}`}>
         <div className="bg-gradient-to-r from-blue-600 to-indigo-700 text-white px-3.5 py-2.5 flex items-center justify-between">
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-7 h-7 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
@@ -640,7 +817,11 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
                 <button
                   type="button"
                   title={expanded ? 'הקטן חלונית' : 'הגדל חלונית'}
-                  onClick={() => setExpanded((prev) => !prev)}
+                  onClick={() => {
+                    const nextExpanded = !expanded;
+                    setExpanded(nextExpanded);
+                    setWindowSize(clampAiSize(nextExpanded ? 860 : 560, nextExpanded ? 720 : 480));
+                  }}
                   className="w-6 h-6 rounded-md bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center justify-center cursor-pointer"
                 >
                   {expanded ? '⤡' : '⤢'}
@@ -668,7 +849,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
 
         {!minimized && (
           <>
-            <div className={`relative p-3 overflow-y-auto space-y-2.5 bg-slate-50/70 transition-all duration-200 ${expanded ? 'h-[32rem]' : 'h-80'}`}>
+            <div className="relative flex-1 min-h-0 p-3 overflow-y-auto space-y-2.5 bg-slate-50/70">
               {messages.map((msg, idx) => (
                 <div key={`${activeKey}-${idx}`} className={`flex ${msg.sender === 'USER' ? 'justify-start' : 'justify-end'}`}>
                   <div
@@ -710,7 +891,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
                   </div>
                 </div>
               ))}
-              {loading && (
+              {showTyping && (
                 <div className="flex justify-end" aria-label="מכין תשובה">
                   <div className="bg-white border border-slate-200 rounded-2xl rounded-tl-sm px-3 py-2.5 flex items-center gap-1 shadow-xs">
                     <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-bounce" style={{ animationDelay: '0ms' }} />
@@ -855,6 +1036,16 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ isOpen
           </>
         )}
       </div>
+      {!minimized && resizeHandles.map((handle) => (
+        <div
+          key={handle.edge}
+          role="separator"
+          aria-label="שינוי גודל החלון"
+          title="גרור לשינוי גודל"
+          onPointerDown={beginResize(handle.edge)}
+          className={`absolute z-20 ${handle.className}`}
+        />
+      ))}
     </div>
   );
 };

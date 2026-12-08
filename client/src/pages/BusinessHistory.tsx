@@ -43,10 +43,21 @@ const BusinessHistory: React.FC = () => {
     const [clients, setClients] = useState<any[]>([]);
     const [businessName, setBusinessName] = useState('');
     const [clearing, setClearing] = useState(false);
-    const [trashMode, setTrashMode] = useState(false);
+    const [trashOpen, setTrashOpen] = useState(false);
+    const [trashRows, setTrashRows] = useState<any[]>([]);
+    const [trashCount, setTrashCount] = useState(0);
+    const [trashLoading, setTrashLoading] = useState(false);
     const [restoringId, setRestoringId] = useState<number | null>(null);
 
-    const loadHistory = async (filters?: { q?: string; status?: string; staff?: string; service?: string; from?: string; to?: string; trash?: boolean }) => {
+    const loadTrash = async () => {
+        const res = await axiosClient.get('/business/history', { params: { trash: '1' } });
+        const list = res.data?.appointments || [];
+        setTrashRows(list);
+        setTrashCount(list.length);
+        return list;
+    };
+
+    const loadHistory = async (filters?: { q?: string; status?: string; staff?: string; service?: string; from?: string; to?: string }) => {
         const next = {
             q: filters?.q ?? query,
             status: filters?.status ?? status,
@@ -54,11 +65,13 @@ const BusinessHistory: React.FC = () => {
             service: filters?.service ?? service,
             from: filters?.from ?? from,
             to: filters?.to ?? to,
-            trash: (filters?.trash ?? trashMode) ? '1' : undefined,
         };
         setLoading(true);
         try {
-            const res = await axiosClient.get('/business/history', { params: next });
+            const [res] = await Promise.all([
+                axiosClient.get('/business/history', { params: next }),
+                loadTrash().catch(() => undefined),
+            ]);
             setAppointments(res.data?.appointments || []);
             setClients(res.data?.clients || []);
             setStaffOptions(res.data?.staffOptions || []);
@@ -115,12 +128,24 @@ const BusinessHistory: React.FC = () => {
         }
     };
 
+    const openTrash = async () => {
+        setTrashOpen(true);
+        setTrashLoading(true);
+        try {
+            await loadTrash();
+        } catch (err: any) {
+            showToast(err.response?.data?.error || 'טעינת סל המחזור נכשלה.');
+        } finally {
+            setTrashLoading(false);
+        }
+    };
+
     const restoreRow = async (id: number) => {
         try {
             setRestoringId(id);
             await axiosClient.post(`/business/history/${id}/restore`);
             showToast('הרשומה שוחזרה להיסטוריה.');
-            await loadHistory({ trash: true });
+            await loadHistory();
         } catch (err: any) {
             showToast(err.response?.data?.error || 'שחזור הרשומה נכשל.');
         } finally {
@@ -135,7 +160,7 @@ const BusinessHistory: React.FC = () => {
             setClearing(true);
             const res = await axiosClient.delete('/business/history/trash');
             showToast(res.data?.message || 'סל המחזור רוקן.');
-            await loadHistory({ trash: true });
+            await loadHistory();
         } catch (err: any) {
             showToast(err.response?.data?.error || 'ריקון הסל נכשל.');
         } finally {
@@ -222,35 +247,19 @@ const BusinessHistory: React.FC = () => {
                     <div className="bg-white rounded-3xl border border-gray-100 shadow-xs overflow-hidden">
                         <div className="p-4 sm:p-5 border-b border-gray-100 flex items-center justify-between gap-3">
                             <div>
-                                <h2 className="text-sm font-black text-gray-900">{trashMode ? `סל מחזור (ניתנים לשחזור) (${appointments.length})` : `תורים קודמים (${appointments.length})`}</h2>
-                                <p className="text-[11px] text-gray-500 mt-1">{trashMode ? 'אפשר לשחזר כל רשומה, או לרוקן את הסל לצמיתות.' : 'מחיקה מעבירה את הרשומה לסל מחזור.'}</p>
+                                <h2 className="text-sm font-black text-gray-900">{`תורים קודמים (${appointments.length})`}</h2>
+                                <p className="text-[11px] text-gray-500 mt-1">מחיקה מעבירה את הרשומה לסל מחזור.</p>
                             </div>
                             <div className="flex items-center gap-2">
                                 {loading && <span className="text-[11px] font-bold text-gray-400">טוען...</span>}
                                 <button
                                     type="button"
-                                    onClick={() => {
-                                        const next = !trashMode;
-                                        setTrashMode(next);
-                                        loadHistory({ trash: next });
-                                    }}
-                                    className={`px-3 py-1.5 rounded-xl text-[11px] font-black cursor-pointer border ${trashMode ? 'bg-amber-600 text-white border-amber-600' : 'bg-amber-50 text-amber-800 border-amber-100'}`}
+                                    onClick={openTrash}
+                                    className="px-3 py-1.5 rounded-xl text-[11px] font-black cursor-pointer border bg-amber-50 text-amber-800 border-amber-100"
                                 >
-                                    סל מחזור (ניתנים לשחזור)
+                                    {`סל מחזור (${trashCount})`}
                                 </button>
-                                {trashMode ? (
-                                    appointments.length > 0 ? (
-                                    <button
-                                        type="button"
-                                        onClick={emptyTrash}
-                                        disabled={clearing}
-                                        className="px-3 py-1.5 bg-red-600 hover:bg-red-700 disabled:bg-gray-300 text-white rounded-xl text-[11px] font-black cursor-pointer"
-                                    >
-                                        {clearing ? 'מרוקן...' : 'ריקון הסל לצמיתות'}
-                                    </button>
-                                    ) : null
-                                ) : (
-                                    appointments.length > 0 ? (
+                                {appointments.length > 0 ? (
                                     <button
                                         type="button"
                                         onClick={clearAllHistory}
@@ -259,8 +268,7 @@ const BusinessHistory: React.FC = () => {
                                     >
                                         {clearing ? 'מעביר...' : 'מחיקת כל ההיסטוריה'}
                                     </button>
-                                    ) : null
-                                )}
+                                ) : null}
                             </div>
                         </div>
                         <div className="overflow-x-auto">
@@ -295,15 +303,9 @@ const BusinessHistory: React.FC = () => {
                                             </td>
                                             <td className="py-3 px-4 font-black"><span dir="ltr" className="inline-block">{formatMoney(row.spend)}</span></td>
                                             <td className="py-3 px-4">
-                                                {trashMode ? (
-                                                    <button type="button" disabled={restoringId === row.id} onClick={() => restoreRow(row.id)} className="px-3 py-1.5 bg-emerald-50 text-emerald-800 border border-emerald-100 rounded-xl text-[11px] font-black cursor-pointer">
-                                                        {restoringId === row.id ? 'משחזר...' : 'שחזור'}
-                                                    </button>
-                                                ) : (
-                                                    <button type="button" onClick={() => deleteRow(row.id)} className="px-3 py-1.5 bg-red-50 text-red-700 border border-red-100 rounded-xl text-[11px] font-black cursor-pointer">
-                                                        מחיקה
-                                                    </button>
-                                                )}
+                                                <button type="button" onClick={() => deleteRow(row.id)} className="px-3 py-1.5 bg-red-50 text-red-700 border border-red-100 rounded-xl text-[11px] font-black cursor-pointer">
+                                                    מחיקה
+                                                </button>
                                             </td>
                                         </tr>
                                     ))}
@@ -313,6 +315,71 @@ const BusinessHistory: React.FC = () => {
                     </div>
                 </div>
             </div>
+            {trashOpen && (
+                <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={() => setTrashOpen(false)}>
+                    <div className="bg-white w-full max-w-5xl max-h-[88vh] rounded-3xl border border-gray-100 shadow-xl overflow-hidden flex flex-col" onClick={(event) => event.stopPropagation()} dir="rtl">
+                        <div className="p-4 sm:p-5 border-b border-gray-100 flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <h2 className="text-sm font-black text-gray-900">{`סל מחזור (${trashRows.length})`}</h2>
+                                <p className="text-[11px] text-gray-500 mt-1">אפשר לשחזר כל רשומה, או לרוקן את הסל לצמיתות.</p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <button type="button" onClick={() => setTrashOpen(false)} className="px-3 py-1.5 bg-slate-100 text-slate-800 rounded-xl text-[11px] font-black cursor-pointer">
+                                    חזרה להיסטוריה
+                                </button>
+                                {trashRows.length > 0 ? (
+                                    <button type="button" onClick={emptyTrash} disabled={clearing} className="px-3 py-1.5 bg-red-600 hover:bg-red-700 disabled:bg-gray-300 text-white rounded-xl text-[11px] font-black cursor-pointer">
+                                        {clearing ? 'מרוקן...' : 'ריקון הסל לצמיתות'}
+                                    </button>
+                                ) : null}
+                            </div>
+                        </div>
+                        <div className="overflow-auto">
+                            <table className="w-full min-w-[860px] text-right text-xs">
+                                <thead className="bg-gray-50 text-gray-500 font-black">
+                                    <tr>
+                                        <th className="py-3 px-4">תאריך</th>
+                                        <th className="py-3 px-4">לקוח</th>
+                                        <th className="py-3 px-4">איש צוות</th>
+                                        <th className="py-3 px-4">שירות</th>
+                                        <th className="py-3 px-4">סטטוס</th>
+                                        <th className="py-3 px-4">סכום</th>
+                                        <th className="py-3 px-4">פעולה</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-gray-100">
+                                    {trashLoading ? (
+                                        <tr><td colSpan={7} className="py-8 px-4 text-gray-400">טוען את סל המחזור...</td></tr>
+                                    ) : trashRows.length === 0 ? (
+                                        <tr><td colSpan={7} className="py-8 px-4 text-gray-400">סל המחזור ריק.</td></tr>
+                                    ) : trashRows.map((row) => (
+                                        <tr key={row.id}>
+                                            <td className="py-3 px-4 font-bold text-gray-700">
+                                                <span dir="ltr" className="inline-block">{new Date(row.date).toLocaleDateString('he-IL')} {row.startTime}</span>
+                                            </td>
+                                            <td className="py-3 px-4">
+                                                <p className="font-black text-gray-900">{row.clientName}</p>
+                                                <p className="text-[11px] text-gray-500" dir="ltr">{row.clientPhone}</p>
+                                            </td>
+                                            <td className="py-3 px-4 font-bold">{row.staffName}</td>
+                                            <td className="py-3 px-4 font-bold">{row.serviceName}</td>
+                                            <td className="py-3 px-4">
+                                                <span className={`px-2 py-1 rounded-full text-[10px] font-black ${statusClass(row.status)}`}>{statusLabel(row.status)}</span>
+                                            </td>
+                                            <td className="py-3 px-4 font-black"><span dir="ltr" className="inline-block">{formatMoney(row.spend)}</span></td>
+                                            <td className="py-3 px-4">
+                                                <button type="button" disabled={restoringId === row.id} onClick={() => restoreRow(row.id)} className="px-3 py-1.5 bg-emerald-50 text-emerald-800 border border-emerald-100 rounded-xl text-[11px] font-black cursor-pointer">
+                                                    {restoringId === row.id ? 'משחזר...' : 'שחזור'}
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

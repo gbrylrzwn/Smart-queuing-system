@@ -14,7 +14,17 @@ export function ensureRuntimeColumns(): Promise<void> {
         `ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "smsUnitPrice" DOUBLE PRECISION NOT NULL DEFAULT 0.29`,
         `ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "smsProviderExhausted" BOOLEAN NOT NULL DEFAULT false`,
         `ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "smsProviderExhaustedAt" TIMESTAMP(3)`,
+        `ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "platformSmsPool" INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE "Staff" ADD COLUMN IF NOT EXISTS "googleRefreshToken" TEXT`,
+        `CREATE TABLE IF NOT EXISTS "StaffHistoryHide" (
+          "id" SERIAL PRIMARY KEY,
+          "staffId" INTEGER NOT NULL,
+          "appointmentId" INTEGER NOT NULL,
+          "hiddenAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          "purged" BOOLEAN NOT NULL DEFAULT false
+        )`,
+        `ALTER TABLE "StaffHistoryHide" ADD COLUMN IF NOT EXISTS "purged" BOOLEAN NOT NULL DEFAULT false`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS "StaffHistoryHide_staff_appointment_key" ON "StaffHistoryHide" ("staffId", "appointmentId")`,
       ];
       for (const statement of statements) {
         await prisma.$executeRawUnsafe(statement);

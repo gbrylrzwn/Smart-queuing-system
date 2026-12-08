@@ -62,6 +62,8 @@ const AdminBilling: React.FC = () => {
   const [resettingSmsAlert, setResettingSmsAlert] = useState(false);
   const [smsBalance, setSmsBalance] = useState<any>(null);
   const [smsBalanceLoading, setSmsBalanceLoading] = useState(false);
+  const [manualSmsPool, setManualSmsPool] = useState('0');
+  const [savingSmsPool, setSavingSmsPool] = useState(false);
   const [savingPrices, setSavingPrices] = useState<boolean>(false);
   const [bankName, setBankName] = useState('');
   const [bankBranch, setBankBranch] = useState('');
@@ -89,6 +91,9 @@ const AdminBilling: React.FC = () => {
       setBillingData(billingRes.data);
       setSmsProviderAlert(Boolean(alertRes.data?.exhausted));
       setSmsBalance(balanceRes.data || null);
+      if (balanceRes.data?.manualSmsPool !== undefined && balanceRes.data?.manualSmsPool !== null) {
+        setManualSmsPool(String(balanceRes.data.manualSmsPool));
+      }
 
       if (bizList.length > 0 && !selectedBizId) {
         setSelectedBizId(String(bizList[0].id));
@@ -134,11 +139,34 @@ const AdminBilling: React.FC = () => {
       setSmsBalanceLoading(true);
       const res = await axiosClient.get('/admin/sms-provider-balance');
       setSmsBalance(res.data || null);
-      if (res.data?.error) showToast(res.data.error);
+      if (res.data?.manualSmsPool !== undefined && res.data?.manualSmsPool !== null) {
+        setManualSmsPool(String(res.data.manualSmsPool));
+      }
+      const awaiting = Boolean(res.data?.awaitingKeys) || res.data?.configured === false;
+      if (res.data?.error && !awaiting) showToast(res.data.error);
     } catch (err: any) {
       showToast(err.response?.data?.error || 'רענון יתרת ספק ה-SMS נכשל.');
     } finally {
       setSmsBalanceLoading(false);
+    }
+  };
+
+  const saveManualSmsPool = async () => {
+    const pool = Number(manualSmsPool);
+    if (!Number.isFinite(pool) || pool < 0) {
+      showToast('יש להזין מספר הודעות תקין.');
+      return;
+    }
+    try {
+      setSavingSmsPool(true);
+      const res = await axiosClient.put('/admin/sms-manual-pool', { pool: Math.floor(pool) });
+      setManualSmsPool(String(res.data?.manualSmsPool ?? Math.floor(pool)));
+      setSmsBalance((current: any) => ({ ...(current || {}), manualSmsPool: res.data?.manualSmsPool ?? Math.floor(pool) }));
+      showToast(res.data?.message || 'מאגר ה-SMS הידני עודכן.');
+    } catch (err: any) {
+      showToast(err.response?.data?.error || 'שמירת מאגר ה-SMS נכשלה.');
+    } finally {
+      setSavingSmsPool(false);
     }
   };
 
@@ -354,10 +382,21 @@ const AdminBilling: React.FC = () => {
             </div>
           </div>
           <section className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs">
+            {(() => {
+              const rawError = String(smsBalance?.error || '');
+              const awaitingTwilio = Boolean(smsBalance?.awaitingKeys) || smsBalance?.configured === false || rawError.includes('TWILIO_ACCOUNT_SID');
+              const visibleError = awaitingTwilio ? '' : rawError;
+              return (
+                <>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h2 className="text-base font-black text-gray-900">יתרת ספק SMS חיצוני</h2>
                 <p className="text-xs text-gray-500 mt-1">יתרה חיה מחשבון Twilio ומספר הודעות יוצאות משוער שנותרו לפלטפורמה.</p>
+                {awaitingTwilio && (
+                  <span className="mt-2 inline-flex px-3 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-100 text-[11px] font-black">
+                    ממתין לחיבור מפתחות Twilio בשרת
+                  </span>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <a
@@ -366,7 +405,7 @@ const AdminBilling: React.FC = () => {
                   rel="noopener noreferrer"
                   className="h-10 px-4 inline-flex items-center bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl"
                 >
-                  טען יתרה באתר ספק SMS (Twilio)
+                  פתח את Twilio לטעינת יתרה
                 </a>
                 <button
                   type="button"
@@ -399,9 +438,37 @@ const AdminBilling: React.FC = () => {
             {smsBalance?.estimateBasis && (
               <p className="text-[11px] font-bold text-slate-500 mt-3">{smsBalance.estimateBasis}</p>
             )}
-            {smsBalance?.error && (
-              <p className="text-xs font-bold text-red-600 mt-3">{smsBalance.error}</p>
+            {visibleError && (
+              <p className="text-xs font-bold text-red-600 mt-3">{visibleError}</p>
             )}
+            <div className="mt-4 rounded-2xl border border-slate-100 bg-slate-50 p-4">
+              <p className="text-xs font-black text-slate-800">מאגר הודעות SMS של הפלטפורמה</p>
+              <p className="text-[11px] text-slate-500 mt-1">אפשר לעדכן כאן חבילות SMS שנרכשו, גם לפני חיבור מפתחות Twilio.</p>
+              <div className="mt-3 flex flex-col sm:flex-row gap-2 sm:items-end">
+                <label className="block text-[11px] font-black text-slate-600 flex-1">
+                  מספר הודעות במאגר
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={manualSmsPool}
+                    onChange={(event) => setManualSmsPool(event.target.value)}
+                    className="mt-1 w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm font-black text-slate-900 bg-white"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={saveManualSmsPool}
+                  disabled={savingSmsPool}
+                  className="h-10 px-4 bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 text-white text-xs font-black rounded-xl cursor-pointer"
+                >
+                  {savingSmsPool ? 'שומר...' : 'שמירת מאגר'}
+                </button>
+              </div>
+            </div>
+                </>
+              );
+            })()}
           </section>
           <InfrastructureQuickLinks />
           <form onSubmit={handleSaveReceiving} className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs space-y-4">
