@@ -206,6 +206,8 @@ type AiSession = {
   activeId: string;
   width: number;
   height: number;
+  x: number;
+  y: number;
 };
 
 const emptyAiSession = (): AiSession => ({
@@ -214,17 +216,23 @@ const emptyAiSession = (): AiSession => ({
   activeId: '',
   width: 0,
   height: 0,
+  x: -1,
+  y: -1,
 });
 
 const readAiSession = (): AiSession => {
   try {
     const raw = JSON.parse(sessionStorage.getItem(AI_SESSION_KEY) || '');
+    const x = Number(raw?.x);
+    const y = Number(raw?.y);
     return {
       open: Boolean(raw?.open),
       minimized: Boolean(raw?.minimized),
       activeId: String(raw?.activeId || ''),
       width: Number(raw?.width) || 0,
       height: Number(raw?.height) || 0,
+      x: Number.isFinite(x) ? x : -1,
+      y: Number.isFinite(y) ? y : -1,
     };
   } catch {
     return emptyAiSession();
@@ -262,6 +270,37 @@ const readSavedAiSize = () => {
     return clampAiSize(session.width, session.height);
   }
   return null;
+};
+
+const viewportBox = () => {
+  if (typeof window === 'undefined') return { width: 1280, height: 800 };
+  return {
+    width: document.documentElement.clientWidth || window.innerWidth,
+    height: document.documentElement.clientHeight || window.innerHeight,
+  };
+};
+
+const clampAiPosition = (x: number, y: number, width: number, height: number) => {
+  const viewport = viewportBox();
+  const maxX = Math.max(0, viewport.width - Math.max(0, Math.round(width)));
+  const maxY = Math.max(0, viewport.height - Math.max(0, Math.round(height)));
+  const nx = Number.isFinite(x) ? x : 12;
+  const ny = Number.isFinite(y) ? y : maxY;
+  return {
+    x: Math.min(maxX, Math.max(0, Math.round(nx))),
+    y: Math.min(maxY, Math.max(0, Math.round(ny))),
+  };
+};
+
+const defaultAiPosition = (width: number, height: number) => {
+  const viewport = viewportBox();
+  return clampAiPosition(12, viewport.height - height - 12, width, height);
+};
+
+const readSavedAiPosition = (width: number, height: number) => {
+  const session = readAiSession();
+  if (session.x >= 0 && session.y >= 0) return clampAiPosition(session.x, session.y, width, height);
+  return defaultAiPosition(width, height);
 };
 
 const readAssistantStream = async (
@@ -337,6 +376,11 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
   const [minimized, setMinimized] = useState<boolean>(() => readAiSession().minimized);
   const [expanded, setExpanded] = useState<boolean>(true);
   const [windowSize, setWindowSize] = useState(() => readSavedAiSize() || clampAiSize(760, 640));
+  const [windowPos, setWindowPos] = useState(() => {
+    const size = readSavedAiSize() || clampAiSize(760, 640);
+    const session = readAiSession();
+    return readSavedAiPosition(size.width, session.minimized ? 52 : size.height);
+  });
   const [dailyLimitReached, setDailyLimitReached] = useState(false);
   const [dailyRemaining, setDailyRemaining] = useState<number | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([{ sender: 'ASSISTANT', text: welcomeMessage }]);
@@ -358,6 +402,10 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
   const dirtyRef = useRef(false);
   const streamingRef = useRef(false);
   const windowSizeRef = useRef(windowSize);
+  const windowPosRef = useRef(windowPos);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const dragEndRef = useRef<(() => void) | null>(null);
+  const prevBoxRef = useRef({ height: 0, minimized });
   const sizeAppliedForUser = useRef<number | null>(null);
 
   useEffect(() => {
@@ -370,9 +418,19 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
 
   useEffect(() => {
     windowSizeRef.current = windowSize;
+    windowPosRef.current = windowPos;
     if (!user?.id || sizeAppliedForUser.current !== user.id) return;
-    writeAiSession({ width: windowSize.width, height: windowSize.height });
-  }, [windowSize, user?.id]);
+    writeAiSession({
+      width: windowSize.width,
+      height: windowSize.height,
+      x: windowPos.x,
+      y: windowPos.y,
+    });
+  }, [windowSize, windowPos, user?.id]);
+
+  useEffect(() => () => {
+    dragEndRef.current?.();
+  }, []);
 
   useEffect(() => {
     writeAiSession({ open: isOpen, minimized });
@@ -397,14 +455,54 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
     if (!user?.id || !canUseAssistant || sizeAppliedForUser.current === user.id) return;
     sizeAppliedForUser.current = user.id;
     const saved = readSavedAiSize();
-    setWindowSize(saved || clampAiSize(isClient ? 400 : 760, isClient ? 560 : 640));
+    const nextSize = saved || clampAiSize(isClient ? 400 : 760, isClient ? 560 : 640);
+    setWindowSize(nextSize);
+    setWindowPos((current) => clampAiPosition(
+      current.x,
+      current.y,
+      nextSize.width,
+      readAiSession().minimized ? 52 : nextSize.height,
+    ));
   }, [user?.id, canUseAssistant, isClient]);
 
   useEffect(() => {
-    const onResize = () => setWindowSize((current) => clampAiSize(current.width, current.height));
+    const onResize = () => {
+      const nextSize = clampAiSize(windowSizeRef.current.width, windowSizeRef.current.height);
+      const panel = panelRef.current;
+      const width = panel?.offsetWidth || nextSize.width;
+      const height = panel?.offsetHeight || nextSize.height;
+      const nextPos = clampAiPosition(windowPosRef.current.x, windowPosRef.current.y, width, height);
+      windowSizeRef.current = nextSize;
+      windowPosRef.current = nextPos;
+      setWindowSize(nextSize);
+      setWindowPos(nextPos);
+    };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const panel = panelRef.current;
+      if (!panel) return;
+      const width = panel.offsetWidth;
+      const height = panel.offsetHeight;
+      const prev = prevBoxRef.current;
+      let y = windowPosRef.current.y;
+      if (prev.height > 0 && prev.minimized !== minimized) {
+        const viewportH = viewportBox().height;
+        const bottomGap = viewportH - (y + prev.height);
+        if (bottomGap <= 20) y += prev.height - height;
+      }
+      const next = clampAiPosition(windowPosRef.current.x, y, width, height);
+      prevBoxRef.current = { height, minimized };
+      if (next.x !== windowPosRef.current.x || next.y !== windowPosRef.current.y) {
+        windowPosRef.current = next;
+        setWindowPos(next);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [minimized, windowSize.width, windowSize.height, isOpen]);
 
   useEffect(() => {
     setHistoryReady(false);
@@ -493,7 +591,31 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
     onClose?.();
   };
 
-  if (authLoading || !canUseAssistant || !isOpen) return null;
+  if (authLoading || !canUseAssistant) return null;
+
+  if (!isOpen) {
+    const launcherLabel = isClient ? 'עוזר קביעת תורים' : isAdmin ? 'עוזר מנהל המערכת' : 'היועץ העסקי החכם';
+    return (
+      <button
+        type="button"
+        dir="rtl"
+        title={launcherLabel}
+        aria-label={launcherLabel}
+        onClick={() => {
+          setIsOpen(true);
+          setMinimized(false);
+        }}
+        className="fixed bottom-4 left-4 z-[9999] h-12 px-3.5 rounded-full bg-gradient-to-r from-blue-600 to-indigo-700 text-white shadow-2xl flex items-center gap-2 cursor-pointer"
+      >
+        <span className="w-7 h-7 rounded-lg bg-white/15 flex items-center justify-center shrink-0" aria-hidden="true">
+          <svg className="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+          </svg>
+        </span>
+        <span className="text-xs font-black whitespace-nowrap">{isClient ? 'עוזר קביעת תורים' : 'עוזר חכם'}</span>
+      </button>
+    );
+  }
 
   const stopSpeaking = () => {
     window.speechSynthesis?.cancel();
@@ -887,19 +1009,35 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
     event.stopPropagation();
     const startX = event.clientX;
     const startY = event.clientY;
-    const start = windowSizeRef.current;
+    const startSize = windowSizeRef.current;
+    const startPos = windowPosRef.current;
     const move = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
-      let width = start.width;
-      let height = start.height;
-      if (edge.includes('e')) width = start.width + dx;
-      if (edge.includes('w')) width = start.width - dx;
-      if (edge.includes('s')) height = start.height + dy;
-      if (edge.includes('n')) height = start.height - dy;
-      const next = clampAiSize(width, height);
-      windowSizeRef.current = next;
-      setWindowSize(next);
+      let width = startSize.width;
+      let height = startSize.height;
+      let x = startPos.x;
+      let y = startPos.y;
+      if (edge.includes('e')) width = startSize.width + dx;
+      if (edge.includes('w')) {
+        width = startSize.width - dx;
+        x = startPos.x + dx;
+      }
+      if (edge.includes('s')) height = startSize.height + dy;
+      if (edge.includes('n')) {
+        height = startSize.height - dy;
+        y = startPos.y + dy;
+      }
+      const rawWidth = width;
+      const rawHeight = height;
+      const nextSize = clampAiSize(width, height);
+      if (edge.includes('w')) x += rawWidth - nextSize.width;
+      if (edge.includes('n')) y += rawHeight - nextSize.height;
+      const nextPos = clampAiPosition(x, y, nextSize.width, nextSize.height);
+      windowSizeRef.current = nextSize;
+      windowPosRef.current = nextPos;
+      setWindowSize(nextSize);
+      setWindowPos(nextPos);
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
@@ -907,6 +1045,48 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+  };
+
+  const beginDrag = (event: React.PointerEvent<HTMLDivElement> | React.MouseEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('button, a, input, textarea, select, label')) return;
+    if (dragEndRef.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const startClientX = event.clientX;
+    const startClientY = event.clientY;
+    const origin = windowPosRef.current;
+    const panel = panelRef.current;
+    const width = panel?.offsetWidth || windowSizeRef.current.width;
+    const height = panel?.offsetHeight || (minimized ? 52 : windowSizeRef.current.height);
+    const move = (ev: PointerEvent | MouseEvent) => {
+      const next = clampAiPosition(
+        origin.x + (ev.clientX - startClientX),
+        origin.y + (ev.clientY - startClientY),
+        width,
+        height,
+      );
+      windowPosRef.current = next;
+      setWindowPos(next);
+    };
+    const end = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', end);
+      dragEndRef.current = null;
+    };
+    dragEndRef.current = end;
+    if ('pointerId' in event) {
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', end);
+      window.addEventListener('pointercancel', end);
+    } else {
+      window.addEventListener('mousemove', move);
+      window.addEventListener('mouseup', end);
+    }
   };
 
   const resizeHandles: { edge: ResizeEdge; className: string }[] = [
@@ -924,12 +1104,20 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
 
   return (
     <div
-      className="fixed bottom-3 left-3 z-40 max-w-[95vw] max-h-[88vh] pointer-events-auto"
-      style={minimized ? { width: windowSize.width } : { width: windowSize.width, height: windowSize.height }}
+      ref={panelRef}
+      className="fixed z-[9999] max-w-[95vw] max-h-[88vh] pointer-events-auto"
+      style={minimized
+        ? { width: windowSize.width, left: windowPos.x, top: windowPos.y }
+        : { width: windowSize.width, height: windowSize.height, left: windowPos.x, top: windowPos.y }}
       dir="rtl"
     >
       <div className={`relative bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col ${minimized ? '' : 'h-full min-h-0'}`}>
-        <div className="bg-gradient-to-r from-blue-600 to-indigo-700 text-white px-3.5 py-2.5 flex items-center justify-between">
+        <div
+          className="bg-gradient-to-r from-blue-600 to-indigo-700 text-white px-3.5 py-2.5 flex items-center justify-between cursor-move select-none touch-none"
+          title="גרור להזזת החלון"
+          onPointerDown={beginDrag}
+          onMouseDown={beginDrag}
+        >
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-7 h-7 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
               <svg className="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">

@@ -87,23 +87,25 @@ const requireAiUser = async (
     where: { id: authUser.userId },
     select: { role: true },
   });
-  const dbRole = String(record?.role || '');
+  const dbRole = String(record?.role || '').trim().toUpperCase();
+  const tokenRole = String(authUser.role || '').trim().toUpperCase();
   if (!record || dbRole === 'STAFF') {
     res.status(403).json({ error: 'העוזר החכם אינו זמין לאנשי הצוות.' });
     return null;
   }
-  if (dbRole === 'CLIENT') {
+  const clientAccount = dbRole === 'CLIENT' || (options?.allowClient === true && tokenRole === 'CLIENT' && !AI_FULL_ROLES.has(dbRole));
+  if (clientAccount) {
     if (!options?.allowClient) {
       res.status(403).json({ error: 'היסטוריית השיחות זמינה לבעלי עסקים ולמנהלי המערכת בלבד.' });
       return null;
     }
     return { userId: authUser.userId, role: 'CLIENT', clientMode: true };
   }
-  if (!AI_FULL_ROLES.has(dbRole) && !AI_FULL_ROLES.has(authUser.role)) {
+  if (!AI_FULL_ROLES.has(dbRole) && !AI_FULL_ROLES.has(tokenRole)) {
     res.status(403).json({ error: 'העוזר החכם זמין לבעלי עסקים ולמנהלי המערכת בלבד.' });
     return null;
   }
-  const role = dbRole === 'BUSINESS_OWNER' || dbRole === 'SUPER_ADMIN' ? dbRole : authUser.role;
+  const role = dbRole === 'BUSINESS_OWNER' || dbRole === 'SUPER_ADMIN' ? dbRole : tokenRole;
   return { userId: authUser.userId, role, clientMode: false };
 };
 
@@ -156,9 +158,19 @@ const reserveClientDailyMessage = async (
   }
 };
 
+const openPublicBusinessWhere = (now: Date): Prisma.BusinessWhereInput => ({
+  subscriptionStatus: { not: 'SUSPENDED' },
+  NOT: {
+    AND: [{ subscriptionStatus: 'TRIAL' }, { trialEndsAt: { lt: now } }],
+  },
+});
+
 const buildClientBookingContext = async (userId: number, identity: string, today: Date) => {
   const now = new Date();
-  const [appointments, businesses, favorites] = await Promise.all([
+  const horizon = new Date(today);
+  horizon.setDate(horizon.getDate() + 14);
+  const openBusiness = openPublicBusinessWhere(now);
+  const [appointments, businesses, favorites, closures] = await Promise.all([
     prisma.appointment.findMany({
       where: {
         clientId: userId,
@@ -166,7 +178,11 @@ const buildClientBookingContext = async (userId: number, identity: string, today
         status: { in: ['CONFIRMED', 'PENDING'] },
         date: { gte: today },
       },
-      include: {
+      select: {
+        date: true,
+        startTime: true,
+        endTime: true,
+        status: true,
         service: { select: { name: true, price: true, durationMinutes: true } },
         business: { select: { name: true, address: true, category: true } },
       },
@@ -174,17 +190,28 @@ const buildClientBookingContext = async (userId: number, identity: string, today
       take: 12,
     }),
     prisma.business.findMany({
-      where: {
-        subscriptionStatus: { not: 'SUSPENDED' },
-        NOT: {
-          AND: [{ subscriptionStatus: 'TRIAL' }, { trialEndsAt: { lt: now } }],
-        },
-      },
+      where: openBusiness,
       select: {
         name: true,
         category: true,
         address: true,
+        cancellationHours: true,
+        reminderLeadHours: true,
+        minAdvanceMinutes: true,
+        maxAdvanceDays: true,
+        bookingOpenUntil: true,
+        waitlistCutoffMinutes: true,
         services: { select: { name: true, price: true, durationMinutes: true }, take: 6 },
+        workingHours: {
+          select: { day: true, isOpen: true, openTime: true, closeTime: true, breakStart: true, breakEnd: true },
+        },
+        staff: {
+          select: {
+            name: true,
+            workingHours: { select: { day: true, isOpen: true, openTime: true, closeTime: true } },
+          },
+          take: 6,
+        },
       },
       orderBy: { name: 'asc' },
       take: 30,
@@ -194,20 +221,49 @@ const buildClientBookingContext = async (userId: number, identity: string, today
       select: { business: { select: { name: true, category: true, address: true } } },
       take: 12,
     }),
+    prisma.blockedTime.findMany({
+      where: { date: { gte: today, lt: horizon }, business: openBusiness },
+      select: {
+        date: true,
+        startTime: true,
+        endTime: true,
+        business: { select: { name: true } },
+        staff: { select: { name: true } },
+      },
+      orderBy: { date: 'asc' },
+      take: 40,
+    }),
   ]);
+
+  const closuresByBusiness = new Map<string, Array<{ date: string; from: string; to: string; staff: string | null }>>();
+  for (const item of closures) {
+    const name = item.business?.name || '';
+    if (!name) continue;
+    const list = closuresByBusiness.get(name) || [];
+    if (list.length >= 4) continue;
+    list.push({
+      date: isoDate(item.date),
+      from: item.startTime,
+      to: item.endTime,
+      staff: item.staff?.name || null,
+    });
+    closuresByBusiness.set(name, list);
+  }
 
   return `
 ${identity}
 תפקיד העוזר: עוזר קביעת תורים וגילוי עסקים עבור הלקוח המחובר בלבד.
-עזור למצוא עסק ושירות, להבין מחיר ומשך טיפול, ולהסביר איך קובעים תור, מבטלים תור או נרשמים לרשימת המתנה במסכי SmartQueue.
-אל תקבע ואל תבטל תור בעצמך, ואל תמציא שעה פנויה. אם חסר מידע על זמינות — הפנה את הלקוח לבחירת העסק והשירות במערכת.
-מותר להשתמש רק בתורים של הלקוח הזה, במועדפים שלו וברשימת העסקים הציבורית למטה. אסור לחשוף טלפון, דוא"ל, הכנסות, לקוחות אחרים או תורים של מישהו אחר.
+עזור למצוא עסק ושירות, להבין מחיר, משך טיפול ושעות פעילות, ולהסביר איך קובעים תור, מבטלים תור או נרשמים לרשימת המתנה במסכי SmartQueue.
+אל תקבע ואל תבטל תור בעצמך, ואל תמציא שעה פנויה. שעות הפעילות והחסימות הן זמינות ציבורית בלבד; שעה פנויה מדויקת נבחרת במסך הקביעה.
+מותר להשתמש רק בתורים של הלקוח הזה, במועדפים שלו, וברשימת העסקים, השירותים והזמינות הציבורית למטה. אסור לחשוף טלפון, דוא"ל, הכנסות, מנוי, לקוחות אחרים או תורים של מישהו אחר.
 ${JSON.stringify({
   upcomingAppointments: appointments.map((appointment) => ({
     date: isoDate(appointment.date),
     time: `${appointment.startTime}-${appointment.endTime}`,
     status: appointment.status,
     service: appointment.service?.name,
+    price: appointment.service?.price,
+    durationMinutes: appointment.service?.durationMinutes,
     business: appointment.business?.name,
     address: appointment.business?.address,
   })),
@@ -221,6 +277,30 @@ ${JSON.stringify({
     category: CATEGORY_LABELS[business.category] || business.category,
     address: business.address,
     services: business.services,
+    availability: {
+      workingHours: business.workingHours.map((hours) => ({
+        day: hours.day,
+        isOpen: hours.isOpen,
+        open: hours.openTime,
+        close: hours.closeTime,
+        break: hours.isOpen ? `${hours.breakStart}-${hours.breakEnd}` : null,
+      })),
+      booking: {
+        cancellationHours: business.cancellationHours,
+        reminderLeadHours: business.reminderLeadHours,
+        minAdvanceMinutes: business.minAdvanceMinutes,
+        maxAdvanceDays: business.maxAdvanceDays,
+        bookingOpenUntil: business.bookingOpenUntil,
+        waitlistCutoffMinutes: business.waitlistCutoffMinutes,
+      },
+      staffHours: business.staff.map((member) => ({
+        name: member.name,
+        openDays: (member.workingHours || [])
+          .filter((hours) => hours.isOpen)
+          .map((hours) => `${hours.day}:${hours.openTime}-${hours.closeTime}`),
+      })),
+      upcomingClosures: closuresByBusiness.get(business.name) || [],
+    },
   })),
 })}
 `.trim();
@@ -301,7 +381,9 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
     const identity = `משתמש מחובר: ${accountName || 'לא מחובר'}. תפקיד: ${role}. תאריך ושעה בישראל: ${nowStr}. עמוד נוכחי: ${currentPath}.`;
     let scopedContext = '';
 
-    if (role === 'BUSINESS_OWNER' && userId) {
+    if (actor.clientMode || role === 'CLIENT') {
+      scopedContext = await buildClientBookingContext(userId, identity, today);
+    } else if (role === 'BUSINESS_OWNER' && userId) {
       const myBusiness = await prisma.business.findFirst({
         where: { ownerId: userId },
         include: {
@@ -448,8 +530,6 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
         defaultTrialDays: settings?.defaultTrialDays ?? 14,
       })}
       `.trim();
-    } else if (actor.clientMode && userId) {
-      scopedContext = await buildClientBookingContext(userId, identity, today);
     } else {
       res.status(403).json({ error: 'העוזר החכם זמין לבעלי עסקים ולמנהלי המערכת בלבד.' });
       return;
