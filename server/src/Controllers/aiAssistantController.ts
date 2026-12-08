@@ -261,6 +261,84 @@ const readAttachedImage = (value: unknown): { mimeType: string; data: string } |
   return { mimeType, data };
 };
 
+type IncomingChatMessage = { sender?: string; text?: string };
+
+const ASSISTANT_FAILURE = 'לא הצלחתי לשלוף תשובה כרגע. נסה לשאול שוב בעוד רגע.';
+
+/** אותו גוף בקשה ל-`/assistant` ול-`/client-chat`: message, messages, history, stream. */
+const readAssistantChatBody = (req: Request) => {
+  const message = String(req.body?.message ?? req.body?.question ?? '').trim();
+  const historySource = Array.isArray(req.body?.history)
+    ? req.body.history
+    : Array.isArray(req.body?.messages)
+      ? req.body.messages
+      : [];
+  const history = (historySource as IncomingChatMessage[]).slice(-8);
+  const stream = req.body?.stream === false
+    ? false
+    : req.body?.stream === true || String(req.headers.accept || '').includes('text/event-stream');
+  return { message, messages: history, history, stream };
+};
+
+const toConversationContents = (history: IncomingChatMessage[], message: string) => {
+  const conversationContents = history
+    .map((item) => ({
+      role: item?.sender === 'USER' ? 'user' : 'model',
+      parts: [{ text: String(item?.text || '').slice(0, 4000) }],
+    }))
+    .filter((item) => item.parts[0]?.text);
+  const lastMessage = conversationContents.at(-1);
+  if (message && (!lastMessage || lastMessage.parts.at(0)?.text !== message)) {
+    conversationContents.push({ role: 'user', parts: [{ text: message }] });
+  }
+  return conversationContents;
+};
+
+const assistantFailureText = (error: unknown): string => {
+  const message = error instanceof Error ? error.message.trim() : '';
+  if (!message || message.length > 300) return ASSISTANT_FAILURE;
+  if (/prisma|GEMINI_API_KEY|stack|secret|node_modules|at\s+\w+\s+\(/i.test(message)) return ASSISTANT_FAILURE;
+  return message;
+};
+
+const beginAssistantSse = (res: Response) => {
+  res.status(200);
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+};
+
+const writeAssistantSse = (res: Response, payload: Record<string, unknown>) => {
+  res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  const flushable = res as Response & { flush?: () => void };
+  if (typeof flushable.flush === 'function') flushable.flush();
+};
+
+const sendAssistantJson = (res: Response, answer: string, offerCopy: boolean) => {
+  res.json({ reply: answer, answer, offerCopy });
+};
+
+const sendAssistantFailure = (res: Response, answer: string) => {
+  res.json({ reply: answer, answer, error: answer, offerCopy: false });
+};
+
+const writeAssistantDone = (
+  res: Response,
+  answer: string,
+  offerCopy: boolean,
+  error?: string,
+) => {
+  writeAssistantSse(res, {
+    done: true,
+    reply: answer,
+    answer,
+    offerCopy,
+    ...(error ? { error } : {}),
+  });
+};
+
 export const askAiAssistant = async (req: Request, res: Response): Promise<void> => {
   try {
     const actor = await requireAiUser(req, res);
@@ -278,7 +356,8 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       return;
     }
 
-    let rawQuestion = String(req.body?.question || '').trim();
+    const chatBody = readAssistantChatBody(req);
+    let rawQuestion = chatBody.message;
     if (!rawQuestion && image) {
       rawQuestion = 'מה מופיע בתמונה, ומה כדאי לבדוק במערכת בעקבותיה?';
     }
@@ -291,24 +370,11 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       return;
     }
 
-    const wantsStream = req.body?.stream === true || String(req.headers.accept || '').includes('text/event-stream');
-    const beginSse = () => {
-      res.status(200);
-      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache, no-transform');
-      res.setHeader('Connection', 'keep-alive');
-      res.setHeader('X-Accel-Buffering', 'no');
-      if (typeof res.flushHeaders === 'function') res.flushHeaders();
-    };
-    const writeSse = (payload: Record<string, unknown>) => {
-      res.write(`data: ${JSON.stringify(payload)}\n\n`);
-      const flushable = res as Response & { flush?: () => void };
-      if (typeof flushable.flush === 'function') flushable.flush();
-    };
+    const wantsStream = chatBody.stream;
+    const writeSse = (payload: Record<string, unknown>) => writeAssistantSse(res, payload);
 
     const userId = actor.userId;
     const currentPath = String(req.body?.currentPath || '/');
-    const rawHistory = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
     const nowStr = new Date().toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' });
     const today = startOfToday();
 
@@ -479,18 +545,7 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       ? '\n\nהמשתמש צירף תמונה לשאלה. ענה לפי מה שנראה בתמונה ובהקשר של SmartQueue, ואל תמציא טקסט שאינו קריא בה.'
       : '';
     const systemInstruction = `${PLATFORM_GUIDE}\n\n${scopedContext}${imageNote}`;
-    const conversationContents = rawHistory.map((message: any) => ({
-      role: message.sender === 'USER' ? 'user' : 'model',
-      parts: [{ text: String(message.text || '') }],
-    }));
-
-    const lastMessage = conversationContents.at(-1);
-    if (!lastMessage || lastMessage.parts.at(0)?.text !== rawQuestion) {
-      conversationContents.push({
-        role: 'user',
-        parts: [{ text: rawQuestion }],
-      });
-    }
+    const conversationContents = toConversationContents(chatBody.history, rawQuestion);
 
     const request = {
       systemInstruction,
@@ -506,7 +561,7 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
         res.status(403).json({ error: 'אין הרשאה להשתמש בעוזר החכם.' });
         return;
       }
-      beginSse();
+      beginAssistantSse(res);
       try {
         const result = await AiService.streamAssistantAnswer(
           clientMayUseAssistant
@@ -516,35 +571,25 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
             if (delta) writeSse({ delta });
           },
         );
-        writeSse({ done: true, answer: result.answer, offerCopy: result.offerCopy });
+        writeAssistantDone(res, result.answer, result.offerCopy);
       } catch (streamError) {
         console.error('askAiAssistant stream error:', streamError);
-        writeSse({
-          done: true,
-          answer: 'לא הצלחתי לשלוף את נתוני החשבון כרגע. נסה לשאול שוב בעוד רגע.',
-          offerCopy: false,
-        });
+        const failure = assistantFailureText(streamError);
+        writeAssistantDone(res, failure, false, failure);
       }
       res.end();
       return;
     }
 
     const result = await AiService.generateAssistantAnswer(request);
-
-    res.json({
-      answer: result.answer,
-      offerCopy: result.offerCopy,
-    });
+    sendAssistantJson(res, result.answer, result.offerCopy);
   } catch (err: any) {
     console.error('askAiAssistant error:', err);
     if (res.headersSent) {
       res.end();
       return;
     }
-    res.json({
-      answer: 'לא הצלחתי לשלוף את נתוני החשבון כרגע. נסה לשאול שוב בעוד רגע.',
-      offerCopy: false,
-    });
+    sendAssistantFailure(res, assistantFailureText(err));
   }
 };
 
@@ -746,7 +791,8 @@ export const askClientAiChat = async (req: Request, res: Response): Promise<void
       return;
     }
 
-    const rawQuestion = String(req.body?.question || '').trim();
+    const chatBody = readAssistantChatBody(req);
+    const rawQuestion = chatBody.message;
     if (!rawQuestion) {
       res.status(400).json({ error: 'יש להזין שאלה.' });
       return;
@@ -756,67 +802,40 @@ export const askClientAiChat = async (req: Request, res: Response): Promise<void
       return;
     }
 
-    const wantsStream = req.body?.stream === true || String(req.headers.accept || '').includes('text/event-stream');
     const systemInstruction = await buildClientChatSystemPrompt(userId, record.name || '');
-    const rawHistory = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
-    const conversationContents = rawHistory.map((message: any) => ({
-      role: message?.sender === 'USER' ? 'user' : 'model',
-      parts: [{ text: String(message?.text || '').slice(0, 4000) }],
-    })).filter((message: { parts: Array<{ text: string }> }) => message.parts[0]?.text);
-    const lastMessage = conversationContents.at(-1);
-    if (!lastMessage || lastMessage.parts.at(0)?.text !== rawQuestion) {
-      conversationContents.push({ role: 'user', parts: [{ text: rawQuestion }] });
-    }
-
     const request = {
       systemInstruction,
-      contents: conversationContents,
+      contents: toConversationContents(chatBody.history, rawQuestion),
       question: rawQuestion,
       image: null,
       bookingAssistant: true,
     };
 
-    if (wantsStream) {
-      res.status(200);
-      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache, no-transform');
-      res.setHeader('Connection', 'keep-alive');
-      res.setHeader('X-Accel-Buffering', 'no');
-      if (typeof res.flushHeaders === 'function') res.flushHeaders();
-      const writeSse = (payload: Record<string, unknown>) => {
-        res.write(`data: ${JSON.stringify(payload)}\n\n`);
-        const flushable = res as Response & { flush?: () => void };
-        if (typeof flushable.flush === 'function') flushable.flush();
-      };
+    if (chatBody.stream) {
+      beginAssistantSse(res);
       try {
         const result = await AiService.streamAssistantAnswer(request, (delta) => {
-          if (delta) writeSse({ delta });
+          if (delta) writeAssistantSse(res, { delta });
         });
-        writeSse({ done: true, answer: result.answer, offerCopy: result.offerCopy });
+        writeAssistantDone(res, result.answer, result.offerCopy);
       } catch (streamError) {
         console.error('askClientAiChat stream error:', streamError);
-        writeSse({
-          done: true,
-          answer: 'לא הצלחתי לשלוף תשובה כרגע. נסה לשאול שוב בעוד רגע.',
-          offerCopy: false,
-        });
+        const failure = assistantFailureText(streamError);
+        writeAssistantDone(res, failure, false, failure);
       }
       res.end();
       return;
     }
 
     const result = await AiService.generateAssistantAnswer(request);
-    res.json({ answer: result.answer, offerCopy: result.offerCopy });
+    sendAssistantJson(res, result.answer, result.offerCopy);
   } catch (err) {
     console.error('askClientAiChat error:', err);
     if (res.headersSent) {
       res.end();
       return;
     }
-    res.json({
-      answer: 'לא הצלחתי לשלוף תשובה כרגע. נסה לשאול שוב בעוד רגע.',
-      offerCopy: false,
-    });
+    sendAssistantFailure(res, assistantFailureText(err));
   }
 };
 

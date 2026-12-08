@@ -338,7 +338,12 @@ const readAssistantStream = async (
     }
     if (event.done) {
       offerCopy = Boolean(event.offerCopy);
-      if (typeof event.answer === 'string') finalAnswer = event.answer;
+      const reply = typeof event.reply === 'string' ? event.reply.trim() : '';
+      const answer = typeof event.answer === 'string' ? event.answer.trim() : '';
+      const error = typeof event.error === 'string' ? event.error.trim() : '';
+      finalAnswer = reply || answer || error;
+    } else if (typeof event.error === 'string' && event.error.trim()) {
+      finalAnswer = event.error.trim();
     }
   };
   while (true) {
@@ -358,6 +363,41 @@ const readAssistantStream = async (
 
 const isConversationHistoryDenial = (status?: number, message?: string) =>
   status === 403 && String(message || '').includes('היסטוריית השיחות');
+
+const CONNECTION_FALLBACK = 'לא הצלחתי להתחבר כרגע. נסה לשאול שוב בעוד רגע.';
+
+const serverChatText = (data: any, preferError = false): string => {
+  if (!data || typeof data !== 'object') return '';
+  const reply = String(data.reply || '').trim();
+  const answer = String(data.answer || '').trim();
+  const error = String(data.error || '').trim();
+  const note = typeof data.message === 'string' ? data.message.trim() : '';
+  if (preferError) return error || reply || answer || note;
+  return reply || answer || error || note;
+};
+
+const readResponseMessage = async (response: Response, preferError = false): Promise<string> => {
+  const contentType = response.headers.get('content-type') || '';
+  if (contentType.includes('text/event-stream') && response.body) {
+    try {
+      const result = await readAssistantStream(response, () => undefined);
+      return result.answer === 'לא התקבלה תשובה כרגע.' ? '' : result.answer;
+    } catch {
+      return '';
+    }
+  }
+  try {
+    return serverChatText(await response.json(), preferError);
+  } catch {
+    try {
+      const text = (await response.text()).trim();
+      if (!text || text.startsWith('<')) return '';
+      return text.slice(0, 500);
+    } catch {
+      return '';
+    }
+  }
+};
 
 export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClose }) => {
   const { user, loading: authLoading } = useAuth();
@@ -789,13 +829,16 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
     streamingRef.current = true;
     stopSpeaking();
 
-    const assistantPath = isClient ? '/ai/client-chat' : '/ai/assistant';
+    const historyPayload = updatedHistory.slice(-6).map((message) => ({ sender: message.sender, text: message.text }));
+    const messageText = display === 'מה מופיע בתמונה?' && !clean ? '' : display;
     const payload = {
-      question: display === 'מה מופיע בתמונה?' && !clean ? '' : display,
-      image: !isClient && attachment ? { mimeType: attachment.mimeType, data: attachment.data } : undefined,
-      history: updatedHistory.slice(-6).map((message) => ({ sender: message.sender, text: message.text })),
+      message: messageText,
+      question: messageText,
+      messages: historyPayload,
+      history: historyPayload,
       currentPath: window.location.pathname,
-      stream: true,
+      stream: true as boolean,
+      image: !isClient && attachment ? { mimeType: attachment.mimeType, data: attachment.data } : undefined,
     };
     const appendDelta = (delta: string) => {
       setMessages((prev) => {
@@ -807,78 +850,65 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
         return next;
       });
     };
+    const deniedFallback = isClient
+      ? 'עוזר קביעת התורים זמין ללקוחות מחוברים בלבד.'
+      : 'אין הרשאה להשתמש בעוזר החכם.';
     let assistantMessage: ChatMessage = {
       sender: 'ASSISTANT',
-      text: 'לא הצלחתי להתחבר כרגע. נסה לשאול שוב בעוד רגע.',
+      text: CONNECTION_FALLBACK,
+    };
+    const applyText = (text: string, offerCopy?: boolean) => {
+      const cleanText = text.trim();
+      if (!cleanText) return false;
+      assistantMessage = { sender: 'ASSISTANT', text: cleanText, offerCopy };
+      return true;
+    };
+    const token = localStorage.getItem('token');
+    const base = String(axiosClient.defaults.baseURL || '').replace(/\/$/, '');
+    const requestChat = (path: string, body: typeof payload) => fetch(`${base}${path}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: body.stream ? 'text/event-stream' : 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+    const consumeChatResponse = async (response: Response) => {
+      const contentType = response.headers.get('content-type') || '';
+      if (!response.ok) {
+        const serverError = await readResponseMessage(response, true);
+        if (!applyText(serverError)) {
+          applyText(response.status === 401 || response.status === 403 ? deniedFallback : CONNECTION_FALLBACK);
+        }
+        return;
+      }
+      if (contentType.includes('text/event-stream') && response.body) {
+        const result = await readAssistantStream(response, appendDelta);
+        applyText(result.answer, result.offerCopy);
+        return;
+      }
+      const data = await response.json();
+      applyText(serverChatText(data) || 'לא התקבלה תשובה כרגע.', Boolean(data?.offerCopy));
     };
     try {
-      const token = localStorage.getItem('token');
-      const base = String(axiosClient.defaults.baseURL || '').replace(/\/$/, '');
-      const response = await fetch(`${base}${assistantPath}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'text/event-stream',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify(payload),
-      });
-      const contentType = response.headers.get('content-type') || '';
-      if (response.status === 401 || response.status === 403) {
-        let serverError = '';
-        try {
-          const denied = await response.json();
-          serverError = String(denied?.error || denied?.answer || '');
-        } catch {
-          serverError = '';
-        }
-        assistantMessage = {
-          sender: 'ASSISTANT',
-          text: serverError || (isClient
-            ? 'עוזר קביעת התורים זמין ללקוחות מחוברים בלבד.'
-            : 'אין הרשאה להשתמש בעוזר החכם.'),
-        };
-      } else if (!response.ok) {
-        throw new Error('stream-http');
-      } else if (contentType.includes('text/event-stream') && response.body) {
-        const result = await readAssistantStream(response, appendDelta);
-        assistantMessage = {
-          sender: 'ASSISTANT',
-          text: result.answer || 'לא התקבלה תשובה כרגע.',
-          offerCopy: result.offerCopy,
-        };
-      } else {
-        const data = await response.json();
-        assistantMessage = {
-          sender: 'ASSISTANT',
-          text: data?.answer || 'לא התקבלה תשובה כרגע.',
-          offerCopy: Boolean(data?.offerCopy),
-        };
+      const primaryPath = isClient ? '/ai/client-chat' : '/ai/assistant';
+      let response = await requestChat(primaryPath, payload);
+      if (isClient && response.status === 404) {
+        response = await requestChat('/ai/assistant', payload);
       }
-    } catch (err: any) {
+      await consumeChatResponse(response);
+    } catch {
       try {
-        const res = await axiosClient.post(assistantPath, {
-          question: payload.question,
-          image: isClient ? undefined : payload.image,
-          history: payload.history,
-          currentPath: payload.currentPath,
-        });
-        assistantMessage = {
-          sender: 'ASSISTANT',
-          text: res.data?.answer || 'לא התקבלה תשובה כרגע.',
-          offerCopy: Boolean(res.data?.offerCopy),
-        };
-      } catch (fallbackErr: any) {
-        const deniedText = String(fallbackErr?.response?.data?.error || '');
-        const deniedStatus = Number(fallbackErr?.response?.status || 0);
-        if (deniedStatus === 401 || deniedStatus === 403) {
-          assistantMessage = {
-            sender: 'ASSISTANT',
-            text: deniedText || (isClient
-              ? 'עוזר קביעת התורים זמין ללקוחות מחוברים בלבד.'
-              : 'אין הרשאה להשתמש בעוזר החכם.'),
-          };
+        const jsonPayload = { ...payload, stream: false };
+        const primaryPath = isClient ? '/ai/client-chat' : '/ai/assistant';
+        let response = await requestChat(primaryPath, jsonPayload);
+        if (isClient && response.status === 404) {
+          response = await requestChat('/ai/assistant', jsonPayload);
         }
+        await consumeChatResponse(response);
+      } catch {
+        // אין גוף תשובה מהשרת, אז נשארת הודעת החיבור הכללית.
       }
     } finally {
       streamingRef.current = false;
