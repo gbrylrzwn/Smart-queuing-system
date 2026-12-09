@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
-import axiosClient from '../api/axiosClient';
+import { http } from '../api/http';
 import { useAuth } from '../context/AuthContext';
 
 import Home from '../pages/Home';
@@ -116,7 +116,7 @@ const AppRouter: React.FC<{ shellAssistant?: boolean }> = ({ shellAssistant = tr
   const [assistantRequested, setAssistantRequested] = useState(false);
 
   useEffect(() => {
-    axiosClient
+    http
       .get('/admin/settings')
       .then((res) => {
         setMaintenanceMode(Boolean(res.data?.settings?.maintenanceMode));

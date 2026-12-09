@@ -12,4 +12,13 @@ html = html.replace(/<link\b([^>]*?)>/gi, (match) => {
   return `<link rel="preload" href="${file}" as="style" onload="this.onload=null;this.rel='stylesheet'"/><noscript><link rel="stylesheet" href="${file}"/></noscript>`;
 });
 
+html = html.replace(/<script\b([^>]*)>/gi, (match) => {
+  if (!/\bsrc\s*=/i.test(match)) return match;
+  let tag = match.replace(/\sasync(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?/gi, '');
+  if (!/\sdefer(?:\s*=|\s|>|\/>)/i.test(tag)) {
+    tag = tag.replace(/<script\b/i, '<script defer="defer"');
+  }
+  return tag;
+});
+
 fs.writeFileSync(htmlPath, html);

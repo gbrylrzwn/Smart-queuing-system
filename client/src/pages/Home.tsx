@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, Navigate } from 'react-router-dom';
-import axiosClient from '../api/axiosClient';
+import { http } from '../api/http';
 import { Business, BusinessCategory } from '../types';
 import Navbar from '../components/layout/Navbar';
 import { useAuth } from '../context/AuthContext';
@@ -276,15 +276,13 @@ const Home: React.FC = () => {
     const fetchHomeData = async () => {
       try {
         setError(null);
-        const response = await axiosClient.get('/business/all');
+        const response = await http.get('/business/all');
         setBusinesses(response.data.businesses || []);
 
         if (user) {
           const favoritesRequestId = ++favoritesRequestRef.current;
           try {
-            const favResponse = await axiosClient.get('/business/my-favorites', {
-              params: { _: Date.now() },
-            });
+            const favResponse = await http.get(`/business/my-favorites?_=${Date.now()}`);
             if (favoritesRequestId === favoritesRequestRef.current) {
               const favoriteIds = readFavoriteIds(favResponse.data) ?? idsFromFavoriteRecords(favResponse.data?.favorites);
               setFavorites(favoriteIds);
@@ -294,7 +292,7 @@ const Home: React.FC = () => {
             // Keep the business catalog usable when favorites cannot be loaded.
           }
 
-          const ordersRes = await axiosClient.get('/appointments/my-orders');
+          const ordersRes = await http.get('/appointments/my-orders');
           const allOrders: any[] = ordersRes.data.appointments || [];
           const now = new Date();
           const activeCount = allOrders.filter((app) => {
@@ -323,7 +321,7 @@ const Home: React.FC = () => {
 
     const timerId = window.setInterval(async () => {
       try {
-        const ordersRes = await axiosClient.get('/appointments/my-orders');
+        const ordersRes = await http.get('/appointments/my-orders');
         const allOrders: any[] = ordersRes.data.appointments || [];
         const now = new Date();
         const activeCount = allOrders.filter((app) => {
@@ -480,7 +478,7 @@ const Home: React.FC = () => {
     } else {
       favoritesRequestRef.current += 1;
       try {
-        await axiosClient.post(`/business/${businessId}/favorite`);
+        await http.post(`/business/${businessId}/favorite`);
         setFavorites((prev) => {
           const next = prev.includes(businessId) ? prev : [...prev, businessId];
           writeCachedFavoriteIds(next);
@@ -498,7 +496,7 @@ const Home: React.FC = () => {
     if (!Number.isFinite(businessId)) return;
     favoritesRequestRef.current += 1;
     try {
-      const response = await axiosClient.delete(`/business/${businessId}/favorite`);
+      const response = await http.delete(`/business/${businessId}/favorite`);
       const returnedIds = readFavoriteIds(response.data);
       if (returnedIds?.includes(businessId)) {
         showToast('נכשלנו בהסרת העסק מהמועדפים.');

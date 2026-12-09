@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { UserRole } from '../../types';
-import axiosClient from '../../api/axiosClient';
+import { http } from '../../api/http';
 import Navbar from '../layout/Navbar';
 
 interface ProtectedRouteProps {
@@ -24,7 +24,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, enforceCl
     const checkStaffAccess = async (silent: boolean) => {
       try {
         if (!silent) setCheckingSubscription(true);
-        await axiosClient.get('/staff/my-dashboard?access=1');
+        await http.get('/staff/my-dashboard?access=1');
         if (!cancelled) setStaffSuspended(false);
       } catch (err: any) {
         if (!cancelled) setStaffSuspended(err?.response?.data?.code === 'BUSINESS_SUSPENDED');
@@ -56,7 +56,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, enforceCl
 
       try {
         setCheckingSubscription(true);
-        const res = await axiosClient.get('/business/my-business');
+        const res = await http.get('/business/my-business');
         if (cancelled) return;
         const biz = res.data?.business;
         if (biz && biz.subscriptionStatus === 'SUSPENDED') {
