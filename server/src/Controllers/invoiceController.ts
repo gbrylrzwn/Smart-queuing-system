@@ -219,6 +219,11 @@ export class InvoiceController {
       }
 
       const invoiceId = Number(req.params.id);
+      const invoiceOwner = await prisma.invoice.findUnique({ where: { id: invoiceId }, select: { businessId: true } });
+      if (invoiceOwner && invoiceOwner.businessId !== business.id) {
+        res.status(403).json({ error: 'אין הרשאה לגשת למסמך של עסק אחר.' });
+        return;
+      }
       const invoice = await prisma.invoice.findFirst({ where: { id: invoiceId, businessId: business.id } });
       if (!invoice) {
         res.status(404).json({ error: 'המסמך לא נמצא.' });
@@ -264,6 +269,11 @@ export class InvoiceController {
       }
 
       const invoiceId = Number(req.params.id);
+      const invoiceOwner = await prisma.invoice.findUnique({ where: { id: invoiceId }, select: { businessId: true } });
+      if (invoiceOwner && invoiceOwner.businessId !== business.id) {
+        res.status(403).json({ error: 'אין הרשאה לגשת למסמך של עסק אחר.' });
+        return;
+      }
       const invoice = await prisma.invoice.findFirst({ where: { id: invoiceId, businessId: business.id } });
       if (!invoice) {
         res.status(404).json({ error: 'המסמך לא נמצא.' });

@@ -1,0 +1,11 @@
+{
+  "name": "smartqueue-master-qa",
+  "private": true,
+  "scripts": {
+    "test": "playwright test",
+    "report": "playwright show-report ../playwright-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.1"
+  }
+}

@@ -26,6 +26,12 @@ server/dist/
 coverage/
 client/coverage/
 server/coverage/
+e2e/node_modules/
+e2e/.qa-state.json
+e2e/test-results/
+e2e/first-run.json
+e2e/last-run.json
+test-results/
 
 # 5. קבצי לוגים ותיעוד שגיאות זמניים
 *.log

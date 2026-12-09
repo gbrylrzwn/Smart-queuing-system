@@ -223,6 +223,13 @@ export const register = async (req: Request, res: Response, next: NextFunction):
       }
     }
 
+    const requestedRole = String(role || 'CLIENT').trim().toUpperCase();
+    if (requestedRole === 'SUPER_ADMIN' || requestedRole === 'ADMIN' || requestedRole === 'STAFF') {
+      res.status(403).json({ error: 'אין הרשאה להרשמה עצמית לתפקיד זה.' });
+      return;
+    }
+    const safeRole = requestedRole === 'BUSINESS_OWNER' ? 'BUSINESS_OWNER' : 'CLIENT';
+
     const hashedPassword = await bcrypt.hash(password, 10);
 
     const newUser = await prisma.user.create({
@@ -231,7 +238,7 @@ export const register = async (req: Request, res: Response, next: NextFunction):
         email: cleanEmail,
         password: hashedPassword,
         phone: cleanPhone,
-        role: role || 'CLIENT',
+        role: safeRole,
       },
       select: {
         id: true,

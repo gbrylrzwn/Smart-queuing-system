@@ -11,6 +11,7 @@ type BoardRow = {
   startTime: string;
   endTime: string;
   calledAt: Date | null;
+  arrivedAt?: Date | null;
   isWalkIn: boolean;
   walkInName: string | null;
   client: { name: string | null } | null;
@@ -390,6 +391,7 @@ export class QueueAddonController {
           serviceName: row.service?.name || '',
           startTime,
           calledAt: row.calledAt,
+          arrived: Boolean(row.arrivedAt),
         };
       });
 
@@ -512,6 +514,16 @@ export class QueueAddonController {
 
       const code = String(crypto.randomInt(0, 10000)).padStart(4, '0');
       const smsText = `קוד האימות לכניסה ל-${business.name} הוא: ${code}. הקוד תקף ל-5 דקות.`;
+      const providerReady = Boolean(process.env.SMS4FREE_API_KEY && process.env.SMS4FREE_USER && process.env.SMS4FREE_PASS);
+      if (!providerReady && process.env.NODE_ENV !== 'production') {
+        otpStore.set(storeKey, { code, expiresAt: Date.now() + 5 * 60 * 1000, attempts: 0, sentAt: Date.now() });
+        console.log(`\n🔐 [קוד עמדת כניסה ${business.name} (${phone})]: ${code}\n`);
+        res.status(200).json({
+          message: `מצב בדיקה: קוד האימות שלך הוא ${code}`,
+          devCode: code,
+        });
+        return;
+      }
       const delivery = await sendBusinessSms(business.id, phone, smsText);
       if (delivery === 'quota') {
         res.status(403).json({ error: 'מכסת ההודעות של העסק נוצלה. פנו לצוות הקבלה.' });

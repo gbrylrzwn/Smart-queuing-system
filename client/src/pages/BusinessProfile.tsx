@@ -560,6 +560,21 @@ const BusinessProfile: React.FC = () => {
     }
 
 
+    const isDateUnbookable = (isoDate: string) => {
+        const parsed = new Date(`${isoDate}T12:00:00`);
+        const weekday = parsed.getDay();
+        const hours = (business as any)?.workingHours || [];
+        if (hours.some((item: any) => Number(item.day) === weekday && item.isOpen === false)) return true;
+        const blocks = (business as any)?.blockedTimes || [];
+        return blocks.some((block: any) => {
+            if (String(block.startTime || '') !== '00:00') return false;
+            if (!String(block.endTime || '').startsWith('23:59')) return false;
+            const when = new Date(block.date);
+            const key = `${when.getFullYear()}-${String(when.getMonth() + 1).padStart(2, '0')}-${String(when.getDate()).padStart(2, '0')}`;
+            return key === isoDate;
+        });
+    };
+
     return (
         <div className="min-h-screen bg-gray-50 flex flex-col font-sans relative pb-20" dir="rtl">
             <Navbar />
@@ -797,9 +812,10 @@ const BusinessProfile: React.FC = () => {
                                             <button
                                                 key={day.fullDate}
                                                 type="button"
-                                                disabled={blockedByHorizon}
+                                                data-date={day.fullDate}
+                                                disabled={blockedByHorizon || isDateUnbookable(day.fullDate)}
                                                 onClick={() => {
-                                                    if (blockedByHorizon || day.fullDate < jerusalemTodayKey()) return;
+                                                    if (blockedByHorizon || isDateUnbookable(day.fullDate) || day.fullDate < jerusalemTodayKey()) return;
                                                     setSelectedDate(day.fullDate);
                                                     const m = document.getElementById('calendar-popup-modal');
                                                     if (m) m.classList.add('hidden');

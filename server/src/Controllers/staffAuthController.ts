@@ -255,9 +255,9 @@ export class StaffAuthController {
     try {
       const userId = Number((req as any).user?.userId || (req as any).user?.id);
       const appointmentId = Number(req.params.appointmentId);
-      const { status } = req.body;
+      const requested = String(req.body?.status || '');
 
-      if (!['CONFIRMED', 'COMPLETED'].includes(status)) {
+      if (!['CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'PAID', 'NO_SHOW'].includes(requested)) {
         res.status(400).json({ error: 'סטטוס לא מורשה לעדכון ע"י איש צוות.' });
         return;
       }
@@ -281,9 +281,28 @@ export class StaffAuthController {
         return;
       }
 
+      if (requested === 'NO_SHOW') {
+        const [startHour, startMinute] = String(appointment.startTime || '00:00').split(':').map(Number);
+        const startAt = new Date(appointment.date);
+        startAt.setHours(startHour || 0, startMinute || 0, 0, 0);
+        if (startAt.getTime() > Date.now()) {
+          res.status(400).json({ error: 'לא ניתן לסמן אי-הגעה לפני מועד התור.' });
+          return;
+        }
+      }
+
+      const nextStatus = requested === 'NO_SHOW'
+        ? 'NO_SHOW'
+        : requested === 'COMPLETED' || requested === 'PAID'
+          ? 'PAID'
+          : 'CONFIRMED';
       const updated = await prisma.appointment.update({
         where: { id: appointmentId },
-        data: { status },
+        data: {
+          status: nextStatus,
+          calledAt: requested === 'NO_SHOW' ? null : appointment.calledAt || new Date(),
+          ...(requested === 'NO_SHOW' ? { isUnpaid: false } : {}),
+        },
       });
 
       res.status(200).json({ appointment: updated });

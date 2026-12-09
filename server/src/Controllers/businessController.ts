@@ -495,6 +495,15 @@ export class BusinessController {
           ? new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000)
           : null;
 
+      const defaultHours = workingHours || Array.from({ length: 7 }, (_, day) => ({
+        day,
+        isOpen: day !== 6,
+        openTime: '09:00',
+        closeTime: '17:00',
+        breakStart: '13:00',
+        breakEnd: '14:00'
+      }));
+
       const result = await prisma.$transaction(async (tx) => {
         const newBusiness = await tx.business.create({
           data: {
@@ -511,34 +520,23 @@ export class BusinessController {
           }
         });
 
-        const defaultHours = workingHours || Array.from({ length: 7 }, (_, day) => ({
-          day,
-          isOpen: day !== 6,
-          openTime: '09:00',
-          closeTime: '17:00',
-          breakStart: '13:00',
-          breakEnd: '14:00'
-        }));
-
-        for (const hours of defaultHours) {
-          await tx.workingHours.create({
-            data: {
-              day: Number(hours.day),
-              isOpen: Boolean(hours.isOpen),
-              openTime: hours.openTime,
-              closeTime: hours.closeTime,
-              breakStart: hours.breakStart,
-              breakEnd: hours.breakEnd,
-              businessId: newBusiness.id
-            }
-          });
-        }
+        await tx.workingHours.createMany({
+          data: defaultHours.map((hours: { day: number; isOpen: boolean; openTime: string; closeTime: string; breakStart: string; breakEnd: string }) => ({
+            day: Number(hours.day),
+            isOpen: Boolean(hours.isOpen),
+            openTime: hours.openTime,
+            closeTime: hours.closeTime,
+            breakStart: hours.breakStart,
+            breakEnd: hours.breakEnd,
+            businessId: newBusiness.id,
+          })),
+        });
 
         return await tx.business.findUnique({
           where: { id: newBusiness.id },
           include: { services: true, workingHours: true }
         });
-      });
+      }, { timeout: 20000 });
 
       const updatedUser = await prisma.user.findUnique({
         where: { id: ownerId },

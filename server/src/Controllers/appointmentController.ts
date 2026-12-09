@@ -9,6 +9,15 @@ import { GoogleCalendarController } from './googleCalendarController';
 
 import { isCurrentlyShabbat } from '../Utils/shabbatHelper';
 
+const businessRowCache = new Map<number, { at: number; row: any }>();
+const cachedBusiness = async (id: number) => {
+  const hit = businessRowCache.get(id);
+  if (hit && Date.now() - hit.at < 20000) return hit.row;
+  const row = await prisma.business.findUnique({ where: { id } });
+  if (row) businessRowCache.set(id, { at: Date.now(), row });
+  return row;
+};
+
 export class AppointmentController {
 
   public static async getAppointmentByConfirmToken(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -178,9 +187,10 @@ export class AppointmentController {
 
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.setHeader('Pragma', 'no-cache');
+      if (req.query.fresh === '1') QueueService.bustOpenings(businessId);
       const scheduleRevision = AvailabilityCache.current(businessId);
 
-      const business = await prisma.business.findUnique({ where: { id: businessId } });
+      const business = await cachedBusiness(businessId);
       if (business && (await isCurrentlyShabbat(business.latitude, business.longitude))) {
         res.status(200).json({
           slots: [],
@@ -409,6 +419,8 @@ export class AppointmentController {
         return;
       }
 
+      const lockedInsert = Boolean(staffId) && !req.body.clientPackageId;
+      if (!lockedInsert) {
       const clientFutureApps = await prisma.appointment.findMany({
         where: {
           clientId: clientId,
@@ -443,7 +455,8 @@ export class AppointmentController {
         });
         return;
       }
-      const targetBiz = await prisma.business.findUnique({ where: { id: Number(businessId) } });
+      }
+      const targetBiz = await cachedBusiness(Number(businessId));
       if (targetBiz && (await isCurrentlyShabbat(targetBiz.latitude, targetBiz.longitude))) {
         res.status(403).json({
           error: 'שבת שלום! לא ניתן לקבוע תורים במהלך השבת. המערכת תיפתח אוטומטית מיד עם צאת השבת.',
@@ -469,83 +482,88 @@ export class AppointmentController {
         clientPackageId: req.body.clientPackageId ? Number(req.body.clientPackageId) : null,
 
         dateStr: String(date),
-        startTime: String(startTime)
+        startTime: String(startTime),
+        lockedInsert,
       });
-      const bookingClient = clientId
+      const countedNoShows = Object.prototype.hasOwnProperty.call(newAppointment, 'clientNoShowCount')
+        ? Number(newAppointment.clientNoShowCount || 0)
+        : null;
+      const bookingClient = countedNoShows == null && targetBiz?.smartBiEnabled && clientId
         ? await prisma.user.findUnique({ where: { id: Number(clientId) } })
         : null;
+      const clientNoShowCount = countedNoShows ?? Number(bookingClient?.noShowCount || 0);
       const needsApproval = Boolean(
         targetBiz?.smartBiEnabled &&
-        bookingClient &&
-        (bookingClient.noShowCount || 0) >= (targetBiz?.maxNoShowsAllowed || 2)
+        clientNoShowCount >= (targetBiz?.maxNoShowsAllowed || 2)
       );
+      let actualStatus = newAppointment.status || 'CONFIRMED';
       if (needsApproval) {
         await prisma.appointment.update({
           where: { id: newAppointment.id },
           data: { status: 'PENDING' },
         });
+        actualStatus = 'PENDING';
       } else if (newAppointment.status !== 'CONFIRMED') {
         await prisma.appointment.update({
           where: { id: newAppointment.id },
           data: { status: 'CONFIRMED' },
         });
+        actualStatus = 'CONFIRMED';
       }
-      const storedBooking = await prisma.appointment.findUnique({
-        where: { id: newAppointment.id },
-        select: { status: true },
-      });
-      const actualStatus = storedBooking?.status || 'CONFIRMED';
       const responseAppointment = { ...newAppointment, status: actualStatus };
-
-      const ownerUser = await prisma.user.findUnique({ where: { id: newAppointment.business.ownerId } });
-      const clientUser = await prisma.user.findUnique({ where: { id: clientId } });
-      await GoogleCalendarController.syncAppointmentToGoogle(Number(businessId), {
-        ...newAppointment,
-        client: clientUser,
-      });
 
       const staffNote = newAppointment.staffName ? ` אצל ${newAppointment.staffName}` : '';
       const formattedDate = QueueService.dottedFromIso(String(date));
-
-      if (ownerUser) {
-        await NotificationService.notifyUser({
-          userId: ownerUser.id,
-          businessId: Number(businessId),
-          phone: ownerUser.phone,
-          title: '📅 תור חדש נקבע ביומן',
-          message: `${clientUser?.name || 'לקוח'} קבע תור ל-${newAppointment.service.name}${staffNote} בתאריך ${formattedDate} בשעה ${newAppointment.startTime}.`,
-          type: 'BOOKING'
+      const sideEffects = (async () => {
+        const [ownerUser, clientUser] = await Promise.all([
+          prisma.user.findUnique({ where: { id: newAppointment.business.ownerId } }),
+          prisma.user.findUnique({ where: { id: clientId } }),
+        ]);
+        await GoogleCalendarController.syncAppointmentToGoogle(Number(businessId), {
+          ...newAppointment,
+          client: clientUser,
         });
-      }
-
-      if (clientUser) {
-        const awaitingApproval = responseAppointment.status === 'PENDING';
-        await NotificationService.notifyUser({
-          userId: clientUser.id,
-          businessId: Number(businessId),
-          phone: clientUser.phone,
-          email: clientUser.email,
-          title: awaitingApproval ? '⏳ בקשת התור התקבלה' : '✅ התור שלך אושר',
-          message: awaitingApproval
-            ? `הבקשה שלך ב-${newAppointment.business.name}${staffNote} לתאריך ${formattedDate} בשעה ${newAppointment.startTime} התקבלה וממתינה לאישור בית העסק.`
-            : `התור שלך ב-${newAppointment.business.name}${staffNote} נקבע לתאריך ${formattedDate} בשעה ${newAppointment.startTime}.`,
-          type: 'BOOKING'
-        });
-      }
-
-      await prisma.favorite.upsert({
-        where: {
-          userId_businessId: {
+        if (ownerUser) {
+          await NotificationService.notifyUser({
+            userId: ownerUser.id,
+            businessId: Number(businessId),
+            phone: ownerUser.phone,
+            title: '📅 תור חדש נקבע ביומן',
+            message: `${clientUser?.name || 'לקוח'} קבע תור ל-${newAppointment.service.name}${staffNote} בתאריך ${formattedDate} בשעה ${newAppointment.startTime}.`,
+            type: 'BOOKING'
+          });
+        }
+        if (clientUser) {
+          const awaiting = responseAppointment.status === 'PENDING';
+          await NotificationService.notifyUser({
+            userId: clientUser.id,
+            businessId: Number(businessId),
+            phone: clientUser.phone,
+            email: clientUser.email,
+            title: awaiting ? '⏳ בקשת התור התקבלה' : '✅ התור שלך אושר',
+            message: awaiting
+              ? `הבקשה שלך ב-${newAppointment.business.name}${staffNote} לתאריך ${formattedDate} בשעה ${newAppointment.startTime} התקבלה וממתינה לאישור בית העסק.`
+              : `התור שלך ב-${newAppointment.business.name}${staffNote} נקבע לתאריך ${formattedDate} בשעה ${newAppointment.startTime}.`,
+            type: 'BOOKING'
+          });
+        }
+        await prisma.favorite.upsert({
+          where: {
+            userId_businessId: {
+              userId: clientId,
+              businessId: Number(businessId)
+            }
+          },
+          update: {},
+          create: {
             userId: clientId,
             businessId: Number(businessId)
           }
-        },
-        update: {},
-        create: {
-          userId: clientId,
-          businessId: Number(businessId)
-        }
+        });
+      })().catch((error) => {
+        console.error('Booking side effects failed:', error);
       });
+      void sideEffects;
 
       const awaitingApproval = responseAppointment.status === 'PENDING';
       res.status(201).json({
@@ -558,6 +576,14 @@ export class AppointmentController {
       });
     } catch (error: any) {
       if (AppointmentController.respondIfBookingPolicyError(res, error)) return;
+      if (error.message === 'FUTURE_LIMIT') {
+        res.status(400).json({ error: 'ניתן להחזיק עד 3 תורים עתידיים פעילים במקביל. לאחר שאחד התורים יסתיים או יבוטל, תוכל לקבוע תור חדש.' });
+        return;
+      }
+      if (error.message === 'SAME_DAY') {
+        res.status(400).json({ error: 'כבר קיים לך תור פעיל בעסק זה בתאריך המבוקש.' });
+        return;
+      }
       if (error.message === 'PAST_DATE') {
         res.status(400).json({ error: 'לא ניתן לקבוע תור לתאריך שכבר עבר.' });
         return;
@@ -567,7 +593,7 @@ export class AppointmentController {
         return;
       }
       if (error.message === 'The requested time slot is no longer available.') {
-        res.status(409).json({ error: error.message });
+        res.status(409).json({ error: 'המשבצת הזו כבר תפוסה. בחרו שעה אחרת.' });
         return;
       }
       if (error.code === 'P2002') {
@@ -779,6 +805,16 @@ export class AppointmentController {
 
       if (!businessId || !date) {
         res.status(400).json({ error: 'Missing parameters: businessId and date are required.' });
+        return;
+      }
+
+      const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
+      const ownedBusiness = await prisma.business.findFirst({
+        where: { id: Number(businessId), ownerId },
+        select: { id: true },
+      });
+      if (!ownedBusiness) {
+        res.status(403).json({ error: 'Access denied. You do not have permission to access this resource.' });
         return;
       }
 
@@ -1438,6 +1474,15 @@ export class AppointmentController {
     try {
       const businessId = Number(req.params.businessId);
       const { date } = req.query;
+      const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
+      const ownedBusiness = await prisma.business.findFirst({
+        where: { id: businessId, ownerId },
+        select: { id: true },
+      });
+      if (!ownedBusiness) {
+        res.status(403).json({ error: 'Access denied. You do not have permission to access this resource.' });
+        return;
+      }
 
       let dateFilter = {};
 
@@ -1505,6 +1550,7 @@ export class AppointmentController {
     const confirmedApps = await prisma.appointment.findMany({
       where: {
         status: 'CONFIRMED',
+        date: { lte: new Date() },
         ...(scope.businessId ? { businessId: scope.businessId } : {}),
         ...(scope.clientId ? { clientId: scope.clientId } : {}),
       }
@@ -1802,7 +1848,7 @@ export class AppointmentController {
         return;
       }
       if (error.message === 'The requested time slot is no longer available.') {
-        res.status(409).json({ error: error.message });
+        res.status(409).json({ error: 'המשבצת הזו כבר תפוסה. בחרו שעה אחרת.' });
         return;
       }
       if (error.code === 'P2002') {

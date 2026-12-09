@@ -10,6 +10,7 @@ type QueueItem = {
   serviceName: string;
   startTime: string;
   calledAt: string | null;
+  arrived?: boolean;
 };
 
 type WaitingRoomBoard = {
@@ -88,6 +89,12 @@ const WaitingRoomDisplay: React.FC = () => {
 
   useEffect(() => {
     if (!businessId) return;
+    const stored = sessionStorage.getItem(accessKey(businessId)) || localStorage.getItem('token') || '';
+    if (!stored) {
+      setLocked(true);
+      setLoading(false);
+      return;
+    }
     let active = true;
     const load = async (silent: boolean) => {
       try {
@@ -286,7 +293,12 @@ const WaitingRoomDisplay: React.FC = () => {
                       <p className={`${ticketMode ? 'text-4xl' : 'text-2xl'} font-black`}>{item.label}</p>
                       {item.serviceName && <p className="text-sm font-bold text-slate-400">{item.serviceName}</p>}
                     </div>
-                    <p className="text-sm font-black text-emerald-300" dir="ltr">{item.startTime}</p>
+                    <div className="text-left">
+                      <p className={`text-sm font-black ${item.arrived ? 'text-emerald-300' : 'text-slate-300'}`}>
+                        {item.arrived ? 'הגיע' : 'ממתין'}
+                      </p>
+                      <p className="text-sm font-black text-emerald-300" dir="ltr">{item.startTime}</p>
+                    </div>
                   </div>
                 ))}
               </div>

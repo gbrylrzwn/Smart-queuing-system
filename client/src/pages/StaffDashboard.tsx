@@ -217,6 +217,23 @@ const StaffDashboard: React.FC = () => {
     }
   };
 
+  const changeAppointmentStatus = async (app: any, status: 'IN_PROGRESS' | 'COMPLETED' | 'NO_SHOW') => {
+    try {
+      const res = await axiosClient.patch(`/staff/appointments/${app.id}/status`, { status });
+      const updated = res.data?.appointment || { status: status === 'COMPLETED' ? 'PAID' : status === 'IN_PROGRESS' ? 'CONFIRMED' : status };
+      const next = {
+        ...app,
+        ...updated,
+        calledAt: status === 'NO_SHOW' ? null : updated.calledAt || new Date().toISOString(),
+      };
+      setAppointments((prev) => prev.map((item) => item.id === app.id ? { ...item, ...next } : item));
+      setSelectedAppointment((current: any) => current?.id === app.id ? { ...current, ...next } : current);
+      showToast(status === 'NO_SHOW' ? 'התור סומן כאי-הגעה.' : status === 'COMPLETED' ? 'הטיפול הושלם.' : 'התור בטיפול.');
+    } catch (err: any) {
+      showToast(err.response?.data?.error || 'לא הצלחנו לעדכן את סטטוס התור.');
+    }
+  };
+
   const callStaffClient = async (app: any) => {
     try {
       setCallingId(app.id);
@@ -403,6 +420,7 @@ const StaffDashboard: React.FC = () => {
                     <button
                       key={key}
                       type="button"
+                      data-date={key}
                       onClick={() => {
                         setSelectedDate(key);
                         setSelectedAppointment(null);
@@ -446,6 +464,7 @@ const StaffDashboard: React.FC = () => {
                         <span className="px-2.5 py-1 bg-indigo-600 text-white text-xs font-black rounded-lg">{displayClock(app.startTime)} - {displayClock(app.endTime)}</span>
                         <span className="text-sm font-black text-slate-900">{app.client?.name || app.walkInName || 'לקוח/ה'}</span>
                         {isLiveNow && <span className="px-2 py-0.5 text-[10px] font-black rounded-full bg-emerald-500 text-white animate-pulse">הגיע זמן התור כעת!</span>}
+                        {app.calledAt && !isCompleted && !isNoShow && !isCanceled && <span className="text-[11px] font-black text-emerald-700">בטיפול כעת</span>}
                         {showTicket && <span className="px-2 py-0.5 text-[10px] font-black rounded-full bg-slate-900 text-white">מס׳ {app.queueTicketNumber}</span>}
                       </div>
                       <p className="text-xs text-slate-600 font-bold mt-1">{app.service?.name} • {app.client?.phone || (app.isWalkIn ? 'אורח מהעמדה' : 'ללא טלפון')}</p>
@@ -510,10 +529,30 @@ const StaffDashboard: React.FC = () => {
                     {selectedAppointment.clientPackage && (
                       <p className="text-xs font-black text-indigo-700">כרטיסייה: {selectedAppointment.clientPackage.title}</p>
                     )}
-                    {selectedAppointment.status !== 'CANCELED' && selectedAppointment.status !== 'COMPLETED' && selectedAppointment.status !== 'PAID' && (
-                      <p className="text-[11px] font-bold text-slate-500 bg-slate-50 border border-slate-100 rounded-xl px-3 py-2">
-                        התור מסומן כהושלם אוטומטית כשזמן התור עובר.
-                      </p>
+                    {selectedAppointment.status !== 'CANCELED' && selectedAppointment.status !== 'COMPLETED' && selectedAppointment.status !== 'PAID' && selectedAppointment.status !== 'NO_SHOW' && (
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => changeAppointmentStatus(selectedAppointment, 'IN_PROGRESS')}
+                          className="px-3 py-2 bg-emerald-600 text-white text-[11px] font-black rounded-xl cursor-pointer"
+                        >
+                          בטיפול
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => changeAppointmentStatus(selectedAppointment, 'COMPLETED')}
+                          className="px-3 py-2 bg-slate-900 text-white text-[11px] font-black rounded-xl cursor-pointer"
+                        >
+                          סיום טיפול
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => changeAppointmentStatus(selectedAppointment, 'NO_SHOW')}
+                          className="px-3 py-2 bg-red-600 text-white text-[11px] font-black rounded-xl cursor-pointer"
+                        >
+                          סמן אי-הגעה
+                        </button>
+                      </div>
                     )}
                   </>
                 )}

@@ -56,8 +56,14 @@ const KioskCheckIn: React.FC = () => {
 
   useEffect(() => {
     if (!businessId) return;
-    let active = true;
     const token = sessionStorage.getItem(accessKey(businessId)) || '';
+    if (!token) {
+      setLocked(true);
+      setStep('pin');
+      setLoading(false);
+      return;
+    }
+    let active = true;
     axiosClient
       .get(`/queue/kiosk/${businessId}`, { headers: token ? { 'x-display-access': token } : {} })
       .then((res) => {

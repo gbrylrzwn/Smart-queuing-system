@@ -1141,11 +1141,11 @@ const AdminDashboard: React.FC = () => {
                                         בחר אם להחיל כברירת מחדל על עסקים חדשים שנרשמים או לשייך ישירות לעסק קיים ספציפי.
                                     </p>
                                 </div>
-                                <div className="flex flex-wrap items-center gap-2">
+                                <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full min-w-0">
                                     <select
                                         value={policyTargetBizId}
                                         onChange={(e) => setPolicyTargetBizId(e.target.value)}
-                                        className="px-3 py-2 border border-indigo-200 rounded-xl text-xs font-black text-indigo-900 bg-indigo-50/50 focus:outline-none focus:border-indigo-500"
+                                        className="w-full max-w-full sm:w-auto sm:max-w-xs px-3 py-2 border border-indigo-200 rounded-xl text-xs font-black text-indigo-900 bg-indigo-50/50 focus:outline-none focus:border-indigo-500"
                                     >
                                         <option value="NEW_ONLY">🌐 ברירת מחדל לעסקים חדשים שנרשמים</option>
                                         {businesses.map((b: any) => (
@@ -1158,7 +1158,7 @@ const AdminDashboard: React.FC = () => {
                                     <select
                                         value={defaultBusinessStatus}
                                         onChange={(e) => setDefaultBusinessStatus(e.target.value as 'TRIAL' | 'SUSPENDED')}
-                                        className="px-3 py-2 border border-gray-200 rounded-xl text-xs font-black text-gray-900 bg-gray-50 focus:outline-none focus:border-indigo-500"
+                                        className="w-full max-w-full sm:w-auto sm:max-w-xs px-3 py-2 border border-gray-200 rounded-xl text-xs font-black text-gray-900 bg-gray-50 focus:outline-none focus:border-indigo-500"
                                     >
                                         <option value="TRIAL">🎁 תקופת ניסיון (TRIAL)</option>
                                         <option value="SUSPENDED">🔒 חסימה עד אישור ותשלום (SUSPENDED)</option>
@@ -1268,9 +1268,9 @@ const AdminDashboard: React.FC = () => {
                                 </div>
 
 
-                                <div className="w-full max-w-full overflow-x-auto">
-                                    <table className="w-full min-w-[920px] text-right text-xs">
-                                        <thead className="bg-gray-50 text-gray-500 font-black border-b">
+                                <div className="w-full max-w-full md:overflow-x-auto">
+                                    <table className="w-full md:min-w-[920px] text-right text-xs max-md:block">
+                                        <thead className="bg-gray-50 text-gray-500 font-black border-b max-md:hidden">
                                             <tr>
                                                 <th className="py-3.5 px-4">שם העסק</th>
                                                 <th className="py-3.5 px-4">בעל העסק וטלפון</th>
@@ -1279,15 +1279,15 @@ const AdminDashboard: React.FC = () => {
                                                 <th className="py-3.5 px-4">פעולות ניהול</th>
                                             </tr>
                                         </thead>
-                                        <tbody className="divide-y divide-gray-100">
+                                        <tbody className="divide-y divide-gray-100 max-md:block">
                                             {filteredBusinesses.map((biz: any) => {
 
                                                 const isSuspended = biz.subscriptionStatus === 'SUSPENDED';
                                                 const isActive = biz.subscriptionStatus === 'ACTIVE';
 
                                                 return (
-                                                    <tr key={biz.id} className="hover:bg-gray-50/70 transition-colors">
-                                                        <td className="py-4 px-4 align-top">
+                                                    <tr key={biz.id} className="hover:bg-gray-50/70 transition-colors max-md:block max-md:border-b max-md:border-gray-100 max-md:py-3">
+                                                        <td className="py-4 px-4 align-top max-md:block max-md:w-full max-md:px-1">
                                                             <p className="font-black text-gray-900 text-sm">{biz.name}</p>
                                                             <p className="text-[11px] text-gray-400">
                                                                 {biz.category} • {biz.address || biz.city}
@@ -1304,13 +1304,13 @@ const AdminDashboard: React.FC = () => {
                                                                 </span>
                                                             </div>
                                                         </td>
-                                                        <td className="py-4 px-4">
+                                                        <td className="py-4 px-4 max-md:block max-md:w-full max-md:px-1">
                                                             <p className="font-bold text-gray-800">{biz.owner?.name}</p>
                                                             <p className="text-[11px] text-gray-500">
                                                                 {biz.owner?.phone} | {biz.owner?.email}
                                                             </p>
                                                         </td>
-                                                        <td className="py-4 px-4">
+                                                        <td className="py-4 px-4 max-md:block max-md:w-full max-md:px-1">
                                                             <span
                                                                 className={`px-2.5 py-1 rounded-full text-[11px] font-black ${isActive
                                                                     ? 'bg-emerald-100 text-emerald-800'
@@ -1353,7 +1353,7 @@ const AdminDashboard: React.FC = () => {
                                                             })()}
                                                         </td>
 
-                                                        <td className="py-4 px-4">
+                                                        <td className="py-4 px-4 max-md:block max-md:w-full max-md:px-1">
                                                             <div className="flex items-center gap-1.5">
                                                                 <input
                                                                     type="number"
@@ -1376,8 +1376,8 @@ const AdminDashboard: React.FC = () => {
                                                             </div>
                                                         </td>
 
-                                                        <td className="py-4 px-4 align-top">
-                                                            <div className="flex flex-wrap items-center gap-1.5 max-w-[320px]">
+                                                        <td className="py-4 px-4 align-top max-md:block max-md:w-full max-md:px-1">
+                                                            <div className="flex flex-wrap items-center gap-1.5 max-w-full">
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => openBusinessDetails(biz)}

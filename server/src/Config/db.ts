@@ -9,7 +9,7 @@ import path from 'path';
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
 // א. יצירת בריכת חיבורים (Connection Pool) באמצעות הדרייבר הטבעי של PostgreSQL
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 20 });
 
 // ב. אתחול הדרייבר אדפטר הרשמי של פריזמה לגרסאות החדשות
 const adapter = new PrismaPg(pool);
