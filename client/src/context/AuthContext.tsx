@@ -12,10 +12,24 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const readStoredSession = (): { token: string | null; user: User | null } => {
+  try {
+    const savedToken = localStorage.getItem('token');
+    const savedUser = localStorage.getItem('user');
+    if (savedToken && savedUser) {
+      return { token: savedToken, user: JSON.parse(savedUser) as User };
+    }
+  } catch {
+    // אחסון פגום לא אמור להזיז את סרגל הניווט אחרי הציור הראשון
+  }
+  return { token: null, user: null };
+};
+
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const storedSession = readStoredSession();
+  const [user, setUser] = useState<User | null>(storedSession.user);
+  const [token, setToken] = useState<string | null>(storedSession.token);
+  const [loading, setLoading] = useState<boolean>(false);
 
   useEffect(() => {
     const syncAuthFromStorage = () => {

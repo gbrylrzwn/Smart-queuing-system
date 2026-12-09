@@ -6,7 +6,7 @@ module.exports = {
     theme: {
       extend: {
         fontFamily: {
-          sans: ['Assistant', 'Segoe UI', 'Tahoma', 'sans-serif'],
+          sans: ['Assistant', 'Assistant Fallback', 'Arial', 'Segoe UI', 'Tahoma', 'sans-serif'],
 
 
         },

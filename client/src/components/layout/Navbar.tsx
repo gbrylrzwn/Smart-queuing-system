@@ -2,9 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import axiosClient from '../../api/axiosClient';
-import { registerBiometricPasskey, getBiometricCapability, BiometricCapability } from '../../utils/passkeyHelper';
 import { SmartQueueLogo } from '../common/SmartQueueLogo';
-import { openSmartQueueAssistant } from '../common/SmartQueueAssistant';
+import { openSmartQueueAssistant } from '../common/assistantEvents';
 import { isAppointmentNoticeExpired, NoticeSchedule } from '../../utils/notificationExpiry';
 import { showToast } from '../common/GlobalAlertModal';
 
@@ -46,14 +45,23 @@ const Navbar: React.FC = () => {
 
     const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
     const [isShareOpen, setIsShareOpen] = useState<boolean>(false);
-    const [biometricCap, setBiometricCap] = useState<BiometricCapability>({
+    const [biometricCap, setBiometricCap] = useState<{ supported: boolean; label: string }>({
         supported: false,
         label: '',
     });
 
     useEffect(() => {
-        getBiometricCapability().then(setBiometricCap);
-    }, []);
+        if (!isDrawerOpen) return;
+        let cancelled = false;
+        import('../../utils/passkeyHelper').then(({ getBiometricCapability }) => {
+            getBiometricCapability().then((cap) => {
+                if (!cancelled) setBiometricCap(cap);
+            });
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [isDrawerOpen]);
 
     useEffect(() => {
         if (user?.role !== 'SUPER_ADMIN') {
@@ -222,7 +230,7 @@ const Navbar: React.FC = () => {
         <>
             <nav className="bg-white shadow-sm border-b border-gray-100 relative z-40" dir="rtl">
                 <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
-                    <div className="flex justify-between h-16 items-center gap-2">
+                    <div className="flex justify-between h-16 items-center gap-2" style={{ height: '4rem' }}>
                         {/* צד ימין: תפריט קווים (במובייל תמיד, ובמחשב למשתמש מחובר) + לוגו המותג */}
                         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                             <button
@@ -410,7 +418,7 @@ const Navbar: React.FC = () => {
                     </div>
                 </div>
             </nav>
-            <div className={`fixed inset-0 z-50 transition-all duration-300 ${isDrawerOpen ? 'visible' : 'invisible'}`} dir="rtl">
+            <div className={`fixed inset-0 z-50 transition-all duration-300 ${isDrawerOpen ? 'visible' : 'invisible'}`} style={{ position: 'fixed', top: 0, right: 0, bottom: 0, left: 0 }} dir="rtl">
                 <div
                     className={`absolute inset-0 bg-slate-900/25 backdrop-blur-sm transition-opacity duration-300 ${isDrawerOpen ? 'opacity-100' : 'opacity-0'}`}
                     onClick={() => setIsDrawerOpen(false)}
@@ -833,6 +841,7 @@ const Navbar: React.FC = () => {
                                         type="button"
                                         onClick={async () => {
                                             try {
+                                                const { registerBiometricPasskey } = await import('../../utils/passkeyHelper');
                                                 const msg = await registerBiometricPasskey();
                                                 showToast(msg);
                                                 setIsDrawerOpen(false);

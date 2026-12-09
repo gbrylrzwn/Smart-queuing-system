@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import axiosClient from '../../api/axiosClient';
 import { useAuth } from '../../context/AuthContext';
 import { showConfirm, showToast } from './GlobalAlertModal';
+import { AI_OPEN_EVENT, readAiSession, writeAiSession } from './assistantEvents';
 
 interface ChatMessage {
   sender: 'USER' | 'ASSISTANT';
@@ -195,8 +196,6 @@ const compressImageFile = (file: File): Promise<AttachedImage> =>
 
 type ResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 
-const AI_SESSION_KEY = 'smartqueue-ai-session';
-const AI_OPEN_EVENT = 'smartqueue-ai-open';
 const AI_LAUNCHER_HIDDEN_KEY = 'smartqueue-ai-launcher-hidden';
 
 const readLauncherHidden = () => {
@@ -206,59 +205,6 @@ const readLauncherHidden = () => {
     return false;
   }
 };
-
-type AiSession = {
-  open: boolean;
-  minimized: boolean;
-  activeId: string;
-  width: number;
-  height: number;
-  x: number;
-  y: number;
-};
-
-const emptyAiSession = (): AiSession => ({
-  open: false,
-  minimized: false,
-  activeId: '',
-  width: 0,
-  height: 0,
-  x: -1,
-  y: -1,
-});
-
-const readAiSession = (): AiSession => {
-  try {
-    const raw = JSON.parse(sessionStorage.getItem(AI_SESSION_KEY) || '');
-    const x = Number(raw?.x);
-    const y = Number(raw?.y);
-    return {
-      open: Boolean(raw?.open),
-      minimized: Boolean(raw?.minimized),
-      activeId: String(raw?.activeId || ''),
-      width: Number(raw?.width) || 0,
-      height: Number(raw?.height) || 0,
-      x: Number.isFinite(x) ? x : -1,
-      y: Number.isFinite(y) ? y : -1,
-    };
-  } catch {
-    return emptyAiSession();
-  }
-};
-
-const writeAiSession = (patch: Partial<AiSession>) => {
-  try {
-    const next = { ...readAiSession(), ...patch };
-    sessionStorage.setItem(AI_SESSION_KEY, JSON.stringify(next));
-  } catch {
-    // מצב החלון נשאר בזיכרון הרכיב גם אם האחסון חסום
-  }
-};
-
-export function openSmartQueueAssistant() {
-  writeAiSession({ open: true, minimized: false });
-  window.dispatchEvent(new CustomEvent(AI_OPEN_EVENT));
-}
 
 const clampAiSize = (width: number, height: number) => {
   const viewportW = typeof window === 'undefined' ? 1280 : window.innerWidth;
@@ -658,7 +604,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
     if (launcherHidden) return null;
     const launcherLabel = isClient ? 'עוזר קביעת תורים' : isAdmin ? 'עוזר מנהל המערכת' : 'היועץ העסקי החכם';
     return (
-      <div dir="rtl" className="fixed bottom-4 left-4 z-[9999] h-12 ps-3.5 pe-1.5 rounded-full bg-gradient-to-r from-blue-600 to-indigo-700 text-white shadow-2xl flex items-center gap-1">
+      <div dir="rtl" className="fixed bottom-4 left-4 z-[9999] h-12 ps-3.5 pe-1.5 rounded-full bg-gradient-to-r from-blue-600 to-indigo-700 text-white shadow-2xl flex items-center gap-1" style={{ position: 'fixed', bottom: '1rem', left: '1rem', height: '3rem', zIndex: 9999 }}>
         <button
           type="button"
           title={launcherLabel}

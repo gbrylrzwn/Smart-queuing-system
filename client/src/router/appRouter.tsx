@@ -6,7 +6,13 @@ import { useAuth } from '../context/AuthContext';
 import Home from '../pages/Home';
 
 import ProtectedRoute from '../components/auth/ProtectedRoute';
-import { SmartQueueAssistant } from '../components/common/SmartQueueAssistant';
+import { AI_OPEN_EVENT } from '../components/common/assistantEvents';
+
+const SmartQueueAssistant = lazy(() =>
+  import('../components/common/SmartQueueAssistant').then((module) => ({
+    default: module.SmartQueueAssistant,
+  }))
+);
 
 const Login = lazy(() => import('../pages/Login'));
 const Register = lazy(() => import('../pages/Register'));
@@ -98,10 +104,16 @@ const LaunchFreezeBanner: React.FC = () => (
   </div>
 );
 
+const assistantRole = (role?: string | null) => {
+  const normalized = String(role || '').trim().toUpperCase();
+  return normalized === 'CLIENT' || normalized === 'BUSINESS_OWNER' || normalized === 'SUPER_ADMIN' || normalized === 'ADMIN';
+};
+
 const AppRouter: React.FC<{ shellAssistant?: boolean }> = ({ shellAssistant = true }) => {
   const { user } = useAuth();
   const [maintenanceMode, setMaintenanceMode] = useState<boolean>(false);
   const [launchFreezeMode, setLaunchFreezeMode] = useState<boolean>(false);
+  const [assistantRequested, setAssistantRequested] = useState(false);
 
   useEffect(() => {
     axiosClient
@@ -112,6 +124,16 @@ const AppRouter: React.FC<{ shellAssistant?: boolean }> = ({ shellAssistant = tr
       })
       .catch(() => {});
   }, [user?.role]);
+
+  useEffect(() => {
+    if (assistantRole(user?.role)) setAssistantRequested(true);
+  }, [user?.role]);
+
+  useEffect(() => {
+    const onOpen = () => setAssistantRequested(true);
+    window.addEventListener(AI_OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(AI_OPEN_EVENT, onOpen);
+  }, []);
 
   const currentPath = window.location.pathname;
 
@@ -196,7 +218,11 @@ const AppRouter: React.FC<{ shellAssistant?: boolean }> = ({ shellAssistant = tr
       </Suspense>
     </BrowserRouter>
     )}
-    {shellAssistant ? <SmartQueueAssistant /> : null}
+    {shellAssistant && assistantRequested ? (
+      <Suspense fallback={null}>
+        <SmartQueueAssistant />
+      </Suspense>
+    ) : null}
     </>
   );
 };

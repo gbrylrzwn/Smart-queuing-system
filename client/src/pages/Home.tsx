@@ -535,22 +535,22 @@ const Home: React.FC = () => {
     <div className="min-h-screen bg-gradient-to-b from-gray-50 to-gray-100 flex flex-col font-sans" dir="rtl">
       <Navbar />
 
-      <header className="relative bg-white border-b border-gray-100 overflow-hidden py-16 shadow-sm">
+      <header className="sq-hero relative bg-white border-b border-gray-100 overflow-hidden pt-16 pb-16 shadow-sm min-h-[22.25rem] sm:min-h-[20rem]">
         <div className="relative max-w-5xl mx-auto px-4 text-center" dir="rtl">
-          <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-700/10 mb-4 tracking-wide uppercase mx-auto">
+          <span className="inline-flex items-center h-7 px-3 rounded-full text-xs font-semibold leading-7 bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-700/10 mb-4 tracking-wide uppercase mx-auto">
             הדור הבא של ניהול התורים
           </span>
-          <h1 className="text-4xl font-black text-gray-900 sm:text-5xl tracking-tight leading-tight min-h-[2.4em] mb-4 text-center">
+          <h1 className="text-4xl font-black text-gray-900 sm:text-5xl tracking-tight leading-[2.8125rem] min-h-[5.625rem] sm:leading-[3.75rem] sm:min-h-[3.75rem] mb-4 text-center">
             קביעת תור חכמה <span className="text-blue-700">בשניות</span>
           </h1>
-          <p className="max-w-2xl mx-auto text-base sm:text-lg text-gray-600 font-normal leading-relaxed text-center">
+          <p className="max-w-2xl mx-auto text-base sm:text-lg text-gray-600 font-normal leading-[1.625rem] min-h-[4.875rem] sm:leading-[1.828125rem] sm:min-h-[3.65625rem] text-center">
             מצא את נותן השירות המוביל באזורך, בדוק זמינות בזמן אמת, ושריין את המשבצת המושלמת עבורך.
           </p>
         </div>
       </header>
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-12">
-        <form onSubmit={handleSearchSubmit} className="bg-white p-5 rounded-2xl shadow-xl border border-gray-100 -mt-24 relative z-10 flex flex-col md:flex-row gap-4 items-center justify-between" dir="rtl">
+        <form onSubmit={handleSearchSubmit} className="sq-search bg-white p-5 rounded-2xl shadow-xl border border-gray-100 -mt-24 relative z-10 flex flex-col md:flex-row gap-4 items-center justify-between min-h-[14rem] md:min-h-[5.625rem]" dir="rtl">
           <div className="w-full md:flex-1 relative text-right" dir="rtl">
             <div className="absolute inset-y-0 right-0 pr-3.5 flex items-center pointer-events-none text-gray-600">
               <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
@@ -569,7 +569,7 @@ const Home: React.FC = () => {
                 setSearchTerm(e.target.value);
                 setShowSuggestions(true);
               }}
-              className={`w-full pr-10 pl-32 py-3 border rounded-xl shadow-inner focus:outline-none focus:ring-2 text-sm font-medium transition-all text-right ${
+              className={`w-full h-[3.125rem] pr-10 pl-32 py-3 border rounded-xl shadow-inner focus:outline-none focus:ring-2 text-sm font-medium transition-all text-right box-border ${
                 isListening
                   ? 'border-red-400 bg-red-50/40 focus:ring-red-400'
                   : 'border-gray-200 focus:ring-blue-500'
@@ -638,7 +638,7 @@ const Home: React.FC = () => {
                 setSelectedCategory(e.target.value);
                 setActiveCategory(e.target.value);
               }}
-              className="w-full px-4 py-3 border border-gray-200 bg-white rounded-xl shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm font-semibold text-gray-700 transition-all cursor-pointer text-right"
+              className="w-full h-[3.125rem] px-4 py-3 border border-gray-200 bg-white rounded-xl shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm font-semibold text-gray-700 transition-all cursor-pointer text-right box-border"
             >
               <option value="ALL">כל התחומים</option>
               <option value="HAIR_SALON">מספרות ועיצוב שיער</option>
@@ -652,7 +652,7 @@ const Home: React.FC = () => {
             type="button"
             onClick={handleToggleLocationFilter}
             disabled={locationLoading}
-            className={`w-full md:w-auto px-4 py-3 rounded-xl text-xs font-black border transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+            className={`w-full md:w-auto h-[3.125rem] px-4 py-3 rounded-xl text-xs font-black border transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap box-border ${
               filterByLocation
                 ? 'bg-emerald-50 text-emerald-700 border-emerald-200 shadow-inner'
                 : 'bg-gray-50 hover:bg-gray-100 text-gray-700 border-gray-200'
@@ -667,22 +667,24 @@ const Home: React.FC = () => {
             </span>
           </button>
         </form>
-        <div className="min-h-[24rem]">
+        <div className="min-h-[24rem]" style={{ minHeight: '24rem' }}>
+        <h2 className="mt-10 h-8 leading-8 overflow-hidden text-right text-xl font-black text-gray-900">
+          {loading ? 'מאתר נותני שירות זמינים' : isSearchingActive ? 'תוצאות החיפוש' : 'העסקים המועדפים'}
+        </h2>
         {loading && (
-          <div className="text-center py-20">
-            <div className="inline-block animate-spin rounded-full h-8 w-8 border-4 border-blue-500 border-r-transparent mb-4" />
-            <div className="text-gray-600 font-medium text-base text-center">מאתר נותני שירות זמינים עבורך...</div>
+          <div className="mt-4 h-64 rounded-2xl border border-gray-100 bg-white flex items-center justify-center" role="status" style={{ height: '16rem' }}>
+            <div className="text-center">
+              <div className="inline-block animate-spin rounded-full h-8 w-8 border-4 border-blue-500 border-r-transparent mb-4" />
+              <div className="h-6 leading-6 text-gray-600 font-medium text-base text-center">מאתר נותני שירות זמינים עבורך...</div>
+            </div>
           </div>
         )}
 
         {error && <div className="text-center text-red-600 font-medium py-10 bg-red-50 rounded-2xl border border-red-100 my-8 max-w-3xl mx-auto text-right px-6" dir="rtl">{error}</div>}
         {!loading && !error && (
           <>
-          <h2 className="mt-10 text-right text-xl font-black text-gray-900">
-            {isSearchingActive ? 'תוצאות החיפוש' : 'העסקים המועדפים'}
-          </h2>
           {filteredBusinesses.length === 0 ? (
-            <div className="text-center text-gray-600 py-16 bg-white rounded-2xl border border-gray-100 shadow-sm mt-4 max-w-xl mx-auto p-8" dir="rtl">
+            <div className="text-center text-gray-600 h-64 bg-white rounded-2xl border border-gray-100 shadow-sm mt-4 max-w-xl mx-auto p-8 flex flex-col items-center justify-center" dir="rtl" style={{ height: '16rem' }}>
               <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-slate-100 text-slate-600 flex items-center justify-center">
                 <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                   <circle cx="11" cy="11" r="8" />
@@ -708,7 +710,7 @@ const Home: React.FC = () => {
                     }}
                     className="bg-white rounded-3xl border border-gray-100 shadow-md hover:shadow-xl transition-all overflow-hidden flex flex-col justify-between cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                   >
-                    <div className="relative h-48 w-full bg-gray-100 overflow-hidden">
+                    <div className="relative h-48 w-full bg-gray-100 overflow-hidden" style={{ height: '12rem', aspectRatio: '16 / 9' }}>
                       {b.imageUrl ? (
                         <img
                           src={b.imageUrl}
@@ -716,6 +718,7 @@ const Home: React.FC = () => {
                           width={640}
                           height={360}
                           decoding="async"
+                          style={{ width: '100%', height: '100%', objectFit: 'cover', aspectRatio: '16 / 9' }}
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                         />
                       ) : (
@@ -803,7 +806,7 @@ const Home: React.FC = () => {
       </main>
 
       {businessToRemove && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50 animate-fade-in" dir="rtl">
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50 animate-fade-in" style={{ position: 'fixed', top: 0, right: 0, bottom: 0, left: 0 }} dir="rtl">
           <div className="bg-white rounded-3xl p-6 max-w-sm w-full border border-gray-100 shadow-2xl text-right">
             <h3 className="text-sm font-black text-gray-900">הסרת עסק מהמועדפים</h3>
             <p className="text-xs text-gray-600 mt-1">
