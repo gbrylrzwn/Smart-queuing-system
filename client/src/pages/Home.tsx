@@ -153,7 +153,9 @@ const Home: React.FC = () => {
         stopVoiceRecognition();
         if (event?.error === 'not-allowed') {
           showToast('הגישה למיקרופון חסומה. אנא אשר גישה למיקרופון בהגדרות הדפדפן.');
+          return;
         }
+        showToast('לא ניתן היה להפעיל את המיקרופון במכשיר זה.');
       };
 
       recognition.onend = () => {
@@ -161,6 +163,7 @@ const Home: React.FC = () => {
       };
 
       recognitionRef.current = recognition;
+      setIsListening(true);
       recognition.start();
     } catch {
       stopVoiceRecognition();
@@ -537,10 +540,10 @@ const Home: React.FC = () => {
           <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-700/10 mb-4 tracking-wide uppercase mx-auto">
             הדור הבא של ניהול התורים
           </span>
-          <h1 className="text-4xl font-black text-gray-900 sm:text-5xl tracking-tight leading-none mb-4 text-center">
-            קביעת תור חכמה <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-600 to-indigo-600">בשניות</span>
+          <h1 className="text-4xl font-black text-gray-900 sm:text-5xl tracking-tight leading-tight min-h-[2.4em] mb-4 text-center">
+            קביעת תור חכמה <span className="text-blue-700">בשניות</span>
           </h1>
-          <p className="max-w-2xl mx-auto text-base sm:text-lg text-gray-500 font-normal leading-relaxed text-center">
+          <p className="max-w-2xl mx-auto text-base sm:text-lg text-gray-600 font-normal leading-relaxed text-center">
             מצא את נותן השירות המוביל באזורך, בדוק זמינות בזמן אמת, ושריין את המשבצת המושלמת עבורך.
           </p>
         </div>
@@ -549,14 +552,15 @@ const Home: React.FC = () => {
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-12">
         <form onSubmit={handleSearchSubmit} className="bg-white p-5 rounded-2xl shadow-xl border border-gray-100 -mt-24 relative z-10 flex flex-col md:flex-row gap-4 items-center justify-between" dir="rtl">
           <div className="w-full md:flex-1 relative text-right" dir="rtl">
-            <div className="absolute inset-y-0 right-0 pr-3.5 flex items-center pointer-events-none text-gray-400">
-              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+            <div className="absolute inset-y-0 right-0 pr-3.5 flex items-center pointer-events-none text-gray-600">
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
                 <circle cx="11" cy="11" r="8" />
                 <path strokeLinecap="round" d="M21 21l-4.35-4.35" />
               </svg>
             </div>
             <input
               type="text"
+              aria-label="חיפוש לפי שם עסק, סוג שירות או כתובת"
               placeholder={isListening ? 'מקשיב עכשיו... דבר למיקרופון' : 'חפש לפי שם עסק, סוג שירות או כתובת...'}
               value={searchTerm}
               onFocus={() => setShowSuggestions(true)}
@@ -576,13 +580,14 @@ const Home: React.FC = () => {
                 type="button"
                 onClick={handleVoiceSearch}
                 title={isListening ? 'עצור הקלטה קולית' : 'חיפוש קולי בעברית'}
+                aria-label={isListening ? 'עצור הקלטה קולית' : 'חיפוש קולי בעברית'}
                 className={`h-full px-2.5 rounded-lg flex items-center justify-center transition-all cursor-pointer border ${
                   isListening
                     ? 'bg-red-500 text-white border-red-600 animate-pulse shadow-sm'
                     : 'bg-gray-100 hover:bg-blue-50 text-slate-700 hover:text-blue-600 border-gray-200'
                 }`}
               >
-                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z" />
                   <path strokeLinecap="round" strokeLinejoin="round" d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8" />
                 </svg>
@@ -627,6 +632,7 @@ const Home: React.FC = () => {
           </div>
           <div className="w-full md:w-64 text-right" dir="rtl">
             <select
+              aria-label="בחירת תחום או קטגוריה"
               value={selectedCategory}
               onChange={(e) => {
                 setSelectedCategory(e.target.value);
@@ -661,43 +667,55 @@ const Home: React.FC = () => {
             </span>
           </button>
         </form>
+        <div className="min-h-[24rem]">
         {loading && (
           <div className="text-center py-20">
             <div className="inline-block animate-spin rounded-full h-8 w-8 border-4 border-blue-500 border-r-transparent mb-4" />
-            <div className="text-gray-500 font-medium text-base text-center">מאתר נותני שירות זמינים עבורך...</div>
+            <div className="text-gray-600 font-medium text-base text-center">מאתר נותני שירות זמינים עבורך...</div>
           </div>
         )}
 
         {error && <div className="text-center text-red-600 font-medium py-10 bg-red-50 rounded-2xl border border-red-100 my-8 max-w-3xl mx-auto text-right px-6" dir="rtl">{error}</div>}
         {!loading && !error && (
-          filteredBusinesses.length === 0 ? (
-            <div className="text-center text-gray-400 py-16 bg-white rounded-2xl border border-gray-100 shadow-sm mt-8 max-w-xl mx-auto p-8" dir="rtl">
-              <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-slate-100 text-slate-500 flex items-center justify-center">
-                <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <>
+          <h2 className="mt-10 text-right text-xl font-black text-gray-900">
+            {isSearchingActive ? 'תוצאות החיפוש' : 'העסקים המועדפים'}
+          </h2>
+          {filteredBusinesses.length === 0 ? (
+            <div className="text-center text-gray-600 py-16 bg-white rounded-2xl border border-gray-100 shadow-sm mt-4 max-w-xl mx-auto p-8" dir="rtl">
+              <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-slate-100 text-slate-600 flex items-center justify-center">
+                <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                   <circle cx="11" cy="11" r="8" />
                   <path strokeLinecap="round" d="M21 21l-4.35-4.35" />
                 </svg>
               </div>
-              <h4 className="text-sm font-bold text-gray-700 text-center">
+              <p className="text-sm font-bold text-gray-700 text-center">
                 {isSearchingActive ? 'לא נמצאו עסקים התואמים לחיפוש שלך.' : 'אין לך עסקים שמורים ברשימת המועדפים.'}
-              </h4>
+              </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mt-12">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mt-4">
               {filteredBusinesses.map((b) => {
                 const theme = getCategoryTheme(b.category);
                 const isFav = favorites.includes(Number(b.id));
                 return (
                   <div
                     key={b.id}
+                    tabIndex={0}
                     onClick={() => handleOpenBusiness(b.id)}
-                    className="bg-white rounded-3xl border border-gray-100 shadow-md hover:shadow-xl transition-all overflow-hidden flex flex-col justify-between cursor-pointer group"
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') handleOpenBusiness(b.id);
+                    }}
+                    className="bg-white rounded-3xl border border-gray-100 shadow-md hover:shadow-xl transition-all overflow-hidden flex flex-col justify-between cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                   >
                     <div className="relative h-48 w-full bg-gray-100 overflow-hidden">
                       {b.imageUrl ? (
                         <img
                           src={b.imageUrl}
                           alt={b.name}
+                          width={640}
+                          height={360}
+                          decoding="async"
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                         />
                       ) : (
@@ -711,11 +729,11 @@ const Home: React.FC = () => {
                     </div>
                     <div className="p-5 flex flex-col justify-between flex-1 text-right" dir="rtl">
                       <div>
-                        <h4 className="text-base font-black text-gray-900 group-hover:text-blue-600 transition-colors">
+                        <h3 className="text-base font-black text-gray-900 group-hover:text-blue-700 transition-colors">
                           {b.name}
-                        </h4>
-                        <p className="text-xs text-gray-400 font-semibold mt-1 flex items-center gap-1.5 flex-wrap">
-                          <svg className="w-3.5 h-3.5 text-slate-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        </h3>
+                        <p className="text-xs text-gray-600 font-semibold mt-1 flex items-center gap-1.5 flex-wrap">
+                          <svg className="w-3.5 h-3.5 text-slate-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                             <path strokeLinecap="round" strokeLinejoin="round" d="M12 21s-6-5.686-6-10a6 6 0 1112 0c0 4.314-6 10-6 10z" />
                             <circle cx="12" cy="11" r="2.5" />
                           </svg>
@@ -760,6 +778,7 @@ const Home: React.FC = () => {
                           onClick={(e) => toggleFavorite(e, b)}
                           className="w-9 h-9 rounded-full bg-gray-50 hover:bg-red-50 flex items-center justify-center transition-all active:scale-90 cursor-pointer border border-gray-100"
                           title={isFav ? 'הסר מהמועדפים' : 'הוסף למועדפים'}
+                          aria-label={isFav ? 'הסר מהמועדפים' : 'הוסף למועדפים'}
                         >
                           <svg
                             className={`w-4 h-4 ${isFav ? 'text-rose-500 fill-rose-500' : 'text-slate-400'}`}
@@ -777,15 +796,17 @@ const Home: React.FC = () => {
                 );
               })}
             </div>
-          )
+          )}
+          </>
         )}
+        </div>
       </main>
 
       {businessToRemove && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50 animate-fade-in" dir="rtl">
           <div className="bg-white rounded-3xl p-6 max-w-sm w-full border border-gray-100 shadow-2xl text-right">
             <h3 className="text-sm font-black text-gray-900">הסרת עסק מהמועדפים</h3>
-            <p className="text-xs text-gray-400 mt-1">
+            <p className="text-xs text-gray-600 mt-1">
               האם אתה בטוח שברצונך להסיר את <span className="font-bold text-gray-700">{businessToRemove.name}</span> מרשימת המועדפים שלך?
             </p>
             <div className="mt-5 flex gap-3 justify-end">

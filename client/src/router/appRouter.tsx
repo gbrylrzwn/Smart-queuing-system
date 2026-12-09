@@ -1,41 +1,54 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
 
 import Home from '../pages/Home';
-import Login from '../pages/Login';
-import Register from '../pages/Register';
-import BusinessProfile from '../pages/BusinessProfile';
-import MyAppointments from '../pages/MyAppointments';
-import Favorites from '../pages/Favorites';
-import Dashboard from '../pages/Dashboard';
-import CreateBusiness from '../pages/CreateBusiness';
-import UserProfile from '../pages/UserProfile';
-import BusinessHome from '../pages/BusinessHome';
-import BusinessHistory from '../pages/BusinessHistory';
-import FinancialDashboard from '../pages/FinancialDashboard';
-import AdminDashboard from '../pages/AdminDashboard';
-import QuickConfirmAppointment from '../pages/QuickConfirmAppointment';
-import AdminBilling from '../pages/AdminBilling';
-import HealthDeclarationPage from '../pages/HealthDeclarationPage';
 
 import ProtectedRoute from '../components/auth/ProtectedRoute';
 import { SmartQueueAssistant } from '../components/common/SmartQueueAssistant';
 
-import BusinessInvoices from '../pages/BusinessInvoices';
-import PrivacyPolicy from '../pages/PrivacyPolicy';
-import SystemGuide from '../pages/SystemGuide';
-import StatusPage from '../pages/StatusPage';
-import StaffDashboard from '../pages/StaffDashboard';
-import StaffHistory from '../pages/StaffHistory';
-import StaffProfile from '../pages/StaffProfile';
-import BusinessSubscription from '../pages/BusinessSubscription';
-import BusinessSupport from '../pages/BusinessSupport';
-import BusinessCheckout from '../pages/BusinessCheckout';
-import WaitingRoomDisplay from '../pages/WaitingRoomDisplay';
-import KioskCheckIn from '../pages/KioskCheckIn';
-import DisplayLogin from '../pages/DisplayLogin';
+const Login = lazy(() => import('../pages/Login'));
+const Register = lazy(() => import('../pages/Register'));
+const BusinessProfile = lazy(() => import('../pages/BusinessProfile'));
+const MyAppointments = lazy(() => import('../pages/MyAppointments'));
+const Favorites = lazy(() => import('../pages/Favorites'));
+const UserProfile = lazy(() => import('../pages/UserProfile'));
+const HealthDeclarationPage = lazy(() => import('../pages/HealthDeclarationPage'));
+const QuickConfirmAppointment = lazy(() => import('../pages/QuickConfirmAppointment'));
+const SystemGuide = lazy(() => import('../pages/SystemGuide'));
+const StatusPage = lazy(() => import('../pages/StatusPage'));
+const DisplayLogin = lazy(() => import('../pages/DisplayLogin'));
+
+const PrivacyPolicy = lazy(() => import('../pages/PrivacyPolicy'));
+const WaitingRoomDisplay = lazy(() => import('../pages/WaitingRoomDisplay'));
+const KioskCheckIn = lazy(() => import('../pages/KioskCheckIn'));
+
+const Dashboard = lazy(() => import('../pages/Dashboard'));
+const CreateBusiness = lazy(() => import('../pages/CreateBusiness'));
+const BusinessHome = lazy(() => import('../pages/BusinessHome'));
+const BusinessHistory = lazy(() => import('../pages/BusinessHistory'));
+const FinancialDashboard = lazy(() => import('../pages/FinancialDashboard'));
+const BusinessInvoices = lazy(() => import('../pages/BusinessInvoices'));
+const BusinessSubscription = lazy(() => import('../pages/BusinessSubscription'));
+const BusinessSupport = lazy(() => import('../pages/BusinessSupport'));
+const BusinessCheckout = lazy(() => import('../pages/BusinessCheckout'));
+
+const StaffDashboard = lazy(() => import('../pages/StaffDashboard'));
+const StaffHistory = lazy(() => import('../pages/StaffHistory'));
+const StaffProfile = lazy(() => import('../pages/StaffProfile'));
+
+const AdminDashboard = lazy(() => import('../pages/AdminDashboard'));
+const AdminBilling = lazy(() => import('../pages/AdminBilling'));
+
+const RouteFallback: React.FC = () => (
+  <div className="min-h-screen bg-gray-50 flex items-center justify-center" role="status" aria-live="polite">
+    <div className="text-center">
+      <div className="inline-block animate-spin rounded-full h-8 w-8 border-4 border-blue-500 border-r-transparent mb-3" />
+      <p className="text-sm font-bold text-slate-600">טוען...</p>
+    </div>
+  </div>
+);
 
 
 const MaintenanceBanner: React.FC = () => (
@@ -128,6 +141,7 @@ const AppRouter: React.FC<{ shellAssistant?: boolean }> = ({ shellAssistant = tr
       <LaunchFreezeBanner />
     ) : (
     <BrowserRouter>
+      <Suspense fallback={<RouteFallback />}>
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/login" element={<Login />} />
@@ -179,6 +193,7 @@ const AppRouter: React.FC<{ shellAssistant?: boolean }> = ({ shellAssistant = tr
 
         <Route path="*" element={<Home />} />
       </Routes>
+      </Suspense>
     </BrowserRouter>
     )}
     {shellAssistant ? <SmartQueueAssistant /> : null}
