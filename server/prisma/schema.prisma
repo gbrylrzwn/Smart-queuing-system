@@ -517,3 +517,31 @@ model PlatformActivityLog {
   @@index([eventType])
 }
 
+// שיחות עוזר ה-AI נוצרות גם בזמן ריצה. המודל כאן מונע מ-prisma db push למחוק את הטבלה.
+model AiConversation {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  title     String   @db.VarChar(120)
+  messages  String   @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now())
+
+  @@index([userId, updatedAt])
+}
+
+// הוצאות תפעול של הפלטפורמה: חד-פעמיות לחודש, הוראות קבע, או אחוז מההכנסות.
+model SystemExpense {
+  id                    Int      @id @default(autoincrement())
+  title                 String
+  category              String
+  amount                Float
+  isRecurring           Boolean  @default(false)
+  isPercentageOfRevenue Boolean  @default(false)
+  month                 String
+  notes                 String?
+  createdAt             DateTime @default(now())
+
+  @@index([month])
+  @@index([isRecurring])
+}
+

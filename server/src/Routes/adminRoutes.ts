@@ -34,6 +34,10 @@ router.post('/support/threads/:id/reply', authMiddleware, roleMiddleware(['SUPER
 router.put('/support/threads/:id/status', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.updateSupportThreadStatus);
 router.put('/support/threads/:id/read', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.markSupportThreadRead);
 router.get('/financial-report', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.getFinancialReport);
+router.get('/expenses', authMiddleware, roleMiddleware(['SUPER_ADMIN', 'ADMIN']), AdminController.listExpenses);
+router.post('/expenses', authMiddleware, roleMiddleware(['SUPER_ADMIN', 'ADMIN']), AdminController.createExpense);
+router.put('/expenses/:id', authMiddleware, roleMiddleware(['SUPER_ADMIN', 'ADMIN']), AdminController.updateExpense);
+router.delete('/expenses/:id', authMiddleware, roleMiddleware(['SUPER_ADMIN', 'ADMIN']), AdminController.deleteExpense);
 router.get('/settings', AdminController.getSystemSettings);
 
 router.put('/settings', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.updateSystemSettings);

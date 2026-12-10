@@ -32,6 +32,13 @@ import {
 import { bankAccountError, bankBranchError, mobilePhoneError } from '../Utils/inputValidation';
 import { listPlatformActivity, purgeTrashedPlatformActivity, recordPlatformActivity, restorePlatformActivity, trashAllPlatformActivity, trashPlatformActivity } from '../Services/activityLog';
 import { SmsService } from '../Services/smsService';
+import {
+  buildExpenseMonthView,
+  currentExpenseMonth,
+  normalizeMonth,
+  operatingCostForMonth,
+  parseExpenseBody,
+} from '../Services/systemExpenseService';
 
 const BUSINESS_CATEGORIES = ['HAIR_SALON', 'CLINIC', 'BEAUTY_SALON', 'SPA', 'FITNESS_STUDIO'];
 
@@ -56,6 +63,24 @@ export class AdminController {
       return false;
     }
     return true;
+  }
+
+  private static verifyPlatformAdmin(req: Request, res: Response): boolean {
+    const role = (req as any).user?.role;
+    if (role !== 'SUPER_ADMIN' && role !== 'ADMIN') {
+      res.status(403).json({ error: 'גישה נדחתה. פעולה זו מיועדת למנהל המערכת בלבד.' });
+      return false;
+    }
+    return true;
+  }
+
+  private static expenseId(req: Request, res: Response): number | null {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'מזהה הוצאה לא תקין.' });
+      return null;
+    }
+    return id;
   }
 
   /**
@@ -313,6 +338,7 @@ export class AdminController {
         businessBreakdown.reduce((sum, b) => sum + b.smsCost, 0).toFixed(2)
       );
 
+      const systemExpenses = await prisma.systemExpense.findMany();
       const monthlyHistory = [];
       let usesCollectedRevenue = false;
       for (const slot of monthSlots) {
@@ -321,6 +347,9 @@ export class AdminController {
         const historicalSms = Number(((remindersByMonth.get(slot.key) || 0) * SMS_UNIT_COST).toFixed(2));
         const monthRevenue = collected;
         const monthSmsCost = isCurrent ? liveSmsCost : historicalSms;
+        const operatingCost = operatingCostForMonth(systemExpenses, slot.key, monthRevenue);
+        const combinedCost = Number((monthSmsCost + operatingCost).toFixed(2));
+        const netProfitAfterExpenses = Number((monthRevenue - combinedCost).toFixed(2));
         if (isCurrent && collected > 0) usesCollectedRevenue = true;
         const payers = payersByMonth.get(slot.key) || new Set<number>();
         const activeIds = isCurrent ? new Set<number>([...paidActiveIds, ...payers]) : payers;
@@ -339,13 +368,22 @@ export class AdminController {
           activeCount: activeIds.size,
           revenue: monthRevenue,
           smsCost: monthSmsCost,
+          operatingCost,
+          combinedCost,
           netProfit: Number((monthRevenue - monthSmsCost).toFixed(2)),
+          netProfitAfterExpenses,
         });
       }
       const currentRow = monthlyHistory[monthlyHistory.length - 1];
       let totalMonthlyRevenue = currentRow?.revenue ?? 0;
       let totalMonthlySmsCost = currentRow?.smsCost ?? liveSmsCost;
       let totalMonthlyNetProfit = currentRow?.netProfit ?? Number((totalMonthlyRevenue - totalMonthlySmsCost).toFixed(2));
+      const totalMonthlyOperatingCost = Number(currentRow?.operatingCost ?? 0);
+      const totalMonthlyCombinedCost = Number((totalMonthlySmsCost + totalMonthlyOperatingCost).toFixed(2));
+      const totalMonthlyNetAfterExpenses = Number((totalMonthlyRevenue - totalMonthlyCombinedCost).toFixed(2));
+      const profitMarginPercent = totalMonthlyRevenue > 0
+        ? Number(((totalMonthlyNetAfterExpenses / totalMonthlyRevenue) * 100).toFixed(1))
+        : 0;
 
       res.status(200).json({
         smsUnitCost: SMS_UNIT_COST,
@@ -353,6 +391,10 @@ export class AdminController {
           totalMonthlyRevenue,
           totalMonthlySmsCost,
           totalMonthlyNetProfit,
+          totalMonthlyOperatingCost,
+          totalMonthlyCombinedCost,
+          totalMonthlyNetAfterExpenses,
+          profitMarginPercent,
           activeSubscribersCount: currentRow?.activeCount ?? paidActiveIds.size,
           usesCollectedRevenue,
         },
@@ -1263,6 +1305,98 @@ export class AdminController {
       }
       const manualSmsPool = await SmsService.setManualSmsPool(pool);
       res.status(200).json({ message: 'מאגר ה-SMS הידני עודכן.', manualSmsPool });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * הוצאות התפעול של חודש: חד-פעמיות של אותו חודש, הוראות קבע פעילות, ואחוז מהכנסות החודש.
+   * GET /api/admin/expenses?month=YYYY-MM
+   */
+  public static async listExpenses(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifyPlatformAdmin(req, res)) return;
+      const month = normalizeMonth(req.query.month, currentExpenseMonth());
+      if (!month) {
+        res.status(400).json({ error: 'חודש לא תקין. יש להשתמש בפורמט YYYY-MM.' });
+        return;
+      }
+      res.status(200).json(await buildExpenseMonthView(month));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * POST /api/admin/expenses
+   */
+  public static async createExpense(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifyPlatformAdmin(req, res)) return;
+      const parsed = parseExpenseBody(req.body, currentExpenseMonth());
+      if (!parsed.data) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+      const expense = await prisma.systemExpense.create({ data: parsed.data });
+      res.status(201).json({ message: 'ההוצאה נוספה.', expense });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * PUT /api/admin/expenses/:id
+   */
+  public static async updateExpense(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifyPlatformAdmin(req, res)) return;
+      const id = AdminController.expenseId(req, res);
+      if (!id) return;
+      const existing = await prisma.systemExpense.findUnique({ where: { id } });
+      if (!existing) {
+        res.status(404).json({ error: 'ההוצאה לא נמצאה.' });
+        return;
+      }
+      const parsed = parseExpenseBody(
+        {
+          title: req.body?.title ?? existing.title,
+          category: req.body?.category ?? existing.category,
+          amount: req.body?.amount ?? existing.amount,
+          isRecurring: req.body?.isRecurring ?? existing.isRecurring,
+          isPercentageOfRevenue: req.body?.isPercentageOfRevenue ?? existing.isPercentageOfRevenue,
+          month: req.body?.month ?? existing.month,
+          notes: req.body?.notes ?? existing.notes,
+        },
+        existing.month,
+      );
+      if (!parsed.data) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+      const expense = await prisma.systemExpense.update({ where: { id }, data: parsed.data });
+      res.status(200).json({ message: 'ההוצאה עודכנה.', expense });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * DELETE /api/admin/expenses/:id
+   */
+  public static async deleteExpense(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifyPlatformAdmin(req, res)) return;
+      const id = AdminController.expenseId(req, res);
+      if (!id) return;
+      const existing = await prisma.systemExpense.findUnique({ where: { id } });
+      if (!existing) {
+        res.status(404).json({ error: 'ההוצאה לא נמצאה.' });
+        return;
+      }
+      await prisma.systemExpense.delete({ where: { id } });
+      res.status(200).json({ message: 'ההוצאה נמחקה.' });
     } catch (error) {
       next(error);
     }

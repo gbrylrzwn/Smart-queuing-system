@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
 import { showConfirm, showToast } from '../components/common/GlobalAlertModal';
 import InfrastructureQuickLinks from '../components/admin/InfrastructureQuickLinks';
+import OperatingExpensesPanel from '../components/admin/OperatingExpensesPanel';
 import HebrewDatePicker from '../components/common/HebrewDatePicker';
 import { formatHebrewFullDate } from '../utils/hebrewCalendar';
 
@@ -692,6 +693,26 @@ const AdminDashboard: React.FC = () => {
             </div>
         );
     }
+
+    const monthSmsCost = Number(financialData?.summary?.totalMonthlySmsCost || 0);
+    const monthOperatingCost = Number(financialData?.summary?.totalMonthlyOperatingCost || 0);
+    const monthCombinedCost = Number(
+        financialData?.summary?.totalMonthlyCombinedCost ?? monthSmsCost + monthOperatingCost
+    );
+    const monthRevenue = Number(financialData?.summary?.totalMonthlyRevenue || 0);
+    const monthNetAfterExpenses = Number(
+        financialData?.summary?.totalMonthlyNetAfterExpenses ?? monthRevenue - monthCombinedCost
+    );
+    const monthProfitMargin = financialData?.summary?.profitMarginPercent != null
+        ? Number(financialData.summary.profitMarginPercent)
+        : (monthRevenue > 0 ? (monthNetAfterExpenses / monthRevenue) * 100 : 0);
+    const currentExpenseMonth = (financialData?.monthlyHistory || []).find((row: any) => row.isOpen)?.monthKey
+        || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7);
+    const refreshFinancialReport = async () => {
+        const financeRes = await axiosClient.get('/admin/financial-report');
+        setFinancialData(financeRes.data);
+    };
+
     return (
         <div className="min-h-screen bg-gray-50 overflow-x-hidden" dir="rtl">
             <Navbar />
@@ -1658,26 +1679,33 @@ const AdminDashboard: React.FC = () => {
                                 </div>
 
                                 <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs">
-                                    <p className="text-xs font-bold text-gray-400">עלות הודעות יוצאות החודש</p>
+                                    <p className="text-xs font-bold text-gray-400">עלות הודעות והוצאות החודש</p>
                                     <p className="text-3xl font-black text-red-500 mt-2">
-                                        <span dir="ltr" className="inline-block">{formatIls(-Number(financialData.summary.totalMonthlySmsCost || 0), 2)}</span>
+                                        <span dir="ltr" className="inline-block">{formatIls(-monthCombinedCost, 2)}</span>
                                     </p>
                                     <p className="text-[11px] text-gray-500 mt-1">
                                         לפי תעריף ₪{financialData.smsUnitCost} להודעת תזכורת
+                                    </p>
+                                    <p className="text-[11px] text-gray-500 mt-1 leading-relaxed break-words">
+                                        מתוכן הודעות <span dir="ltr" className="inline-block">{formatIls(monthSmsCost, 2)}</span>
+                                        {' '}• הוצאות תפעול <span dir="ltr" className="inline-block">{formatIls(monthOperatingCost, 2)}</span>
                                     </p>
                                 </div>
 
                                 <div className="bg-emerald-600 text-white p-6 rounded-3xl shadow-lg">
                                     <p className="text-xs font-bold text-emerald-100 leading-relaxed">יתרת רווח מצטברת החודש (עד כה)</p>
                                     <p className="text-3xl font-black mt-2">
-                                        <span dir="ltr" className="inline-block">{formatIls(financialData.summary.totalMonthlyNetProfit)}</span>
+                                        <span dir="ltr" className="inline-block">{formatIls(monthNetAfterExpenses)}</span>
+                                    </p>
+                                    <p className="text-[11px] font-black text-white mt-1 leading-relaxed">
+                                        אחוז רווחיות נקי <span dir="ltr" className="inline-block">{monthProfitMargin.toLocaleString('he-IL', { maximumFractionDigits: 1 })}%</span>
                                     </p>
                                     <p className="text-[11px] text-emerald-100 mt-1 leading-relaxed">
                                         חודש נוכחי פתוח — מתעדכן בזמן אמת עם עלות המסרונים
                                     </p>
                                     <p className="text-[11px] font-black text-white mt-2 leading-relaxed">
                                         מבוסס על {Number(financialData.summary.activeSubscribersCount || 0)} עסקים פעילים • ממוצע{' '}
-                                        <span dir="ltr" className="inline-block">{formatIls(Number(financialData.summary.activeSubscribersCount || 0) > 0 ? Number(financialData.summary.totalMonthlyNetProfit || 0) / Number(financialData.summary.activeSubscribersCount) : 0, 2)}</span>
+                                        <span dir="ltr" className="inline-block">{formatIls(Number(financialData.summary.activeSubscribersCount || 0) > 0 ? monthNetAfterExpenses / Number(financialData.summary.activeSubscribersCount) : 0, 2)}</span>
                                         {' '}לעסק
                                     </p>
                                 </div>
@@ -1714,6 +1742,7 @@ const AdminDashboard: React.FC = () => {
                                     </div>
                                 );
                             })()}
+                            <OperatingExpensesPanel month={currentExpenseMonth} onChanged={refreshFinancialReport} />
                             <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs">
                                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
                                     <div>
@@ -1750,8 +1779,30 @@ const AdminDashboard: React.FC = () => {
                                                     b.smsCost.toFixed(2),
                                                     b.netProfit.toFixed(2),
                                                 ]);
+                                                const monthHeaders = ['חודש', 'סטטוס חודש', 'הכנסות ממנויים', 'עלות הודעות', 'הוצאות תפעול', 'קיזוז הוצאות כולל', 'רווח נקי'];
+                                                const monthRows = (financialData.monthlyHistory || []).map((m: any) => {
+                                                    const sms = Number(m.smsCost || 0);
+                                                    const operating = Number(m.operatingCost || 0);
+                                                    const combined = Number(m.combinedCost ?? sms + operating);
+                                                    const net = Number(m.netProfitAfterExpenses ?? (Number(m.revenue || 0) - combined));
+                                                    return [
+                                                        `"${m.monthLabel || ''} ${m.periodLabel || ''}"`.trim(),
+                                                        `"${m.isOpen ? 'חודש פתוח' : 'חודש סגור'}"`,
+                                                        Number(m.revenue || 0).toFixed(2),
+                                                        sms.toFixed(2),
+                                                        operating.toFixed(2),
+                                                        combined.toFixed(2),
+                                                        net.toFixed(2),
+                                                    ];
+                                                });
                                                 const csvContent =
-                                                    '\uFEFF' + [headers.join(','), ...rows.map((r: any[]) => r.join(','))].join('\n');
+                                                    '\uFEFF' + [
+                                                        headers.join(','),
+                                                        ...rows.map((r: any[]) => r.join(',')),
+                                                        '',
+                                                        monthHeaders.join(','),
+                                                        ...monthRows.map((r: any[]) => r.join(',')),
+                                                    ].join('\n');
                                                 const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
                                                 const url = URL.createObjectURL(blob);
                                                 const link = document.createElement('a');
@@ -1888,13 +1939,17 @@ const AdminDashboard: React.FC = () => {
                                                 <th className="py-3.5 px-4">חודש</th>
                                                 <th className="py-3.5 px-4">מנויים פעילים</th>
                                                 <th className="py-3.5 px-4">הכנסות ממנויים (₪)</th>
-                                                <th className="py-3.5 px-4">קיזוז עלויות הודעות (₪)</th>
+                                                <th className="py-3.5 px-4">קיזוז הוצאות כולל (₪)</th>
                                                 <th className="py-3.5 px-4">רווח נקי חודשי (₪)</th>
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-gray-100">
                                             {financialData.monthlyHistory.map((m: any, index: number, list: any[]) => {
                                                 const isOpen = typeof m.isOpen === 'boolean' ? m.isOpen : index === list.length - 1;
+                                                const sms = Number(m.smsCost || 0);
+                                                const operating = Number(m.operatingCost || 0);
+                                                const combined = Number(m.combinedCost ?? sms + operating);
+                                                const netAfterExpenses = Number(m.netProfitAfterExpenses ?? (Number(m.revenue || 0) - combined));
                                                 return (
                                                 <tr key={m.monthKey} className={isOpen ? 'bg-amber-50/70' : 'hover:bg-gray-50/70 transition-colors'}>
                                                     <td className="py-3.5 px-4 font-black text-gray-900">
@@ -1910,10 +1965,14 @@ const AdminDashboard: React.FC = () => {
                                                         <span dir="ltr" className="inline-block">{formatIls(Number(m.revenue || 0), 2)}</span>
                                                     </td>
                                                     <td className="py-3.5 px-4 font-bold text-red-500">
-                                                        <span dir="ltr" className="inline-block">{formatIls(-Number(m.smsCost || 0), 2)}</span>
+                                                        <span dir="ltr" className="inline-block">{formatIls(-combined, 2)}</span>
+                                                        <span className="mt-1 block text-[10px] font-bold text-gray-500 leading-relaxed">
+                                                            הודעות <span dir="ltr" className="inline-block">{formatIls(sms, 2)}</span>
+                                                            {' '}• תפעול <span dir="ltr" className="inline-block">{formatIls(operating, 2)}</span>
+                                                        </span>
                                                     </td>
                                                     <td className="py-3.5 px-4 font-black text-emerald-600 text-sm">
-                                                        <span dir="ltr" className="inline-block">{formatIls(Number(m.netProfit || 0), 2)}</span>
+                                                        <span dir="ltr" className="inline-block">{formatIls(netAfterExpenses, 2)}</span>
                                                     </td>
                                                 </tr>
                                                 );
