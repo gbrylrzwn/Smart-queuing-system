@@ -4,7 +4,7 @@ import crypto from 'crypto';
 import { AvailabilityCache } from './availabilityCache';
 
 const openingFlights = new Map<string, Promise<{ slots: string[]; capacitySlots: string[]; staffWorks: boolean }>>();
-const policyCache = new Map<number, { at: number; row: { minAdvanceMinutes: number | null; maxAdvanceDays: number | null; bookingOpenUntil: Date | null } | null }>();
+const policyCache = new Map<number, { at: number; row: { minAdvanceMinutes: number | null; maxAdvanceDays: number | null; bookingOpenUntil: Date | string | null } | null }>();
 const serviceCache = new Map<string, { at: number; rows: Array<{ id: number; name: string; durationMinutes: number; price?: number }> }>();
 
 export class QueueService {
