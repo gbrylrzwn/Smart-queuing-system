@@ -7,6 +7,7 @@ import {
   verifyAuthenticationResponse,
 } from '@simplewebauthn/server';
 import prisma from '../Config/db';
+import { sessionExpiresIn } from '../Utils/sessionExpiry';
 
 const challengeStore = new Map<string, string>();
 
@@ -212,7 +213,7 @@ export class PasskeyController {
         }
       }
       const secret = process.env.JWT_SECRET || 'super_secret_jwt_key_123';
-      const token = jwt.sign({ userId: user.id, role: user.role }, secret, { expiresIn: '7d' });
+      const token = jwt.sign({ userId: user.id, role: user.role }, secret, { expiresIn: sessionExpiresIn(user.role) });
 
       res.status(200).json({
         token,

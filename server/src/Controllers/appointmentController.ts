@@ -5,6 +5,7 @@ import { AvailabilityCache } from '../Services/availabilityCache';
 import { NotificationService } from '../Services/notificationService';
 import { WaitlistService } from '../Services/waitlistService';
 import jwt from 'jsonwebtoken';
+import { sessionExpiresIn } from '../Utils/sessionExpiry';
 import { GoogleCalendarController } from './googleCalendarController';
 
 import { isCurrentlyShabbat } from '../Utils/shabbatHelper';
@@ -1807,7 +1808,7 @@ export class AppointmentController {
         const token = jwt.sign(
           { id: clientUser.id, userId: clientUser.id, role: clientUser.role, email: clientUser.email },
           jwtSecret,
-          { expiresIn: '30d' }
+          { expiresIn: sessionExpiresIn(clientUser.role) }
         );
 
         res.status(201).json({

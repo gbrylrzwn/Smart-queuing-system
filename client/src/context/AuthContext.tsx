@@ -1,5 +1,6 @@
 import React, { createContext, useState, useEffect, useContext, ReactNode } from 'react';
 import { User } from '../types';
+import { clearClientStorage } from '../utils/clearClientStorage';
 
 interface AuthContextType {
   user: User | null;
@@ -74,8 +75,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const logout = () => {
     setToken(null);
     setUser(null);
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
+    clearClientStorage();
   };
 
   const updateUser = (updatedData: User, newToken?: string) => {

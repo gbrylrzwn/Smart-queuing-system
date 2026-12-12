@@ -1,3 +1,5 @@
+import { clearClientStorage } from '../utils/clearClientStorage';
+
 const baseURL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace(/\/$/, '');
 
 export class HttpError extends Error {
@@ -47,8 +49,7 @@ async function request(method: string, path: string, body?: unknown, attempt = 0
         !isPublicQueue &&
         window.location.pathname !== '/login'
       ) {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
+        clearClientStorage();
         window.location.href = '/login';
       }
 

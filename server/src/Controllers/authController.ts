@@ -5,6 +5,7 @@ import { Prisma } from '@prisma/client';
 import prisma from '../Config/db';
 import { NotificationService } from '../Services/notificationService';
 import { emailError, mobilePhoneError } from '../Utils/inputValidation';
+import { sessionExpiresIn } from '../Utils/sessionExpiry';
 import { recordPlatformActivity } from '../Services/activityLog';
 
 // זיכרון זמני לקודי אימות חד-פעמיים (טלפון -> קוד ותוקף)
@@ -142,7 +143,7 @@ export const verifyOtp = async (req: Request, res: Response, next: NextFunction)
     const token = jwt.sign(
       { userId: user.id, role: user.role },
       jwtSecret,
-      { expiresIn: '30d' }
+      { expiresIn: sessionExpiresIn(user.role) }
     );
 
     const businessProfile = await prisma.business.findFirst({ where: { ownerId: user.id } });
@@ -353,7 +354,7 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
     const token = jwt.sign(
       { userId: user.id, role: user.role },
       jwtSecret,
-      { expiresIn: '7d' }
+      { expiresIn: sessionExpiresIn(user.role) }
     );
 
     const businessProfile = await prisma.business.findFirst({ where: { ownerId: user.id } });
@@ -818,7 +819,7 @@ export const updateProfile = async (req: Request, res: Response, next: NextFunct
     const token = jwt.sign(
       { userId: updatedUser.id, role: updatedUser.role },
       jwtSecret,
-      { expiresIn: '7d' }
+      { expiresIn: sessionExpiresIn(updatedUser.role) }
     );
 
     res.status(200).json({

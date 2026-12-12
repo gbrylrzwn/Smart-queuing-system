@@ -1,4 +1,5 @@
 import axios, { AxiosInstance, InternalAxiosRequestConfig, AxiosResponse, AxiosError } from 'axios';
+import { clearClientStorage } from '../utils/clearClientStorage';
 
 interface RetryAxiosRequestConfig extends InternalAxiosRequestConfig {
   _retryCount?: number;
@@ -47,8 +48,7 @@ axiosClient.interceptors.response.use(
     // אם האסימון פג תוקף או לא תקין (ולא מדובר בניסיון התחברות כושל) — ננקה את הזיכרון ונעביר למסך ההתחברות
     const isPublicQueue = requestUrl.includes('/queue/');
     if (status === 401 && !requestUrl.includes('/auth/login') && !requestUrl.includes('/auth/verify-otp') && !isPublicQueue) {
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
+      clearClientStorage();
       if (window.location.pathname !== '/login') {
         window.location.href = '/login';
       }

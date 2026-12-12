@@ -16,6 +16,7 @@ import authRoutes from './Routes/authRoutes';
 import appointmentRoutes from './Routes/appointmentRoutes';
 import businessRoutes from './Routes/businessRoutes';
 import { errorHandler } from './Middlewares/errorHandler';
+import { sanitizeRequestBody } from './Middlewares/sanitizeBody';
 import adminRoutes from './Routes/adminRoutes';
 import bcrypt from 'bcrypt';
 import prisma from './Config/db';
@@ -85,6 +86,7 @@ connectDB();
 
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
+app.use(sanitizeRequestBody);
 
 // מטמון זיכרון ל-30 שניות למניעת עומס שאילתות מיותר תחת עומס משתמשים
 let cachedMaintenanceMode = false;
