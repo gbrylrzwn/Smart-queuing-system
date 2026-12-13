@@ -51,6 +51,8 @@ const cleanClientUrl = process.env.CLIENT_URL?.replace(/\/$/, '');
 const allowedOrigins = [
   'http://localhost:3000',
   'https://vercel.app',
+  'https://smartqueue.co.il',
+  'https://www.smartqueue.co.il',
   cleanClientUrl,
 ].filter(Boolean) as string[];
 

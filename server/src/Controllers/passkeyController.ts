@@ -11,15 +11,26 @@ import { sessionExpiresIn } from '../Utils/sessionExpiry';
 
 const challengeStore = new Map<string, string>();
 
-function getRpDetails(req: Request) {
-  const origin = req.headers.origin || process.env.CLIENT_URL || 'http://localhost:3000';
-  let rpID = 'localhost';
+const PRODUCTION_ORIGINS = [
+  'https://smartqueue.co.il',
+  'https://www.smartqueue.co.il',
+];
+const PRODUCTION_RP_ID = 'smartqueue.co.il';
+
+function getRpDetails(req: Request): { rpName: string; rpID: string; origin: string | string[] } {
+  const requestOrigin = String(req.headers.origin || process.env.CLIENT_URL || 'http://localhost:3000').replace(/\/$/, '');
+  let hostname = 'localhost';
   try {
-    rpID = new URL(origin).hostname;
+    hostname = new URL(requestOrigin).hostname;
   } catch {
-    rpID = 'localhost';
+    hostname = 'localhost';
   }
-  return { rpName: 'מערכת ניהול תורים חכמה', rpID, origin };
+  const isProductionHost = hostname === 'smartqueue.co.il' || hostname === 'www.smartqueue.co.il';
+  return {
+    rpName: 'מערכת ניהול תורים חכמה',
+    rpID: isProductionHost ? PRODUCTION_RP_ID : hostname,
+    origin: isProductionHost ? PRODUCTION_ORIGINS : requestOrigin,
+  };
 }
 
 export class PasskeyController {
