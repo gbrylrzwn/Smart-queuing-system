@@ -1,10 +1,16 @@
+import { BoundedCache } from './boundedCache';
+
 interface ShabbatWindow {
   candleLighting: Date;
   havdalah: Date;
   fetchedAt: number;
 }
 
-const cache: { [key: string]: ShabbatWindow } = {};
+const SHABBAT_TTL_MS = 12 * 60 * 60 * 1000;
+const cache = new BoundedCache<string, ShabbatWindow>({
+  maxEntries: 500,
+  defaultTtlMs: SHABBAT_TTL_MS,
+});
 
 /**
  * בודק האם כרגע שבת (בין הדלקת נרות בשישי לצאת השבת/הבדלה במוצ"ש) לפי שעון ישראל ומיקום העסק.
@@ -26,8 +32,7 @@ export async function isCurrentlyShabbat(latitude?: number | null, longitude?: n
   const cacheKey = `${lat.toFixed(2)}_${lng.toFixed(2)}`;
 
   try {
-    let windowData = cache[cacheKey];
-    if (!windowData || Date.now() - windowData.fetchedAt > 12 * 60 * 60 * 1000) {
+    const windowData = await cache.getOrLoad(cacheKey, async () => {
       const qs = new URLSearchParams({
         cfg: 'json',
         latitude: String(lat),
@@ -37,25 +42,23 @@ export async function isCurrentlyShabbat(latitude?: number | null, longitude?: n
       });
       const host = ['https:', '', '://hebcal.com', 'shabbat'].join('/');
       const response = await fetch(`${host}?${qs.toString()}`);
-      if (response.ok) {
-        const data: any = await response.json();
-        const candlesItem = data.items?.find((i: any) => i.category === 'candles');
-        const havdalahItem = data.items?.find((i: any) => i.category === 'havdalah');
-
-        if (candlesItem?.date && havdalahItem?.date) {
-          windowData = {
-            candleLighting: new Date(candlesItem.date),
-            havdalah: new Date(havdalahItem.date),
-            fetchedAt: Date.now(),
-          };
-          cache[cacheKey] = windowData;
-        }
+      if (!response.ok) {
+        throw new Error('shabbat-fetch');
       }
-    }
+      const data: any = await response.json();
+      const candlesItem = data.items?.find((i: any) => i.category === 'candles');
+      const havdalahItem = data.items?.find((i: any) => i.category === 'havdalah');
+      if (!candlesItem?.date || !havdalahItem?.date) {
+        throw new Error('shabbat-window');
+      }
+      return {
+        candleLighting: new Date(candlesItem.date),
+        havdalah: new Date(havdalahItem.date),
+        fetchedAt: Date.now(),
+      };
+    }, SHABBAT_TTL_MS);
 
-    if (windowData) {
-      return now >= windowData.candleLighting && now < windowData.havdalah;
-    }
+    return now >= windowData.candleLighting && now < windowData.havdalah;
   } catch {
     // גיבוי במקרה שאין חיבור חיצוני
   }

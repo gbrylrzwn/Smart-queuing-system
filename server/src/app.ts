@@ -93,6 +93,20 @@ app.use(sanitizeRequestBody);
 // מטמון זיכרון ל-30 שניות למניעת עומס שאילתות מיותר תחת עומס משתמשים
 let cachedMaintenanceMode = false;
 let lastSettingsCheck = 0;
+let maintenanceRefresh: Promise<void> | null = null;
+
+const refreshMaintenanceMode = (): Promise<void> => {
+  if (!maintenanceRefresh) {
+    maintenanceRefresh = (async () => {
+      const settings = await prisma.systemSettings.findUnique({ where: { id: 1 } });
+      cachedMaintenanceMode = Boolean(settings?.maintenanceMode);
+      lastSettingsCheck = Date.now();
+    })().finally(() => {
+      maintenanceRefresh = null;
+    });
+  }
+  return maintenanceRefresh;
+};
 
 app.use(async (req: Request, res: Response, next) => {
   if (
@@ -103,11 +117,8 @@ app.use(async (req: Request, res: Response, next) => {
     return next();
   }
   try {
-    const now = Date.now();
-    if (now - lastSettingsCheck > 30_000) {
-      const settings = await prisma.systemSettings.findUnique({ where: { id: 1 } });
-      cachedMaintenanceMode = Boolean(settings?.maintenanceMode);
-      lastSettingsCheck = now;
+    if (Date.now() - lastSettingsCheck > 30_000) {
+      await refreshMaintenanceMode();
     }
     if (cachedMaintenanceMode) {
       res.status(503).json({

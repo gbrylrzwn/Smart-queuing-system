@@ -9,13 +9,22 @@ import { sessionExpiresIn } from '../Utils/sessionExpiry';
 import { GoogleCalendarController } from './googleCalendarController';
 
 import { isCurrentlyShabbat } from '../Utils/shabbatHelper';
+import { BoundedCache } from '../Utils/boundedCache';
 
-const businessRowCache = new Map<number, { at: number; row: any }>();
+const BUSINESS_ROW_TTL_MS = 20_000;
+const businessRowCache = new BoundedCache<number, any>({
+  maxEntries: 1000,
+  defaultTtlMs: BUSINESS_ROW_TTL_MS,
+});
 const cachedBusiness = async (id: number) => {
   const hit = businessRowCache.get(id);
-  if (hit && Date.now() - hit.at < 20000) return hit.row;
-  const row = await prisma.business.findUnique({ where: { id } });
-  if (row) businessRowCache.set(id, { at: Date.now(), row });
+  if (hit !== undefined) return hit;
+  const row = await businessRowCache.getOrLoad(
+    id,
+    () => prisma.business.findUnique({ where: { id } }),
+    BUSINESS_ROW_TTL_MS
+  );
+  if (!row) businessRowCache.delete(id);
   return row;
 };
 
@@ -1613,13 +1622,17 @@ export class AppointmentController {
       return app;
     });
   }
-  private static quickBookAttempts = new Map<string, { count: number; resetAt: number }>();
+  private static quickBookAttempts = new BoundedCache<string, { count: number; resetAt: number }>({
+    maxEntries: 5000,
+    defaultTtlMs: 60 * 60 * 1000,
+  });
 
   public static async quickBookAppointment(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       // 1. הגנת Rate Limit: מקסימום 5 ניסיונות קביעה מהירה בשעה מאותה כתובת IP
       const clientIp = String(req.ip || req.headers['x-forwarded-for'] || 'unknown');
       const nowMs = Date.now();
+      const windowMs = 60 * 60 * 1000;
       const record = AppointmentController.quickBookAttempts.get(clientIp);
 
       if (record && nowMs < record.resetAt) {
@@ -1629,7 +1642,7 @@ export class AppointmentController {
         }
         record.count += 1;
       } else {
-        AppointmentController.quickBookAttempts.set(clientIp, { count: 1, resetAt: nowMs + 60 * 60 * 1000 });
+        AppointmentController.quickBookAttempts.set(clientIp, { count: 1, resetAt: nowMs + windowMs }, windowMs);
       }
 
       const { businessId, serviceId, serviceIds, staffId, date, startTime, clientName, clientPhone } = req.body;

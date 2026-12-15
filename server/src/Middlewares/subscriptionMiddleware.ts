@@ -1,18 +1,24 @@
 import { Request, Response, NextFunction } from 'express';
 import prisma from '../Config/db';
+import { BoundedCache } from '../Utils/boundedCache';
 
-const statusCache = new Map<number, { at: number; status: string | null }>();
-const subscriptionStatus = async (businessId: number): Promise<string | null> => {
-  const hit = statusCache.get(businessId);
-  if (hit && Date.now() - hit.at < 15000) return hit.status;
-  const row = await prisma.business.findUnique({
-    where: { id: businessId },
-    select: { subscriptionStatus: true },
-  });
-  const status = row?.subscriptionStatus || null;
-  statusCache.set(businessId, { at: Date.now(), status });
-  return status;
-};
+const STATUS_TTL_MS = 15_000;
+const statusCache = new BoundedCache<number, string | null>({
+  maxEntries: 1000,
+  defaultTtlMs: STATUS_TTL_MS,
+});
+const subscriptionStatus = (businessId: number): Promise<string | null> =>
+  statusCache.getOrLoad(
+    businessId,
+    async () => {
+      const row = await prisma.business.findUnique({
+        where: { id: businessId },
+        select: { subscriptionStatus: true },
+      });
+      return row?.subscriptionStatus || null;
+    },
+    STATUS_TTL_MS
+  );
 
 export const checkActiveSubscription = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {

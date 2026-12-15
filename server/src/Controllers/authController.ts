@@ -7,13 +7,24 @@ import { NotificationService } from '../Services/notificationService';
 import { emailError, mobilePhoneError } from '../Utils/inputValidation';
 import { sessionExpiresIn } from '../Utils/sessionExpiry';
 import { recordPlatformActivity } from '../Services/activityLog';
+import { BoundedCache } from '../Utils/boundedCache';
+
+const OTP_TTL_MS = 5 * 60 * 1000;
+const ACCOUNT_DELETION_OTP_TTL_MS = 10 * 60 * 1000;
+const PASSWORD_RESET_TTL_MS = 10 * 60 * 1000;
+const AUTH_STORE_MAX = 2000;
 
 // זיכרון זמני לקודי אימות חד-פעמיים (טלפון -> קוד ותוקף)
-const otpStore = new Map<string, { code: string; name: string; expiresAt: number }>();
+const otpStore = new BoundedCache<string, { code: string; name: string; expiresAt: number }>({
+  maxEntries: AUTH_STORE_MAX,
+  defaultTtlMs: OTP_TTL_MS,
+});
 
 // קוד אימות למחיקת חשבון: נשמר עם תוקף ומספר ניסיונות, לפי מזהה המשתמש
-const accountDeletionOtpStore = new Map<number, { code: string; expiresAt: number; attempts: number }>();
-const ACCOUNT_DELETION_OTP_TTL_MS = 10 * 60 * 1000;
+const accountDeletionOtpStore = new BoundedCache<number, { code: string; expiresAt: number; attempts: number }>({
+  maxEntries: AUTH_STORE_MAX,
+  defaultTtlMs: ACCOUNT_DELETION_OTP_TTL_MS,
+});
 
 const normalizePhone = (raw: string): string => raw.replace(/[^0-9]/g, '');
 
@@ -72,8 +83,8 @@ export const sendOtp = async (req: Request, res: Response, next: NextFunction): 
     otpStore.set(digits, {
       code,
       name: cleanName,
-      expiresAt: Date.now() + 5 * 60 * 1000 // תוקף ל-5 דקות
-    });
+      expiresAt: Date.now() + OTP_TTL_MS,
+    }, OTP_TTL_MS);
 
     console.log(`\n🔐 [קוד אימות SMS עבור ${cleanName} (${cleanPhone})]: ${code}\n`);
     await NotificationService.sendExternalMessage(cleanPhone, `קוד האימות שלך ל-SmartQueue הוא: ${code}`);
@@ -405,7 +416,7 @@ export const requestAccountDeletionOtp = async (req: Request, res: Response, _ne
       code,
       attempts: 0,
       expiresAt: Date.now() + ACCOUNT_DELETION_OTP_TTL_MS,
-    });
+    }, ACCOUNT_DELETION_OTP_TTL_MS);
 
     const otpText = `קוד האימות למחיקת החשבון ב-SmartQueue הוא: ${code}. הקוד תקף ל-10 דקות.`;
 
@@ -1000,7 +1011,10 @@ export const transferSystemOwnership = async (req: Request, res: Response, next:
   }
 };
 
-const passwordResetStore = new Map<string, { code: string; userId: number; attempts: number; expiresAt: number }>();
+const passwordResetStore = new BoundedCache<string, { code: string; userId: number; attempts: number; expiresAt: number }>({
+  maxEntries: AUTH_STORE_MAX,
+  defaultTtlMs: PASSWORD_RESET_TTL_MS,
+});
 
 export const requestPasswordReset = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
@@ -1032,8 +1046,8 @@ export const requestPasswordReset = async (req: Request, res: Response, next: Ne
       code,
       userId: user.id,
       attempts: 0,
-      expiresAt: Date.now() + 10 * 60 * 1000,
-    });
+      expiresAt: Date.now() + PASSWORD_RESET_TTL_MS,
+    }, PASSWORD_RESET_TTL_MS);
 
     await NotificationService.sendExternalMessage(
       user.phone,

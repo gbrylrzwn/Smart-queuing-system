@@ -8,8 +8,13 @@ import {
 } from '@simplewebauthn/server';
 import prisma from '../Config/db';
 import { sessionExpiresIn } from '../Utils/sessionExpiry';
+import { BoundedCache } from '../Utils/boundedCache';
 
-const challengeStore = new Map<string, string>();
+const CHALLENGE_TTL_MS = 5 * 60 * 1000;
+const challengeStore = new BoundedCache<string, string>({
+  maxEntries: 1000,
+  defaultTtlMs: CHALLENGE_TTL_MS,
+});
 
 const PRODUCTION_ORIGINS = [
   'https://smartqueue.co.il',
@@ -70,7 +75,7 @@ export class PasskeyController {
         })),
       });
 
-      challengeStore.set(`reg_${user.id}`, options.challenge);
+      challengeStore.set(`reg_${user.id}`, options.challenge, CHALLENGE_TTL_MS);
       res.status(200).json(options);
     } catch (error) {
       next(error);
@@ -142,8 +147,7 @@ export class PasskeyController {
         userVerification: 'preferred',
       });
 
-      challengeStore.set(`auth_${options.challenge}`, options.challenge);
-      setTimeout(() => challengeStore.delete(`auth_${options.challenge}`), 5 * 60 * 1000);
+      challengeStore.set(`auth_${options.challenge}`, options.challenge, CHALLENGE_TTL_MS);
 
       res.status(200).json(options);
     } catch (error) {

@@ -2,10 +2,33 @@
 import prisma from '../Config/db';
 import crypto from 'crypto';
 import { AvailabilityCache } from './availabilityCache';
+import { BoundedCache } from '../Utils/boundedCache';
 
-const openingFlights = new Map<string, Promise<{ slots: string[]; capacitySlots: string[]; staffWorks: boolean }>>();
-const policyCache = new Map<number, { at: number; row: { minAdvanceMinutes: number | null; maxAdvanceDays: number | null; bookingOpenUntil: Date | string | null } | null }>();
-const serviceCache = new Map<string, { at: number; rows: Array<{ id: number; name: string; durationMinutes: number; price?: number }> }>();
+type OpeningResult = { slots: string[]; capacitySlots: string[]; staffWorks: boolean };
+type BookingPolicy = {
+  minAdvanceMinutes: number | null;
+  maxAdvanceDays: number | null;
+  bookingOpenUntil: Date | string | null;
+} | null;
+type CachedService = { id: number; name: string; durationMinutes: number; price?: number | null };
+
+const OPENING_RESULT_TTL_MS = 60_000;
+const OPENING_ENTRY_TTL_MS = 5 * 60_000;
+const POLICY_TTL_MS = 20_000;
+const SERVICE_TTL_MS = 20_000;
+
+const openingFlights = new BoundedCache<string, Promise<OpeningResult>>({
+  maxEntries: 1000,
+  defaultTtlMs: OPENING_ENTRY_TTL_MS,
+});
+const policyCache = new BoundedCache<number, BookingPolicy>({
+  maxEntries: 1000,
+  defaultTtlMs: POLICY_TTL_MS,
+});
+const serviceCache = new BoundedCache<string, CachedService[]>({
+  maxEntries: 1000,
+  defaultTtlMs: SERVICE_TTL_MS,
+});
 
 export class QueueService {
 
@@ -311,11 +334,12 @@ export class QueueService {
     const pending = openingFlights.get(key);
     if (pending) return pending;
     const flight = QueueService.computeDayOpenings(businessId, serviceIds, dateStr, staffId).finally(() => {
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         if (openingFlights.get(key) === flight) openingFlights.delete(key);
-      }, 60_000);
+      }, OPENING_RESULT_TTL_MS);
+      timer.unref();
     });
-    openingFlights.set(key, flight);
+    openingFlights.set(key, flight, OPENING_ENTRY_TTL_MS);
     return flight;
   }
 
@@ -739,16 +763,14 @@ export class QueueService {
       throw new Error('לא ניתן לקבוע תור לשעה שכבר עברה.');
     }
 
-    const policyHit = policyCache.get(businessId);
-    const businessPolicy = policyHit && Date.now() - policyHit.at < 20000
-      ? policyHit.row
-      : await prisma.business.findUnique({
-          where: { id: businessId },
-          select: { minAdvanceMinutes: true, maxAdvanceDays: true, bookingOpenUntil: true },
-        }).then((row) => {
-          policyCache.set(businessId, { at: Date.now(), row });
-          return row;
-        });
+    const businessPolicy = await policyCache.getOrLoad(
+      businessId,
+      () => prisma.business.findUnique({
+        where: { id: businessId },
+        select: { minAdvanceMinutes: true, maxAdvanceDays: true, bookingOpenUntil: true },
+      }),
+      POLICY_TTL_MS
+    );
     const bookingDeadline = QueueService.resolveBookingDeadline(
       businessPolicy?.bookingOpenUntil,
       businessPolicy?.maxAdvanceDays,
@@ -763,15 +785,13 @@ export class QueueService {
     }
 
     const serviceKey = idsToCalc.map(Number).sort((a, b) => a - b).join(',');
-    const serviceHit = serviceCache.get(serviceKey);
-    const services = serviceHit && Date.now() - serviceHit.at < 20000
-      ? serviceHit.rows
-      : await prisma.service.findMany({
-          where: { id: { in: idsToCalc } },
-        }).then((rows) => {
-          serviceCache.set(serviceKey, { at: Date.now(), rows });
-          return rows;
-        });
+    const services = await serviceCache.getOrLoad(
+      serviceKey,
+      () => prisma.service.findMany({
+        where: { id: { in: idsToCalc } },
+      }),
+      SERVICE_TTL_MS
+    );
 
     if (services.length === 0) {
       throw new Error('The requested service was not found.');

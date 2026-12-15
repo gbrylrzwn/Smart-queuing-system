@@ -4,6 +4,7 @@ import { Request, Response, NextFunction } from 'express';
 import prisma from '../Config/db';
 import { QueueService } from '../Services/queueService';
 import { NotificationService } from '../Services/notificationService';
+import { BoundedCache } from '../Utils/boundedCache';
 
 type BoardRow = {
   id: number;
@@ -18,7 +19,11 @@ type BoardRow = {
   service: { name: string | null } | null;
 };
 
-const otpStore = new Map<string, { code: string; expiresAt: number; attempts: number; sentAt: number }>();
+const KIOSK_OTP_TTL_MS = 5 * 60 * 1000;
+const otpStore = new BoundedCache<string, { code: string; expiresAt: number; attempts: number; sentAt: number }>({
+  maxEntries: 2000,
+  defaultTtlMs: KIOSK_OTP_TTL_MS,
+});
 
 const privacyFirstName = (value?: string | null) => {
   const cleaned = String(value || '').replace(/[\u0000-\u001F]/g, '').trim();
@@ -516,7 +521,7 @@ export class QueueAddonController {
       const smsText = `קוד האימות לכניסה ל-${business.name} הוא: ${code}. הקוד תקף ל-5 דקות.`;
       const providerReady = Boolean(process.env.SMS4FREE_API_KEY && process.env.SMS4FREE_USER && process.env.SMS4FREE_PASS);
       if (!providerReady && process.env.NODE_ENV !== 'production') {
-        otpStore.set(storeKey, { code, expiresAt: Date.now() + 5 * 60 * 1000, attempts: 0, sentAt: Date.now() });
+        otpStore.set(storeKey, { code, expiresAt: Date.now() + KIOSK_OTP_TTL_MS, attempts: 0, sentAt: Date.now() }, KIOSK_OTP_TTL_MS);
         console.log(`\n🔐 [קוד עמדת כניסה ${business.name} (${phone})]: ${code}\n`);
         res.status(200).json({
           message: `מצב בדיקה: קוד האימות שלך הוא ${code}`,
@@ -538,7 +543,7 @@ export class QueueAddonController {
         return;
       }
 
-      otpStore.set(storeKey, { code, expiresAt: Date.now() + 5 * 60 * 1000, attempts: 0, sentAt: Date.now() });
+      otpStore.set(storeKey, { code, expiresAt: Date.now() + KIOSK_OTP_TTL_MS, attempts: 0, sentAt: Date.now() }, KIOSK_OTP_TTL_MS);
       res.status(200).json({ message: 'קוד אימות נשלח לנייד.' });
     } catch (error) {
       next(error);

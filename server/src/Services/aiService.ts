@@ -1,3 +1,5 @@
+import { BoundedCache } from '../Utils/boundedCache';
+
 type ChatPart = { text?: string; inlineData?: { mimeType: string; data: string } };
 type ChatTurn = { role: string; parts: ChatPart[] };
 
@@ -36,7 +38,18 @@ const AUTH_MESSAGE = 'שגיאת חיבור לשירות הבינה המלאכו
 const UNAVAILABLE_MESSAGE = 'לא התקבלה תשובה חיה משירות הבינה המלאכותית. נסה שוב בעוד רגע.';
 
 let cachedFlash: { names: string[]; at: number } | null = null;
-const exhaustedUntil = new Map<string, number>();
+let flashFlight: Promise<{ ok: true; models: string[] } | GeminiFailure> | null = null;
+let flashFlightEpoch = 0;
+let flashEpoch = 0;
+const exhaustedModels = new BoundedCache<string, true>({
+  maxEntries: 1000,
+  defaultTtlMs: EXHAUSTED_TTL_MS,
+});
+
+const invalidateFlashCache = (): void => {
+  cachedFlash = null;
+  flashEpoch += 1;
+};
 
 const geminiHost = () => 'https://generativelanguage.googleapis.com/v1beta';
 
@@ -83,23 +96,11 @@ const orderFlashModels = (names: string[]): string[] => {
 
 const exhaustionKey = (apiKey: string, modelName: string) => `${apiKey}\0${modelName}`;
 
-const isModelExhausted = (apiKey: string, modelName: string): boolean => {
-  const key = exhaustionKey(apiKey, modelName);
-  const until = exhaustedUntil.get(key);
-  if (!until) return false;
-  if (Date.now() >= until) {
-    exhaustedUntil.delete(key);
-    return false;
-  }
-  return true;
-};
+const isModelExhausted = (apiKey: string, modelName: string): boolean =>
+  exhaustedModels.get(exhaustionKey(apiKey, modelName)) === true;
 
 const markModelExhausted = (apiKey: string, modelName: string) => {
-  const now = Date.now();
-  for (const [key, until] of exhaustedUntil) {
-    if (until <= now) exhaustedUntil.delete(key);
-  }
-  exhaustedUntil.set(exhaustionKey(apiKey, modelName), now + EXHAUSTED_TTL_MS);
+  exhaustedModels.set(exhaustionKey(apiKey, modelName), true, EXHAUSTED_TTL_MS);
 };
 
 const readErrorReason = (data: any): string => {
@@ -134,13 +135,9 @@ const extractAnswerText = (data: any): string => {
     .trim();
 };
 
-const discoverGeminiFlashModels = async (
+const loadGeminiFlashModels = async (
   apiKey: string
-): Promise<{ ok: true; models: string[] } | GeminiFailure> => {
-  if (cachedFlash && Date.now() - cachedFlash.at < FLASH_TTL_MS) {
-    return { ok: true, models: orderFlashModels(cachedFlash.names) };
-  }
-
+): Promise<{ ok: true; models: string[]; cacheable: boolean } | GeminiFailure> => {
   try {
     const discovered: string[] = [];
     let pageToken = '';
@@ -178,16 +175,37 @@ const discoverGeminiFlashModels = async (
       if (!pageToken) break;
     }
 
-    const models = orderFlashModels(discovered);
-    if (discovered.length > 0) {
-      cachedFlash = { names: models, at: Date.now() };
-    }
-    return { ok: true, models };
+    return { ok: true, models: orderFlashModels(discovered), cacheable: discovered.length > 0 };
   } catch (error) {
     const reason = error instanceof Error ? error.message : 'unknown';
     console.error(`[Gemini] ListModels failed status=0 reason=${reason}`);
-    return { ok: true, models: orderFlashModels(PRIORITY_FLASH) };
+    return { ok: true, models: orderFlashModels(PRIORITY_FLASH), cacheable: false };
   }
+};
+
+const discoverGeminiFlashModels = (
+  apiKey: string
+): Promise<{ ok: true; models: string[] } | GeminiFailure> => {
+  if (cachedFlash && Date.now() - cachedFlash.at < FLASH_TTL_MS) {
+    return Promise.resolve({ ok: true, models: orderFlashModels(cachedFlash.names) });
+  }
+  if (flashFlight && flashFlightEpoch === flashEpoch) return flashFlight;
+
+  const epoch = flashEpoch;
+  flashFlightEpoch = epoch;
+  const flight = loadGeminiFlashModels(apiKey)
+    .then((result) => {
+      if (result.ok && result.cacheable && epoch === flashEpoch) {
+        cachedFlash = { names: result.models, at: Date.now() };
+      }
+      if (result.ok) return { ok: true as const, models: result.models };
+      return result;
+    })
+    .finally(() => {
+      if (flashFlight === flight) flashFlight = null;
+    });
+  flashFlight = flight;
+  return flight;
 };
 
 const postGenerateContent = async (
@@ -315,7 +333,7 @@ const generateWithGemini = async (
           );
 
           if (retired && !refreshed) {
-            cachedFlash = null;
+            invalidateFlashCache();
             refreshed = true;
             const again = await discoverGeminiFlashModels(apiKey);
             if (again.ok) {
@@ -514,7 +532,7 @@ const streamWithGemini = async (
           }
           lastSoft = { ok: false, kind: 'unavailable', status: response.status, reason };
           if (retired && !refreshed) {
-            cachedFlash = null;
+            invalidateFlashCache();
             refreshed = true;
             const again = await discoverGeminiFlashModels(apiKey);
             if (again.ok) {
