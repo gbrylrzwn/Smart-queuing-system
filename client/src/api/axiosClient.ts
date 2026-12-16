@@ -1,5 +1,6 @@
 import axios, { AxiosInstance, InternalAxiosRequestConfig, AxiosResponse, AxiosError } from 'axios';
 import { clearClientStorage } from '../utils/clearClientStorage';
+import { getOrCreateDeviceId } from '../utils/deviceId';
 
 interface RetryAxiosRequestConfig extends InternalAxiosRequestConfig {
   _retryCount?: number;
@@ -17,8 +18,9 @@ axiosClient.interceptors.request.use(
   (config: InternalAxiosRequestConfig): InternalAxiosRequestConfig => {
     const token = localStorage.getItem('token');
 
-    if (token && config.headers) {
-      config.headers.set('Authorization', `Bearer ${token}`);
+    if (config.headers) {
+      config.headers.set('x-device-id', getOrCreateDeviceId());
+      if (token) config.headers.set('Authorization', `Bearer ${token}`);
     }
 
     return config;
@@ -46,6 +48,19 @@ axiosClient.interceptors.response.use(
     }
 
     // אם האסימון פג תוקף או לא תקין (ולא מדובר בניסיון התחברות כושל) — ננקה את הזיכרון ונעביר למסך ההתחברות
+    const responseCode = (error.response?.data as { code?: string } | undefined)?.code;
+    const responseError = (error.response?.data as { error?: string } | undefined)?.error;
+    const forcedLogout = responseCode === 'ACCOUNT_BLOCKED' || responseCode === 'DEVICE_NOT_ALLOWED';
+    const isCredentialAttempt = /\/auth\/(login|verify-otp|admin-device)|\/passkey\/login-verify/.test(requestUrl);
+    if (forcedLogout && !isCredentialAttempt) {
+      if (responseError) sessionStorage.setItem('authFlash', responseError);
+      clearClientStorage();
+      if (window.location.pathname !== '/login') {
+        window.location.href = '/login';
+      }
+      return Promise.reject(error);
+    }
+
     const isPublicQueue = requestUrl.includes('/queue/');
     if (status === 401 && !requestUrl.includes('/auth/login') && !requestUrl.includes('/auth/verify-otp') && !isPublicQueue) {
       clearClientStorage();

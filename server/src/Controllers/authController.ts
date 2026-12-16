@@ -8,6 +8,17 @@ import { emailError, mobilePhoneError } from '../Utils/inputValidation';
 import { sessionExpiresIn } from '../Utils/sessionExpiry';
 import { recordPlatformActivity } from '../Services/activityLog';
 import { BoundedCache } from '../Utils/boundedCache';
+import { isLaunchFreezeActive, LAUNCH_FREEZE_CLIENT_MESSAGE } from '../Services/launchFreeze';
+import { BLOCKED_ACCOUNT_RESPONSE, invalidateUserAccess } from '../Services/userAccessCache';
+import { purgeUserAccount } from '../Services/accountPurge';
+import { sendAuthSession } from '../Utils/authSession';
+import {
+  clearSuperAdminAllowlist,
+  evaluateSuperAdminLoginDevice,
+  readDeviceId,
+  sendSuperAdminDeviceOtp,
+  verifySuperAdminDeviceOtp,
+} from '../Services/adminDeviceGuard';
 
 const OTP_TTL_MS = 5 * 60 * 1000;
 const ACCOUNT_DELETION_OTP_TTL_MS = 10 * 60 * 1000;
@@ -70,6 +81,11 @@ const maskEmailAddress = (email: string): string => {
 
 export const sendOtp = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
+    if (await isLaunchFreezeActive()) {
+      res.status(403).json({ error: LAUNCH_FREEZE_CLIENT_MESSAGE, code: 'LAUNCH_FREEZE' });
+      return;
+    }
+
     const cleanName = String(req.body.name || '').trim();
     const cleanPhone = String(req.body.phone || '').trim();
     const digits = normalizePhone(cleanPhone);
@@ -104,6 +120,11 @@ export const sendOtp = async (req: Request, res: Response, next: NextFunction): 
 
 export const verifyOtp = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
+    if (await isLaunchFreezeActive()) {
+      res.status(403).json({ error: LAUNCH_FREEZE_CLIENT_MESSAGE, code: 'LAUNCH_FREEZE' });
+      return;
+    }
+
     const cleanPhone = String(req.body.phone || '').trim();
     const inputCode = String(req.body.code || '').trim();
     const digits = normalizePhone(cleanPhone);
@@ -126,6 +147,11 @@ export const verifyOtp = async (req: Request, res: Response, next: NextFunction)
         OR: [{ phone: cleanPhone }, { phone: digits }]
       }
     });
+    if (user?.isBlocked) {
+      res.status(403).json(BLOCKED_ACCOUNT_RESPONSE);
+      return;
+    }
+
     if (user && user.role !== 'CLIENT') {
       res.status(403).json({
         error: 'מספר טלפון זה משויך לחשבון ניהול. אנא התחבר דרך טאב "טלפון וסיסמה".'
@@ -146,33 +172,7 @@ export const verifyOtp = async (req: Request, res: Response, next: NextFunction)
       });
     }
 
-    const jwtSecret = process.env.JWT_SECRET;
-    if (!jwtSecret) {
-      throw new Error('JWT_SECRET is missing from the environment variables.');
-    }
-
-    const token = jwt.sign(
-      { userId: user.id, role: user.role },
-      jwtSecret,
-      { expiresIn: sessionExpiresIn(user.role) }
-    );
-
-    const businessProfile = await prisma.business.findFirst({ where: { ownerId: user.id } });
-
-    res.status(200).json({
-      message: 'התחברת בהצלחה!',
-      token,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        phone: user.phone,
-        secondaryPhone: user.secondaryPhone || null,
-        secondaryEmail: user.secondaryEmail || null,
-        role: user.role,
-        businessId: businessProfile ? businessProfile.id : null
-      }
-    });
+    await sendAuthSession(res, user, 'התחברת בהצלחה!');
   } catch (error) {
     next(error);
   }
@@ -188,9 +188,23 @@ export const register = async (req: Request, res: Response, next: NextFunction):
 
     const cleanPhone = String(phone).trim();
     const cleanEmail = email && String(email).trim() !== '' ? String(email).trim().toLowerCase() : null;
+    const requestedRole = String(role || 'CLIENT').trim().toUpperCase();
+    if (requestedRole === 'SUPER_ADMIN' || requestedRole === 'ADMIN' || requestedRole === 'STAFF') {
+      res.status(403).json({ error: 'אין הרשאה להרשמה עצמית לתפקיד זה.' });
+      return;
+    }
+    const safeRole = requestedRole === 'BUSINESS_OWNER' ? 'BUSINESS_OWNER' : 'CLIENT';
+    if (safeRole === 'CLIENT' && (await isLaunchFreezeActive())) {
+      res.status(403).json({ error: LAUNCH_FREEZE_CLIENT_MESSAGE, code: 'LAUNCH_FREEZE' });
+      return;
+    }
 
     const existingPhone = await prisma.user.findUnique({ where: { phone: cleanPhone } });
     if (existingPhone) {
+      if (existingPhone.isBlocked) {
+        res.status(403).json(BLOCKED_ACCOUNT_RESPONSE);
+        return;
+      }
       if (existingPhone.role === 'CLIENT' && !existingPhone.email) {
         if (cleanEmail) {
           const existingEmail = await prisma.user.findUnique({ where: { email: cleanEmail } });
@@ -234,13 +248,6 @@ export const register = async (req: Request, res: Response, next: NextFunction):
         return;
       }
     }
-
-    const requestedRole = String(role || 'CLIENT').trim().toUpperCase();
-    if (requestedRole === 'SUPER_ADMIN' || requestedRole === 'ADMIN' || requestedRole === 'STAFF') {
-      res.status(403).json({ error: 'אין הרשאה להרשמה עצמית לתפקיד זה.' });
-      return;
-    }
-    const safeRole = requestedRole === 'BUSINESS_OWNER' ? 'BUSINESS_OWNER' : 'CLIENT';
 
     const hashedPassword = await bcrypt.hash(password, 10);
 
@@ -343,6 +350,11 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
     passwordMatches.sort((left, right) => rankAccount(right) - rankAccount(left));
     const user = passwordMatches[0];
 
+    if (user.isBlocked) {
+      res.status(403).json(BLOCKED_ACCOUNT_RESPONSE);
+      return;
+    }
+
     if (user.role === 'STAFF') {
       const staffAccount = await prisma.staff.findUnique({
         where: { userId: user.id },
@@ -357,33 +369,74 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
       }
     }
 
-    const jwtSecret = process.env.JWT_SECRET;
-    if (!jwtSecret) {
-      throw new Error('JWT_SECRET is missing from the environment variables.');
+    if (user.role === 'SUPER_ADMIN') {
+      const decision = await evaluateSuperAdminLoginDevice({
+        deviceId: readDeviceId(req),
+        userId: user.id,
+        userAgent: String(req.headers['user-agent'] || ''),
+      });
+      if (decision.action !== 'allow') {
+        res.status(decision.status).json(decision.body);
+        return;
+      }
     }
 
-    const token = jwt.sign(
-      { userId: user.id, role: user.role },
-      jwtSecret,
-      { expiresIn: sessionExpiresIn(user.role) }
-    );
+    await sendAuthSession(res, user, 'Login successful.');
+  } catch (error) {
+    next(error);
+  }
+};
 
-    const businessProfile = await prisma.business.findFirst({ where: { ownerId: user.id } });
-
-    res.status(200).json({
-      message: 'Login successful.',
-      token,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        phone: user.phone,
-        secondaryPhone: user.secondaryPhone || null,
-        secondaryEmail: user.secondaryEmail || null,
-        role: user.role,
-        businessId: businessProfile ? businessProfile.id : null
-      }
+export const sendAdminDeviceOtp = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const result = await sendSuperAdminDeviceOtp({
+      approvalToken: req.body?.approvalToken,
+      phoneId: req.body?.phoneId,
+      phone: req.body?.phone,
     });
+    if (!result.ok) {
+      res.status(result.status).json(result.body);
+      return;
+    }
+    const devHint = result.devCode ? ` מצב בדיקה: הקוד הוא ${result.devCode}` : '';
+    res.status(200).json({
+      message: `קוד אימות נשלח למספר ${result.masked}.${devHint}`,
+      maskedPhone: result.masked,
+      ...(result.devCode ? { devCode: result.devCode } : {}),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const verifyAdminDevice = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const result = await verifySuperAdminDeviceOtp({
+      approvalToken: req.body?.approvalToken,
+      phoneId: req.body?.phoneId,
+      phone: req.body?.phone,
+      code: String(req.body?.code || ''),
+      deviceId: readDeviceId(req),
+    });
+    if (!result.ok) {
+      res.status(result.status).json(result.body);
+      return;
+    }
+
+    const user = await prisma.user.findUnique({ where: { id: result.userId } });
+    if (!user || user.role !== 'SUPER_ADMIN') {
+      res.status(403).json({
+        error: 'המכשיר או מספר הטלפון אינם מורשים להתחברות לחשבון מנהל המערכת.',
+        code: 'DEVICE_NOT_ALLOWED',
+      });
+      return;
+    }
+    if (user.isBlocked) {
+      res.status(403).json(BLOCKED_ACCOUNT_RESPONSE);
+      return;
+    }
+
+    await sendAuthSession(res, user, 'המכשיר אושר וההתחברות הושלמה.');
   } catch (error) {
     next(error);
   }
@@ -513,176 +566,7 @@ export const deleteMyAccount = async (req: Request, res: Response, _next: NextFu
       return;
     }
 
-    await prisma.$transaction(async (tx) => {
-      const ownedBusinesses = await tx.business.findMany({
-        where: { ownerId: userId },
-        select: { id: true },
-      });
-      const businessIds = ownedBusinesses.map((business) => business.id);
-
-      const ownedServices = businessIds.length
-        ? await tx.service.findMany({
-            where: { businessId: { in: businessIds } },
-            select: { id: true },
-          })
-        : [];
-      const serviceIds = ownedServices.map((service) => service.id);
-
-      const ownedStaff = businessIds.length
-        ? await tx.staff.findMany({
-            where: { businessId: { in: businessIds } },
-            select: { id: true },
-          })
-        : [];
-      const staffIds = ownedStaff.map((member) => member.id);
-
-      const appointmentFilters = [
-        { clientId: userId },
-        ...(businessIds.length ? [{ businessId: { in: businessIds } }] : []),
-        ...(serviceIds.length ? [{ serviceId: { in: serviceIds } }] : []),
-        ...(staffIds.length ? [{ staffId: { in: staffIds } }] : []),
-      ];
-
-      const doomedAppointments = await tx.appointment.findMany({
-        where: { OR: appointmentFilters },
-        select: { id: true },
-      });
-      const appointmentIds = doomedAppointments.map((appointment) => appointment.id);
-
-      if (appointmentIds.length) {
-        await tx.review.deleteMany({ where: { appointmentId: { in: appointmentIds } } });
-      }
-      await tx.review.deleteMany({
-        where: {
-          OR: [
-            { clientId: userId },
-            ...(businessIds.length ? [{ businessId: { in: businessIds } }] : []),
-          ],
-        },
-      });
-
-      const txAny = tx as any;
-      if (typeof txAny.waitlist?.deleteMany === 'function') {
-        await txAny.waitlist.deleteMany({
-          where: {
-            OR: [
-              { clientId: userId },
-              ...(businessIds.length ? [{ businessId: { in: businessIds } }] : []),
-            ],
-          },
-        });
-      }
-
-      if (appointmentIds.length) {
-        await tx.appointment.deleteMany({ where: { id: { in: appointmentIds } } });
-      }
-
-      const doomedPackages = await tx.clientPackage.findMany({
-        where: {
-          OR: [
-            { clientId: userId },
-            ...(businessIds.length ? [{ businessId: { in: businessIds } }] : []),
-          ],
-        },
-        select: { id: true },
-      });
-      const packageIds = doomedPackages.map((pkg) => pkg.id);
-      if (packageIds.length) {
-        await tx.appointment.updateMany({
-          where: { clientPackageId: { in: packageIds } },
-          data: { clientPackageId: null },
-        });
-        await tx.clientPackage.deleteMany({ where: { id: { in: packageIds } } });
-      }
-
-      await tx.clientNote.deleteMany({
-        where: {
-          OR: [
-            { clientId: userId },
-            ...(businessIds.length ? [{ businessId: { in: businessIds } }] : []),
-          ],
-        },
-      });
-      await tx.signedForm.deleteMany({
-        where: {
-          OR: [
-            { clientId: userId },
-            ...(businessIds.length ? [{ businessId: { in: businessIds } }] : []),
-          ],
-        },
-      });
-      await tx.notification.deleteMany({ where: { userId } });
-      await tx.favorite.deleteMany({
-        where: {
-          OR: [
-            { userId },
-            ...(businessIds.length ? [{ businessId: { in: businessIds } }] : []),
-          ],
-        },
-      });
-      await tx.passkey.deleteMany({ where: { userId } });
-
-      if (businessIds.length) {
-        await tx.invoice.deleteMany({ where: { businessId: { in: businessIds } } });
-        await tx.platformPayment.deleteMany({ where: { businessId: { in: businessIds } } });
-        await tx.blockedTime.deleteMany({
-          where: {
-            OR: [
-              { businessId: { in: businessIds } },
-              ...(staffIds.length ? [{ staffId: { in: staffIds } }] : []),
-            ],
-          },
-        });
-
-        if (serviceIds.length) {
-          await tx.review.deleteMany({
-            where: { appointment: { serviceId: { in: serviceIds } } },
-          });
-          await tx.appointment.deleteMany({ where: { serviceId: { in: serviceIds } } });
-          await tx.clientPackage.updateMany({
-            where: { serviceId: { in: serviceIds } },
-            data: { serviceId: null },
-          });
-          await tx.servicePackage.updateMany({
-            where: { serviceId: { in: serviceIds } },
-            data: { serviceId: null },
-          });
-          for (const serviceId of serviceIds) {
-            await tx.service.update({
-              where: { id: serviceId },
-              data: { staff: { set: [] } },
-            });
-          }
-        }
-
-        await tx.clientPackage.updateMany({
-          where: { servicePackage: { businessId: { in: businessIds } } },
-          data: { servicePackageId: null },
-        });
-        await tx.servicePackage.deleteMany({ where: { businessId: { in: businessIds } } });
-
-        if (staffIds.length) {
-          await tx.appointment.updateMany({
-            where: { staffId: { in: staffIds } },
-            data: { staffId: null },
-          });
-          await tx.staffWorkingHours.deleteMany({ where: { staffId: { in: staffIds } } });
-          await tx.staffBreak.deleteMany({ where: { staffId: { in: staffIds } } });
-          await tx.staff.deleteMany({ where: { id: { in: staffIds } } });
-        }
-
-        await tx.service.deleteMany({ where: { businessId: { in: businessIds } } });
-        await tx.workingHours.deleteMany({ where: { businessId: { in: businessIds } } });
-        await tx.business.deleteMany({ where: { id: { in: businessIds } } });
-      }
-
-      await tx.staff.updateMany({
-        where: { userId },
-        data: { userId: null },
-      });
-
-      await tx.user.delete({ where: { id: userId } });
-    }, { timeout: 20000 });
+    await purgeUserAccount(userId);
 
     accountDeletionOtpStore.delete(userId);
     res.status(200).json({ message: 'החשבון והמידע נמחקו לצמיתות בהצלחה.' });
@@ -981,6 +865,9 @@ export const transferSystemOwnership = async (req: Request, res: Response, next:
         },
       });
     });
+
+    invalidateUserAccess(current.id);
+    await clearSuperAdminAllowlist();
 
     try {
       const { resolvePlatformSupportContact } = await import('../Utils/supportDesk');

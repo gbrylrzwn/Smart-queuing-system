@@ -1,0 +1,499 @@
+import crypto from 'crypto';
+import prisma from '../Config/db';
+import { NotificationService } from './notificationService';
+import { BoundedCache } from '../Utils/boundedCache';
+
+const ALLOWLIST_TTL_MS = 15_000;
+const CHALLENGE_TTL_MS = 10 * 60 * 1000;
+const OTP_TTL_MS = 5 * 60 * 1000;
+const OTP_RESEND_MS = 30_000;
+const MAX_PHONES = 10;
+const MAX_DEVICES = 20;
+const MAX_OTP_SENDS = 3;
+const MAX_OTP_ATTEMPTS = 5;
+
+type ApprovedPhone = {
+  id: string;
+  phone: string;
+  label: string;
+  createdAt: string;
+};
+
+type ApprovedDevice = {
+  id: string;
+  deviceId: string;
+  label: string;
+  phoneId: string | null;
+  createdAt: string;
+  lastSeenAt: string;
+};
+
+type Allowlist = {
+  phones: ApprovedPhone[];
+  devices: ApprovedDevice[];
+};
+
+type DeviceChallenge = {
+  userId: number;
+  sendCount: number;
+  lastSentAt: number;
+  otp: { phone: string; code: string; expiresAt: number; attempts: number } | null;
+};
+
+type Deny = { action: 'deny'; status: number; body: Record<string, unknown> };
+
+const allowlistCache = new BoundedCache<string, Allowlist>({
+  maxEntries: 4,
+  defaultTtlMs: ALLOWLIST_TTL_MS,
+});
+
+const challenges = new BoundedCache<string, DeviceChallenge>({
+  maxEntries: 200,
+  defaultTtlMs: CHALLENGE_TTL_MS,
+});
+
+let mutationChain: Promise<unknown> = Promise.resolve();
+
+const DEVICE_NOT_ALLOWED = {
+  error: 'המכשיר או מספר הטלפון אינם מורשים להתחברות לחשבון מנהל המערכת.',
+  code: 'DEVICE_NOT_ALLOWED',
+};
+
+export function normalizeDeviceId(value: unknown): string {
+  const raw = Array.isArray(value) ? value[0] : value;
+  const text = String(raw || '').trim();
+  if (!/^[A-Za-z0-9_-]{16,80}$/.test(text)) return '';
+  return text;
+}
+
+export function readDeviceId(req: { body?: { deviceId?: unknown }; headers?: { [key: string]: unknown } }): string {
+  return normalizeDeviceId(req.body?.deviceId) || normalizeDeviceId(req.headers?.['x-device-id']);
+}
+
+export function canonicalIsraeliMobile(raw: string): string | null {
+  let digits = String(raw || '').replace(/\D/g, '');
+  if (digits.startsWith('00972')) digits = digits.slice(5);
+  else if (digits.startsWith('972')) digits = digits.slice(3);
+  if (digits.startsWith('0')) digits = digits.slice(1);
+  if (!/^5\d{8}$/.test(digits)) return null;
+  return `0${digits}`;
+}
+
+export function maskIsraeliMobile(canonical: string): string {
+  return `05X-***-XX${canonical.slice(-2)}`;
+}
+
+function isMobileUserAgent(userAgent: string): boolean {
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(userAgent);
+}
+
+function emptyAllowlist(): Allowlist {
+  return { phones: [], devices: [] };
+}
+
+function parseAllowlist(raw: string | null | undefined): Allowlist {
+  if (!raw) return emptyAllowlist();
+  try {
+    const parsed = JSON.parse(raw) as Partial<Allowlist>;
+    const phones = Array.isArray(parsed.phones) ? parsed.phones : [];
+    const devices = Array.isArray(parsed.devices) ? parsed.devices : [];
+    return {
+      phones: phones
+        .filter((item) => item && typeof item.phone === 'string' && typeof item.id === 'string')
+        .map((item) => ({
+          id: String(item.id),
+          phone: String(item.phone),
+          label: String(item.label || 'מכשיר מורשה').slice(0, 40),
+          createdAt: String(item.createdAt || new Date().toISOString()),
+        })),
+      devices: devices
+        .filter((item) => item && typeof item.deviceId === 'string' && typeof item.id === 'string')
+        .map((item) => ({
+          id: String(item.id),
+          deviceId: String(item.deviceId),
+          label: String(item.label || 'מכשיר מורשה').slice(0, 40),
+          phoneId: item.phoneId ? String(item.phoneId) : null,
+          createdAt: String(item.createdAt || new Date().toISOString()),
+          lastSeenAt: String(item.lastSeenAt || item.createdAt || new Date().toISOString()),
+        })),
+    };
+  } catch {
+    return emptyAllowlist();
+  }
+}
+
+async function readAllowlistFromDb(): Promise<Allowlist> {
+  const settings = await prisma.systemSettings.findUnique({
+    where: { id: 1 },
+    select: { superAdminAllowlist: true },
+  });
+  return parseAllowlist(settings?.superAdminAllowlist);
+}
+
+async function loadAllowlist(): Promise<Allowlist> {
+  const cached = allowlistCache.get('root');
+  if (cached) return cached;
+  const list = await readAllowlistFromDb();
+  allowlistCache.set('root', list, ALLOWLIST_TTL_MS);
+  return list;
+}
+
+async function writeAllowlist(list: Allowlist): Promise<void> {
+  const superAdminAllowlist = JSON.stringify(list);
+  await prisma.systemSettings.upsert({
+    where: { id: 1 },
+    update: { superAdminAllowlist },
+    create: { id: 1, supportPhone: '972500000000', superAdminAllowlist },
+  });
+  allowlistCache.set('root', list, ALLOWLIST_TTL_MS);
+}
+
+function mutateAllowlist<T>(updater: (list: Allowlist) => Promise<{ list: Allowlist; result: T }> | { list: Allowlist; result: T }): Promise<T> {
+  const run = mutationChain.then(async () => {
+    const current = await readAllowlistFromDb();
+    const updated = await updater(current);
+    await writeAllowlist(updated.list);
+    return updated.result;
+  });
+  mutationChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+function knownDevice(list: Allowlist, deviceId: string): boolean {
+  return Boolean(deviceId) && list.devices.some((device) => device.deviceId === deviceId);
+}
+
+async function touchDevice(deviceId: string): Promise<void> {
+  await mutateAllowlist((list) => {
+    const now = new Date().toISOString();
+    return {
+      list: {
+        ...list,
+        devices: list.devices.map((device) => (
+          device.deviceId === deviceId ? { ...device, lastSeenAt: now } : device
+        )),
+      },
+      result: undefined,
+    };
+  });
+}
+
+async function bindDevice(deviceId: string, label: string, phoneId: string | null): Promise<boolean> {
+  return mutateAllowlist((list) => {
+    if (list.devices.some((device) => device.deviceId === deviceId)) {
+      return { list, result: true };
+    }
+    if (list.devices.length >= MAX_DEVICES) return { list, result: false };
+    const now = new Date().toISOString();
+    return {
+      list: {
+        ...list,
+        devices: [
+          ...list.devices,
+          {
+            id: crypto.randomUUID(),
+            deviceId,
+            label: label.slice(0, 40),
+            phoneId,
+            createdAt: now,
+            lastSeenAt: now,
+          },
+        ],
+      },
+      result: true,
+    };
+  });
+}
+
+function maskedPhones(list: Allowlist) {
+  return list.phones.map((phone) => ({
+    id: phone.id,
+    masked: maskIsraeliMobile(phone.phone),
+    label: phone.label,
+  }));
+}
+
+export async function evaluateSuperAdminLoginDevice(input: {
+  deviceId: string;
+  userId: number;
+  userAgent: string;
+}): Promise<{ action: 'allow' } | Deny> {
+  const list = await loadAllowlist();
+  const mobile = isMobileUserAgent(input.userAgent);
+
+  if (knownDevice(list, input.deviceId)) {
+    await touchDevice(input.deviceId);
+    return { action: 'allow' };
+  }
+
+  if (list.devices.length === 0) {
+    if (mobile || !input.deviceId) {
+      return {
+        action: 'deny',
+        status: 403,
+        body: {
+          ...DEVICE_NOT_ALLOWED,
+          error: 'טרם אושר מחשב ראשי. יש להתחבר לחשבון המנהל מהמחשב הראשי ולהוסיף מספר טלפון מורשה.',
+        },
+      };
+    }
+    await bindDevice(input.deviceId, 'מחשב ראשי', null);
+    return { action: 'allow' };
+  }
+
+  if (!input.deviceId || list.phones.length === 0) {
+    return {
+      action: 'deny',
+      status: 403,
+      body: {
+        ...DEVICE_NOT_ALLOWED,
+        error: list.phones.length === 0
+          ? 'המכשיר אינו מורשה. יש להוסיף מספר טלפון מורשה מהמחשב הראשי לפני חיבור מכשיר נוסף.'
+          : DEVICE_NOT_ALLOWED.error,
+      },
+    };
+  }
+
+  const approvalToken = crypto.randomBytes(32).toString('hex');
+  challenges.set(approvalToken, {
+    userId: input.userId,
+    sendCount: 0,
+    lastSentAt: 0,
+    otp: null,
+  }, CHALLENGE_TTL_MS);
+
+  return {
+    action: 'deny',
+    status: 403,
+    body: {
+      error: 'המכשיר אינו מזוהה. יש לאמת מספר טלפון מורשה בקוד SMS.',
+      code: 'DEVICE_APPROVAL_REQUIRED',
+      approvalToken,
+      phones: maskedPhones(list),
+    },
+  };
+}
+
+export async function evaluateSuperAdminPasskeyDevice(deviceId: string): Promise<{ ok: true } | { ok: false; body: Record<string, unknown> }> {
+  const list = await loadAllowlist();
+  if (!knownDevice(list, deviceId)) {
+    return {
+      ok: false,
+      body: {
+        ...DEVICE_NOT_ALLOWED,
+        error: 'התחברות ביומטרית למנהל המערכת מותרת רק ממכשיר שכבר אושר. ממכשיר חדש יש להזין אימייל, סיסמה ומספר טלפון מורשה.',
+      },
+    };
+  }
+  await touchDevice(deviceId);
+  return { ok: true };
+}
+
+export async function enforceSuperAdminSessionDevice(input: {
+  deviceId: string;
+  userAgent: string;
+}): Promise<{ ok: true } | { ok: false; body: Record<string, unknown> }> {
+  const list = await loadAllowlist();
+  if (knownDevice(list, input.deviceId)) return { ok: true };
+
+  if (list.devices.length === 0 && input.deviceId && !isMobileUserAgent(input.userAgent)) {
+    await bindDevice(input.deviceId, 'מחשב ראשי', null);
+    return { ok: true };
+  }
+
+  if (list.devices.length === 0 && !input.deviceId) return { ok: true };
+
+  return {
+    ok: false,
+    body: {
+      ...DEVICE_NOT_ALLOWED,
+      error: 'המכשיר אינו מורשה לחשבון מנהל המערכת. יש להתחבר מחדש ולאמת מספר טלפון מורשה.',
+    },
+  };
+}
+
+function resolvePhone(list: Allowlist, phoneId?: string, rawPhone?: string): ApprovedPhone | null | 'missing' {
+  if (phoneId) {
+    return list.phones.find((phone) => phone.id === phoneId) || null;
+  }
+  const typed = String(rawPhone || '').trim();
+  if (!typed) return 'missing';
+  const canonical = canonicalIsraeliMobile(typed);
+  if (!canonical) return null;
+  return list.phones.find((phone) => phone.phone === canonical) || null;
+}
+
+export async function sendSuperAdminDeviceOtp(input: {
+  approvalToken: string;
+  phoneId?: string;
+  phone?: string;
+}): Promise<{ ok: true; masked: string; devCode?: string } | { ok: false; status: number; body: Record<string, unknown> }> {
+  const token = String(input.approvalToken || '').trim();
+  const challenge = token ? challenges.get(token) : undefined;
+  if (!challenge) {
+    return { ok: false, status: 403, body: { ...DEVICE_NOT_ALLOWED, error: 'פג תוקף אימות המכשיר. יש להתחבר מחדש עם האימייל והסיסמה.' } };
+  }
+  if (challenge.sendCount >= MAX_OTP_SENDS) {
+    return { ok: false, status: 429, body: { error: 'נשלחו יותר מדי קודי אימות. יש להתחבר מחדש.', code: 'DEVICE_NOT_ALLOWED' } };
+  }
+  if (challenge.lastSentAt && Date.now() - challenge.lastSentAt < OTP_RESEND_MS) {
+    return { ok: false, status: 429, body: { error: 'יש להמתין חצי דקה לפני שליחת קוד נוסף.' } };
+  }
+
+  const list = await loadAllowlist();
+  const phone = resolvePhone(list, input.phoneId, input.phone);
+  if (phone === 'missing') {
+    return { ok: false, status: 400, body: { error: 'יש לבחור או להזין מספר טלפון מורשה.' } };
+  }
+  if (!phone) {
+    return { ok: false, status: 403, body: DEVICE_NOT_ALLOWED };
+  }
+
+  const code = String(crypto.randomInt(100000, 1000000));
+  challenge.sendCount += 1;
+  challenge.lastSentAt = Date.now();
+  challenge.otp = { phone: phone.phone, code, expiresAt: Date.now() + OTP_TTL_MS, attempts: 0 };
+  challenges.set(token, challenge, CHALLENGE_TTL_MS);
+
+  const smsConfigured = Boolean(process.env.SMS4FREE_API_KEY && process.env.SMS4FREE_USER && process.env.SMS4FREE_PASS);
+  const masked = maskIsraeliMobile(phone.phone);
+  if (!smsConfigured && process.env.NODE_ENV !== 'production') {
+    return { ok: true, masked, devCode: code };
+  }
+
+  const sent = await NotificationService.sendExternalMessage(
+    phone.phone,
+    `קוד האימות לאישור מכשיר מנהל המערכת ב-SmartQueue הוא: ${code}. הקוד תקף ל-5 דקות.`,
+  );
+  if (!sent) {
+    return { ok: false, status: 502, body: { error: 'שליחת קוד האימות ב-SMS נכשלה. נסה שנית בעוד רגע.' } };
+  }
+  return { ok: true, masked };
+}
+
+export async function verifySuperAdminDeviceOtp(input: {
+  approvalToken: string;
+  phoneId?: string;
+  phone?: string;
+  code: string;
+  deviceId: string;
+}): Promise<{ ok: true; userId: number } | { ok: false; status: number; body: Record<string, unknown> }> {
+  const token = String(input.approvalToken || '').trim();
+  const challenge = token ? challenges.get(token) : undefined;
+  if (!challenge || !challenge.otp || Date.now() > challenge.otp.expiresAt) {
+    return { ok: false, status: 400, body: { error: 'קוד האימות פג תוקף או שלא נשלח. יש לבקש קוד חדש.' } };
+  }
+  if (!input.deviceId) {
+    return { ok: false, status: 400, body: { error: 'מזהה המכשיר חסר. רענן את הדף ונסה שנית.' } };
+  }
+
+  const list = await loadAllowlist();
+  const phone = resolvePhone(list, input.phoneId, input.phone);
+  if (!phone || phone === 'missing' || phone.phone !== challenge.otp.phone) {
+    return { ok: false, status: 403, body: DEVICE_NOT_ALLOWED };
+  }
+
+  if (challenge.otp.attempts >= MAX_OTP_ATTEMPTS) {
+    challenges.delete(token);
+    return { ok: false, status: 429, body: { error: 'חרגת ממספר הניסיונות. יש להתחבר מחדש עם האימייל והסיסמה.', code: 'DEVICE_NOT_ALLOWED' } };
+  }
+  if (challenge.otp.code !== String(input.code || '').trim()) {
+    challenge.otp.attempts += 1;
+    challenges.set(token, challenge, CHALLENGE_TTL_MS);
+    return { ok: false, status: 400, body: { error: 'קוד האימות שהוזן שגוי.' } };
+  }
+
+  const bound = await bindDevice(input.deviceId, phone.label || 'מכשיר מורשה', phone.id);
+  challenges.delete(token);
+  if (!bound) {
+    return { ok: false, status: 403, body: { ...DEVICE_NOT_ALLOWED, error: 'לא ניתן לאשר מכשיר נוסף. יש להסיר מכשיר ישן מהמחשב הראשי.' } };
+  }
+  return { ok: true, userId: challenge.userId };
+}
+
+export async function listSuperAdminAccess(currentDeviceId: string) {
+  const list = await loadAllowlist();
+  return {
+    phones: list.phones.map((phone) => ({
+      id: phone.id,
+      phone: phone.phone,
+      masked: maskIsraeliMobile(phone.phone),
+      label: phone.label,
+      createdAt: phone.createdAt,
+    })),
+    devices: list.devices.map((device) => ({
+      id: device.id,
+      label: device.label,
+      createdAt: device.createdAt,
+      lastSeenAt: device.lastSeenAt,
+      isCurrent: Boolean(currentDeviceId) && device.deviceId === currentDeviceId,
+      phoneLabel: list.phones.find((phone) => phone.id === device.phoneId)?.label || null,
+    })),
+  };
+}
+
+export async function addSuperAdminPhone(rawPhone: string, rawLabel: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const phone = canonicalIsraeliMobile(rawPhone);
+  if (!phone) return { ok: false, error: 'יש להזין מספר נייד ישראלי תקין (05XXXXXXXX או +9725XXXXXXXX).' };
+  const label = String(rawLabel || '').trim();
+  if (label.length < 2 || label.length > 40) {
+    return { ok: false, error: 'יש להזין תווית למכשיר, למשל "סמארטפון אישי".' };
+  }
+
+  return mutateAllowlist((list): { list: Allowlist; result: { ok: true } | { ok: false; error: string } } => {
+    if (list.phones.some((item) => item.phone === phone)) {
+      return { list, result: { ok: false, error: 'מספר הטלפון הזה כבר מורשה.' } };
+    }
+    if (list.phones.length >= MAX_PHONES) {
+      return { list, result: { ok: false, error: 'ניתן לשמור עד 10 מספרי טלפון מורשים.' } };
+    }
+    return {
+      list: {
+        ...list,
+        phones: [
+          ...list.phones,
+          { id: crypto.randomUUID(), phone, label, createdAt: new Date().toISOString() },
+        ],
+      },
+      result: { ok: true },
+    };
+  });
+}
+
+export async function revokeSuperAdminEntry(kind: 'phone' | 'device', id: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const entryId = String(id || '').trim();
+  if (!entryId) return { ok: false, error: 'מזהה לא תקין.' };
+
+  return mutateAllowlist((list): { list: Allowlist; result: { ok: true } | { ok: false; error: string } } => {
+    if (kind === 'phone') {
+      if (!list.phones.some((phone) => phone.id === entryId)) {
+        return { list, result: { ok: false, error: 'מספר הטלפון לא נמצא ברשימה.' } };
+      }
+      return {
+        list: {
+          phones: list.phones.filter((phone) => phone.id !== entryId),
+          devices: list.devices.filter((device) => device.phoneId !== entryId),
+        },
+        result: { ok: true },
+      };
+    }
+    if (!list.devices.some((device) => device.id === entryId)) {
+      return { list, result: { ok: false, error: 'המכשיר לא נמצא ברשימה.' } };
+    }
+    return {
+      list: {
+        ...list,
+        devices: list.devices.filter((device) => device.id !== entryId),
+      },
+      result: { ok: true },
+    };
+  });
+}
+
+export async function clearSuperAdminAllowlist(): Promise<void> {
+  await writeAllowlist(emptyAllowlist());
+  for (const key of Array.from(challenges.keys())) challenges.delete(key);
+}

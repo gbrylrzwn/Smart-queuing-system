@@ -38,6 +38,12 @@ router.get('/expenses', authMiddleware, roleMiddleware(['SUPER_ADMIN', 'ADMIN'])
 router.post('/expenses', authMiddleware, roleMiddleware(['SUPER_ADMIN', 'ADMIN']), AdminController.createExpense);
 router.put('/expenses/:id', authMiddleware, roleMiddleware(['SUPER_ADMIN', 'ADMIN']), AdminController.updateExpense);
 router.delete('/expenses/:id', authMiddleware, roleMiddleware(['SUPER_ADMIN', 'ADMIN']), AdminController.deleteExpense);
+router.get('/users', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.listUsers);
+router.patch('/users/:userId/block', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.setUserBlock);
+router.delete('/users/:userId', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.deleteUser);
+router.get('/security/devices', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.listAdminDevices);
+router.post('/security/devices', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.addAdminDevicePhone);
+router.delete('/security/devices/:entryId', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.revokeAdminDevice);
 router.get('/settings', AdminController.getSystemSettings);
 
 router.put('/settings', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.updateSystemSettings);

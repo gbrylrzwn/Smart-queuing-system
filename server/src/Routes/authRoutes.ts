@@ -10,6 +10,8 @@ import {
   updatePassword,
   sendOtp,
   verifyOtp,
+  sendAdminDeviceOtp,
+  verifyAdminDevice,
   requestPasswordReset,
   confirmPasswordReset,
   transferSystemOwnership,
@@ -23,6 +25,8 @@ router.post('/login', login);
 // נתיבי כניסה מהירה באמצעות קוד חד-פעמי ב-SMS
 router.post('/send-otp', sendOtp);
 router.post('/verify-otp', verifyOtp);
+router.post('/admin-device/send-otp', sendAdminDeviceOtp);
+router.post('/admin-device/verify', verifyAdminDevice);
 
 // נתיבי שחזור ואיפוס סיסמה מאובטח (OTP בן 6 ספרות)
 router.post('/forgot-password', requestPasswordReset);

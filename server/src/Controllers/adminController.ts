@@ -1,5 +1,14 @@
 import { Request, Response, NextFunction } from 'express';
+import { Prisma, Role } from '@prisma/client';
 import prisma from '../Config/db';
+import { purgeUserAccount } from '../Services/accountPurge';
+import { invalidateUserAccess } from '../Services/userAccessCache';
+import {
+  addSuperAdminPhone,
+  listSuperAdminAccess,
+  readDeviceId,
+  revokeSuperAdminEntry,
+} from '../Services/adminDeviceGuard';
 import { syncTierPrices } from '../Services/paymentGatewayService';
 import { NotificationService } from '../Services/notificationService';
 import {
@@ -51,6 +60,24 @@ const withoutClearingSecrets = (business: any) => {
 };
 
 const SMS_UNIT_COST = 0.12; // עלות ממוצעת של הודעת תזכורת יוצאת בש"ח (ניתן להתאים לפי הספק)
+
+const toPublicSettings = (
+  settings: Record<string, unknown> | null,
+  contact: { phone?: string | null; configuredSecondaryEmail?: string | null },
+) => {
+  const { superAdminAllowlist: _hiddenAllowlist, ...rest } = settings || {};
+  void _hiddenAllowlist;
+  return {
+    ...rest,
+    supportPhone: contact.phone || rest.supportPhone,
+    supportEmail: contact.configuredSecondaryEmail || null,
+  };
+};
+
+const queryText = (value: unknown): string => {
+  if (Array.isArray(value)) return String(value[0] || '').trim();
+  return String(value || '').trim();
+};
 
 export class AdminController {
   /**
@@ -419,11 +446,7 @@ export class AdminController {
           }
           const contact = await resolvePlatformSupportContact();
           res.status(200).json({
-            settings: {
-              ...settings,
-              supportPhone: contact.phone || settings.supportPhone,
-              supportEmail: contact.configuredSecondaryEmail || null,
-            },
+            settings: toPublicSettings(settings as unknown as Record<string, unknown>, contact),
           });
         } catch (error) {
           next(error);
@@ -583,11 +606,7 @@ export class AdminController {
           const contact = await resolvePlatformSupportContact();
           res.status(200).json({
             message: 'הגדרות המערכת עודכנו בהצלחה.',
-            settings: {
-              ...settings,
-              supportPhone: contact.phone || settings.supportPhone,
-              supportEmail: contact.configuredSecondaryEmail || null,
-            },
+            settings: toPublicSettings(settings as unknown as Record<string, unknown>, contact),
             syncedBusinesses,
           });
         } catch (error) {
@@ -1397,6 +1416,236 @@ export class AdminController {
       }
       await prisma.systemExpense.delete({ where: { id } });
       res.status(200).json({ message: 'ההוצאה נמחקה.' });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * GET /api/admin/users
+   */
+  public static async listUsers(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+
+      const role = queryText(req.query.role).toUpperCase();
+      const q = queryText(req.query.q);
+      const where: Prisma.UserWhereInput = {};
+      if (role === 'CLIENT' || role === 'BUSINESS_OWNER' || role === 'STAFF' || role === 'SUPER_ADMIN' || role === 'ADMIN') {
+        where.role = role as Role;
+      }
+      if (q) {
+        const digits = q.replace(/\D/g, '');
+        where.OR = [
+          { name: { contains: q, mode: 'insensitive' } },
+          { email: { contains: q, mode: 'insensitive' } },
+          { phone: { contains: q, mode: 'insensitive' } },
+          ...(digits.length >= 3 ? [{ phone: { contains: digits } }] : []),
+          { businesses: { some: { name: { contains: q, mode: 'insensitive' } } } },
+          { staffProfile: { is: { business: { name: { contains: q, mode: 'insensitive' } } } } },
+        ];
+      }
+
+      const [users, total] = await Promise.all([
+        prisma.user.findMany({
+          where,
+          take: 500,
+          orderBy: { createdAt: 'desc' },
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            phone: true,
+            role: true,
+            isBlocked: true,
+            blockedReason: true,
+            blockedAt: true,
+            createdAt: true,
+            businesses: { select: { name: true }, take: 1, orderBy: { createdAt: 'asc' } },
+            staffProfile: { select: { business: { select: { name: true } } } },
+          },
+        }),
+        prisma.user.count({ where }),
+      ]);
+
+      res.status(200).json({
+        total,
+        users: users.map((user) => ({
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          phone: user.phone,
+          role: user.role,
+          isBlocked: user.isBlocked,
+          blockedReason: user.blockedReason,
+          blockedAt: user.blockedAt,
+          createdAt: user.createdAt,
+          businessName: user.businesses[0]?.name || user.staffProfile?.business?.name || null,
+        })),
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * PATCH /api/admin/users/:userId/block
+   */
+  public static async setUserBlock(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const actorId = Number((req as any).user?.userId || (req as any).user?.id);
+      const userId = Number(req.params.userId);
+      if (!Number.isInteger(userId) || userId <= 0) {
+        res.status(400).json({ error: 'מזהה משתמש לא תקין.' });
+        return;
+      }
+      if (actorId === userId) {
+        res.status(403).json({ error: 'לא ניתן לחסום את החשבון שממנו אתה מחובר.' });
+        return;
+      }
+
+      const target = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, name: true, role: true },
+      });
+      if (!target) {
+        res.status(404).json({ error: 'המשתמש לא נמצא.' });
+        return;
+      }
+
+      const isBlocked = Boolean(req.body?.isBlocked);
+      const blockedReason = String(req.body?.blockedReason || '').trim().slice(0, 300);
+      if (isBlocked && blockedReason.length < 2) {
+        res.status(400).json({ error: 'יש להזין סיבת חסימה.' });
+        return;
+      }
+
+      const user = await prisma.user.update({
+        where: { id: userId },
+        data: {
+          isBlocked,
+          blockedReason: isBlocked ? blockedReason : null,
+          blockedAt: isBlocked ? new Date() : null,
+        },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          phone: true,
+          role: true,
+          isBlocked: true,
+          blockedReason: true,
+          blockedAt: true,
+          createdAt: true,
+        },
+      });
+      invalidateUserAccess(userId);
+
+      void recordPlatformActivity({
+        sourceKey: `user-block:${userId}:${Date.now()}`,
+        eventType: 'APPROVAL',
+        title: isBlocked ? 'חסימת משתמש' : 'ביטול חסימת משתמש',
+        detail: `${target.name} · ${target.role}${isBlocked ? ` · ${blockedReason}` : ''}`,
+      });
+
+      res.status(200).json({
+        message: isBlocked ? 'המשתמש נחסם ונותק מהמערכת.' : 'החסימה בוטלה.',
+        user,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * DELETE /api/admin/users/:userId
+   */
+  public static async deleteUser(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const actorId = Number((req as any).user?.userId || (req as any).user?.id);
+      const userId = Number(req.params.userId);
+      if (!Number.isInteger(userId) || userId <= 0) {
+        res.status(400).json({ error: 'מזהה משתמש לא תקין.' });
+        return;
+      }
+      if (actorId === userId) {
+        res.status(403).json({ error: 'לא ניתן למחוק את החשבון שממנו אתה מחובר.' });
+        return;
+      }
+
+      const target = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, name: true, role: true },
+      });
+      if (!target) {
+        res.status(404).json({ error: 'המשתמש לא נמצא.' });
+        return;
+      }
+      if (target.role === 'SUPER_ADMIN') {
+        res.status(403).json({ error: 'לא ניתן למחוק חשבון מנהל מערכת.' });
+        return;
+      }
+
+      await purgeUserAccount(userId);
+      void recordPlatformActivity({
+        sourceKey: `user-delete:${userId}:${Date.now()}`,
+        eventType: 'APPROVAL',
+        title: 'מחיקת חשבון משתמש',
+        detail: `${target.name} · ${target.role}`,
+      });
+      res.status(200).json({ message: 'החשבון הוסר לצמיתות.' });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * GET /api/admin/security/devices
+   */
+  public static async listAdminDevices(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const access = await listSuperAdminAccess(readDeviceId(req));
+      res.status(200).json(access);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * POST /api/admin/security/devices
+   */
+  public static async addAdminDevicePhone(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const result = await addSuperAdminPhone(String(req.body?.phone || ''), String(req.body?.label || ''));
+      if (!result.ok) {
+        res.status(400).json({ error: result.error });
+        return;
+      }
+      const access = await listSuperAdminAccess(readDeviceId(req));
+      res.status(201).json({ message: 'מספר הטלפון נוסף לרשימת המכשירים המורשים.', ...access });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * DELETE /api/admin/security/devices/:entryId?kind=phone|device
+   */
+  public static async revokeAdminDevice(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const kind = queryText(req.query.kind) === 'phone' ? 'phone' : 'device';
+      const result = await revokeSuperAdminEntry(kind, String(req.params.entryId || ''));
+      if (!result.ok) {
+        res.status(404).json({ error: result.error });
+        return;
+      }
+      const access = await listSuperAdminAccess(readDeviceId(req));
+      res.status(200).json({ message: kind === 'phone' ? 'המספר והמכשירים שאושרו דרכו הוסרו.' : 'הרשאת המכשיר בוטלה.', ...access });
     } catch (error) {
       next(error);
     }

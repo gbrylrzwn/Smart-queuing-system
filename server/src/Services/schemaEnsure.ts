@@ -15,6 +15,10 @@ export function ensureRuntimeColumns(): Promise<void> {
         `ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "smsProviderExhausted" BOOLEAN NOT NULL DEFAULT false`,
         `ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "smsProviderExhaustedAt" TIMESTAMP(3)`,
         `ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "platformSmsPool" INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "superAdminAllowlist" TEXT`,
+        `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "isBlocked" BOOLEAN NOT NULL DEFAULT false`,
+        `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "blockedReason" TEXT`,
+        `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "blockedAt" TIMESTAMP(3)`,
         `ALTER TABLE "Staff" ADD COLUMN IF NOT EXISTS "googleRefreshToken" TEXT`,
         `CREATE TABLE IF NOT EXISTS "StaffHistoryHide" (
           "id" SERIAL PRIMARY KEY,

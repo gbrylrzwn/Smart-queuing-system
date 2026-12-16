@@ -1,5 +1,4 @@
 import { Request, Response, NextFunction } from 'express';
-import jwt from 'jsonwebtoken';
 import {
   generateRegistrationOptions,
   verifyRegistrationResponse,
@@ -7,8 +6,10 @@ import {
   verifyAuthenticationResponse,
 } from '@simplewebauthn/server';
 import prisma from '../Config/db';
-import { sessionExpiresIn } from '../Utils/sessionExpiry';
 import { BoundedCache } from '../Utils/boundedCache';
+import { BLOCKED_ACCOUNT_RESPONSE } from '../Services/userAccessCache';
+import { evaluateSuperAdminPasskeyDevice, normalizeDeviceId } from '../Services/adminDeviceGuard';
+import { sendAuthSession } from '../Utils/authSession';
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const challengeStore = new BoundedCache<string, string>({
@@ -214,6 +215,17 @@ export class PasskeyController {
       challengeStore.delete(`auth_${clientData.challenge}`);
 
       const user = passkeyRecord.user;
+      if (user.isBlocked) {
+        res.status(403).json(BLOCKED_ACCOUNT_RESPONSE);
+        return;
+      }
+      if (user.role === 'SUPER_ADMIN') {
+        const deviceGate = await evaluateSuperAdminPasskeyDevice(normalizeDeviceId(req.headers['x-device-id']));
+        if (!deviceGate.ok) {
+          res.status(403).json(deviceGate.body);
+          return;
+        }
+      }
       if (user.role === 'STAFF') {
         const staffAccount = await prisma.staff.findUnique({
           where: { userId: user.id },
@@ -227,19 +239,7 @@ export class PasskeyController {
           return;
         }
       }
-      const secret = process.env.JWT_SECRET || 'super_secret_jwt_key_123';
-      const token = jwt.sign({ userId: user.id, role: user.role }, secret, { expiresIn: sessionExpiresIn(user.role) });
-
-      res.status(200).json({
-        token,
-        user: {
-          id: user.id,
-          name: user.name,
-          email: user.email,
-          phone: user.phone,
-          role: user.role,
-        },
-      });
+      await sendAuthSession(res, user, 'התחברת בהצלחה!');
     } catch (error) {
       next(error);
     }

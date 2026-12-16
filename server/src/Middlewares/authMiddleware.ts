@@ -1,7 +1,8 @@
 // server/src/Middlewares/authMiddleware.ts
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
-import prisma from '../Config/db';
+import { loadUserAccess, BLOCKED_ACCOUNT_RESPONSE } from '../Services/userAccessCache';
+import { enforceSuperAdminSessionDevice, normalizeDeviceId } from '../Services/adminDeviceGuard';
 
 interface DecodedToken {
   userId?: number;
@@ -43,15 +44,30 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
       return;
     }
 
-    // אחרי העברת בעלות הטוקן הישן עדיין נושא SUPER_ADMIN. בודקים מול מסד הנתונים כדי לנתק את הסשן.
-    if (role === 'SUPER_ADMIN') {
-      const record = await prisma.user.findUnique({
-        where: { id: resolvedUserId },
-        select: { role: true },
-      });
-      if (!record || record.role !== 'SUPER_ADMIN') {
+    if (resolvedUserId) {
+      const access = await loadUserAccess(resolvedUserId);
+      if (!access.exists) {
+        res.status(401).json({ error: 'Invalid or expired token.' });
+        return;
+      }
+      if (access.isBlocked) {
+        res.status(403).json(BLOCKED_ACCOUNT_RESPONSE);
+        return;
+      }
+      // אחרי העברת בעלות הטוקן הישן עדיין נושא SUPER_ADMIN. בודקים מול מסד הנתונים כדי לנתק את הסשן.
+      if (role === 'SUPER_ADMIN' && access.role !== 'SUPER_ADMIN') {
         res.status(401).json({ error: 'ההתחברות למנהל המערכת אינה בתוקף. יש להתחבר מחדש.' });
         return;
+      }
+      if (role === 'SUPER_ADMIN') {
+        const deviceGate = await enforceSuperAdminSessionDevice({
+          deviceId: normalizeDeviceId(req.headers['x-device-id']),
+          userAgent: String(req.headers['user-agent'] || ''),
+        });
+        if (!deviceGate.ok) {
+          res.status(403).json(deviceGate.body);
+          return;
+        }
       }
     }
 
@@ -66,6 +82,11 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
 
     next();
   } catch (error) {
-     res.status(401).json({ error: 'Invalid or expired token.' });
+    if (error instanceof jwt.JsonWebTokenError) {
+      res.status(401).json({ error: 'Invalid or expired token.' });
+      return;
+    }
+    console.error('authMiddleware failed:', error);
+    res.status(500).json({ error: 'שגיאה זמנית באימות החיבור.' });
   }
 };

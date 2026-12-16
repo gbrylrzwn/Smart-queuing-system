@@ -1,4 +1,5 @@
 import { clearClientStorage } from '../utils/clearClientStorage';
+import { getOrCreateDeviceId } from '../utils/deviceId';
 
 const baseURL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace(/\/$/, '');
 
@@ -24,6 +25,7 @@ async function request(method: string, path: string, body?: unknown, attempt = 0
       method,
       headers: {
         Accept: 'application/json',
+        'x-device-id': getOrCreateDeviceId(),
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
@@ -42,6 +44,14 @@ async function request(method: string, path: string, body?: unknown, attempt = 0
 
       const requestUrl = path;
       const isPublicQueue = requestUrl.includes('/queue/');
+      const responseCode = data?.code;
+      const forcedLogout = responseCode === 'ACCOUNT_BLOCKED' || responseCode === 'DEVICE_NOT_ALLOWED';
+      const isCredentialAttempt = /\/auth\/(login|verify-otp|admin-device)|\/passkey\/login-verify/.test(requestUrl);
+      if (forcedLogout && !isCredentialAttempt && window.location.pathname !== '/login') {
+        if (data?.error) sessionStorage.setItem('authFlash', String(data.error));
+        clearClientStorage();
+        window.location.href = '/login';
+      }
       if (
         response.status === 401 &&
         !requestUrl.includes('/auth/login') &&

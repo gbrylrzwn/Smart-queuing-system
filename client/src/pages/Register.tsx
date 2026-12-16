@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import { UserRole } from '../types';
 import Navbar from '../components/layout/Navbar';
+
+const LAUNCH_FREEZE_TEXT = 'בתקופת ההשקה המוקדמת הרישום פתוח לבעלי עסקים בלבד.';
 
 const Register: React.FC = () => {
   const navigate = useNavigate();
@@ -16,9 +18,37 @@ const Register: React.FC = () => {
     email: '',
     role: 'CLIENT' as UserRole,
   });
-
+  const [launchFreeze, setLaunchFreeze] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadFreeze = () => {
+      axiosClient
+        .get('/admin/settings')
+        .then((res) => {
+          if (!cancelled) setLaunchFreeze(Boolean(res.data?.settings?.launchFreezeMode));
+        })
+        .catch(() => {
+          if (!cancelled) setLaunchFreeze((current) => current ?? false);
+        });
+    };
+    loadFreeze();
+    const timer = window.setInterval(loadFreeze, 8000);
+    window.addEventListener('focus', loadFreeze);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', loadFreeze);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (launchFreeze) {
+      setFormData((current) => (current.role === 'BUSINESS_OWNER' ? current : { ...current, role: 'BUSINESS_OWNER' }));
+    }
+  }, [launchFreeze]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -34,7 +64,10 @@ const Register: React.FC = () => {
     setLoading(true);
 
     try {
-      await axiosClient.post('/auth/register', formData);
+      await axiosClient.post('/auth/register', {
+        ...formData,
+        role: launchFreeze ? 'BUSINESS_OWNER' : formData.role,
+      });
       navigate(loginUrl);
     } catch (err: any) {
       setError(err.response?.data?.error || 'אירעה שגיאה בתהליך ההרשמה. נסה שנית.');
@@ -42,6 +75,7 @@ const Register: React.FC = () => {
       setLoading(false);
     }
   };
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 flex flex-col font-sans" dir="rtl">
       <Navbar />
@@ -120,22 +154,31 @@ const Register: React.FC = () => {
 
             <div>
               <label className="block text-sm font-semibold text-gray-700 mb-1">סוג המשתמש במערכת</label>
-              <select
-                name="role"
-                value={formData.role}
-                onChange={handleChange}
-                className="w-full px-4 py-2.5 border border-gray-200 bg-gray-50 rounded-xl text-sm font-bold text-gray-700 cursor-pointer"
-              >
-                <option value="CLIENT">👤 לקוח (רוצה להזמין תור)</option>
-                <option value="BUSINESS_OWNER">💼 בעל עסק (מנהל יומן תורים)</option>
-              </select>
+              {launchFreeze === null ? (
+                <p className="text-xs font-bold text-gray-400 px-1 py-3">בודק אם הרישום ללקוחות פתוח...</p>
+              ) : launchFreeze ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+                  <p className="text-sm font-black text-amber-950">בעל עסק (BUSINESS_OWNER)</p>
+                  <p className="mt-1 text-xs font-medium leading-relaxed text-amber-900">{LAUNCH_FREEZE_TEXT}</p>
+                </div>
+              ) : (
+                <select
+                  name="role"
+                  value={formData.role}
+                  onChange={handleChange}
+                  className="w-full px-4 py-2.5 border border-gray-200 bg-gray-50 rounded-xl text-sm font-bold text-gray-700 cursor-pointer"
+                >
+                  <option value="CLIENT">👤 לקוח (רוצה להזמין תור)</option>
+                  <option value="BUSINESS_OWNER">💼 בעל עסק (מנהל יומן תורים)</option>
+                </select>
+              )}
             </div>
 
             <div className="pt-3">
               <button
                 type="submit"
-                disabled={loading}
-                className="w-full py-3 px-4 text-sm font-bold rounded-xl text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 shadow-md transition-all cursor-pointer"
+                disabled={loading || launchFreeze === null}
+                className="w-full py-3 px-4 text-sm font-bold rounded-xl text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 shadow-md transition-all cursor-pointer disabled:opacity-60"
               >
                 {loading ? 'מבצע רישום...' : 'הרשמה ורישום למערכת'}
               </button>

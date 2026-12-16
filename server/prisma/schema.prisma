@@ -47,6 +47,9 @@ model User {
   secondaryPhone   String? // טלפון שני / מספר תמיכה. אם הוגדר אצל מנהל המערכת, פניות וואטסאפ ומסרון יופנו אליו
   secondaryEmail   String? // כתובת אימייל נוספת לתמיכה. אם הוגדרה אצל מנהל המערכת, פניות אימייל יופנו אליה
   role             Role           @default(CLIENT) // תפקיד המשתמש, ברירת המחדל היא לקוח
+  isBlocked        Boolean        @default(false) // חסימה מיידית על ידי מנהל המערכת, גם לטוקן שכבר הונפק
+  blockedReason    String? // סיבת החסימה שמוצגת למנהל המערכת
+  blockedAt        DateTime? // מועד החסימה האחרון
   createdAt        DateTime       @default(now()) // חותמת זמן אוטומטית לרגע ההרשמה
   updatedAt        DateTime       @updatedAt // חותמת זמן המתעדכנת אוטומטית בכל שינוי
   businesses       Business[] // קשר מסוג One-to-Many: משתמש (מסוג בעל עסק) יכול לנהל מספר עסקים במקביל
@@ -325,6 +328,7 @@ model SystemSettings {
   supportPhone          String   @default("972500000000")
   maintenanceMode       Boolean  @default(false)
   launchFreezeMode      Boolean  @default(false)
+  superAdminAllowlist   String?  @db.Text // מספרי טלפון ומזהי מכשירים מאושרים ל-SUPER_ADMIN
   defaultBusinessStatus String   @default("TRIAL")
   defaultTrialDays      Int      @default(14)
   ownGatewayMonthlyPrice     Float @default(99) // תעריף כשבעל העסק מחבר סליקה משלו
@@ -515,6 +519,17 @@ model PlatformActivityLog {
 
   @@index([dismissed, occurredAt])
   @@index([eventType])
+}
+
+// הסתרות ביומן הצוות נוצרות גם בזמן ריצה. המודל מונע מ-prisma db push למחוק את הטבלה.
+model StaffHistoryHide {
+  id            Int      @id @default(autoincrement())
+  staffId       Int
+  appointmentId Int
+  hiddenAt      DateTime @default(now())
+  purged        Boolean  @default(false)
+
+  @@unique([staffId, appointmentId], map: "StaffHistoryHide_staff_appointment_key")
 }
 
 // שיחות עוזר ה-AI נוצרות גם בזמן ריצה. המודל כאן מונע מ-prisma db push למחוק את הטבלה.

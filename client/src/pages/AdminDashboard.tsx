@@ -6,6 +6,8 @@ import Navbar from '../components/layout/Navbar';
 import { showConfirm, showToast } from '../components/common/GlobalAlertModal';
 import InfrastructureQuickLinks from '../components/admin/InfrastructureQuickLinks';
 import OperatingExpensesPanel from '../components/admin/OperatingExpensesPanel';
+import UserAdminPanel from '../components/admin/UserAdminPanel';
+import AdminDevicesCard from '../components/admin/AdminDevicesCard';
 import HebrewDatePicker from '../components/common/HebrewDatePicker';
 import { formatHebrewFullDate } from '../utils/hebrewCalendar';
 
@@ -112,10 +114,10 @@ const AdminDashboard: React.FC = () => {
 
     const [searchParams, setSearchParams] = useSearchParams();
     const tabQuery = (searchParams.get('tab') || '').toLowerCase();
-    const activeTab: 'BUSINESSES' | 'FINANCIAL' | 'SUPPORT' | 'HISTORY' =
-        tabQuery === 'financial' ? 'FINANCIAL' : tabQuery === 'support' ? 'SUPPORT' : tabQuery === 'history' ? 'HISTORY' : 'BUSINESSES';
-    const setActiveTab = (tab: 'BUSINESSES' | 'FINANCIAL' | 'SUPPORT' | 'HISTORY') => {
-        const next = tab === 'FINANCIAL' ? 'financial' : tab === 'SUPPORT' ? 'support' : tab === 'HISTORY' ? 'history' : 'businesses';
+    const activeTab: 'BUSINESSES' | 'FINANCIAL' | 'SUPPORT' | 'HISTORY' | 'USERS' =
+        tabQuery === 'financial' ? 'FINANCIAL' : tabQuery === 'support' ? 'SUPPORT' : tabQuery === 'history' ? 'HISTORY' : tabQuery === 'users' ? 'USERS' : 'BUSINESSES';
+    const setActiveTab = (tab: 'BUSINESSES' | 'FINANCIAL' | 'SUPPORT' | 'HISTORY' | 'USERS') => {
+        const next = tab === 'FINANCIAL' ? 'financial' : tab === 'SUPPORT' ? 'support' : tab === 'HISTORY' ? 'history' : tab === 'USERS' ? 'users' : 'businesses';
         setSearchParams(next === 'businesses' ? {} : { tab: next }, { replace: true });
     };
     const [stats, setStats] = useState<any>(null);
@@ -738,7 +740,9 @@ const AdminDashboard: React.FC = () => {
                                         ? 'מרכז פניות ותמיכה'
                                         : activeTab === 'HISTORY'
                                             ? 'היסטוריית פעילות מערכת'
-                                            : 'דו״ח הכנסות ורווחיות פלטפורמה'}
+                                            : activeTab === 'USERS'
+                                                ? 'ניהול משתמשים ולקוחות'
+                                                : 'דו״ח הכנסות ורווחיות פלטפורמה'}
                             </h1>
                             <p className="text-xs text-gray-500 mt-1 break-words">
                                 {activeTab === 'BUSINESSES'
@@ -747,7 +751,9 @@ const AdminDashboard: React.FC = () => {
                                         ? 'תיבת שיחות לפי עסק, מענה באפליקציה וקישור ישיר לוואטסאפ, מסרון ואימייל.'
                                         : activeTab === 'HISTORY'
                                             ? 'הרשמות, תשלומי מנוי, אישורים, עדכוני ניסיון והעברות בעלות, עם חיפוש ומחיקה של רשומות ישנות.'
-                                            : 'מעקב הכנסות שנגבו בפועל, קיזוז עלויות הודעות יוצאות וחישוב רווח נקי לפי עסק וחודש.'}
+                                            : activeTab === 'USERS'
+                                                ? 'חיפוש משתמשים, חסימה מיידית והסרה מלאה של חשבון.'
+                                                : 'מעקב הכנסות שנגבו בפועל, קיזוז עלויות הודעות יוצאות וחישוב רווח נקי לפי עסק וחודש.'}
                             </p>
                         </div>
 
@@ -797,6 +803,16 @@ const AdminDashboard: React.FC = () => {
                                         }`}
                                 >
                                     היסטוריית פעילות מערכת
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('USERS')}
+                                    className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${activeTab === 'USERS'
+                                        ? 'bg-rose-600 text-white shadow-xs'
+                                        : 'text-gray-500 hover:text-gray-800'
+                                        }`}
+                                >
+                                    ניהול משתמשים ולקוחות
                                 </button>
                             </div>
                             <button
@@ -871,8 +887,11 @@ const AdminDashboard: React.FC = () => {
                             {savingSettings ? 'מעדכן...' : launchFreezeMode ? 'פתח לקהל הלקוחות' : 'הפעל הקפאת השקה'}
                         </button>
                     </div>
+                    <AdminDevicesCard />
                     </>
                     )}
+
+                    {activeTab === 'USERS' && <UserAdminPanel currentUserId={user?.id} />}
 
                     {activeTab === 'SUPPORT' && (() => {
                         const query = supportQuery.trim().toLowerCase();

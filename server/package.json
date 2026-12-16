@@ -5,8 +5,8 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "dev": "ts-node-dev --respawn --transpile-only src/app.ts",
-    "build": "prisma generate && tsc",
-    "start": "node dist/app.js"
+    "build": "prisma generate && tsc && node scripts/pushDatabaseSchema.js",
+    "start": "node scripts/pushDatabaseSchema.js && node dist/app.js"
   },
   "keywords": [],
   "author": "Gabriel Ratzon",

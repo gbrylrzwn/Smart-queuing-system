@@ -5,6 +5,16 @@ import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
 import { loginWithBiometricPasskey, getBiometricCapability, BiometricCapability } from '../utils/passkeyHelper';
 import { SmartQueueLogo } from '../components/common/SmartQueueLogo';
+import { getOrCreateDeviceId } from '../utils/deviceId';
+
+type DeviceChallenge = {
+    approvalToken: string;
+    phones: { id: string; masked: string; label: string }[];
+    phoneId: string;
+    typedPhone: string;
+    code: string;
+    sent: boolean;
+};
 
 const Login: React.FC = () => {
     const navigate = useNavigate();
@@ -31,6 +41,7 @@ const Login: React.FC = () => {
     const [resetStep, setResetStep] = useState<1 | 2>(1);
 
     const [infoMessage, setInfoMessage] = useState<string | null>(null);
+    const [deviceChallenge, setDeviceChallenge] = useState<DeviceChallenge | null>(null);
     const [loading, setLoading] = useState<boolean>(false);
     const [biometricCap, setBiometricCap] = useState<BiometricCapability>({
         supported: false,
@@ -111,15 +122,33 @@ const Login: React.FC = () => {
         setIsNotRegistered(false);
         setLoading(true);
         try {
-            const response = await axiosClient.post('/auth/login', formData);
+            const response = await axiosClient.post('/auth/login', {
+                ...formData,
+                deviceId: getOrCreateDeviceId(),
+            });
             const { user, token } = response.data;
             localStorage.setItem('token', token);
             localStorage.setItem('user', JSON.stringify(user));
             login(user, token);
             navigateAfterLogin(user);
         } catch (err: any) {
-            setError(err.response?.data?.error || 'פרטי ההתחברות שגויים. נסה שנית.');
-            setIsNotRegistered(Boolean(err.response?.data?.notRegistered));
+            const data = err.response?.data;
+            if (data?.code === 'DEVICE_APPROVAL_REQUIRED' && data?.approvalToken) {
+                const phones = Array.isArray(data.phones) ? data.phones : [];
+                setDeviceChallenge({
+                    approvalToken: data.approvalToken,
+                    phones,
+                    phoneId: phones[0]?.id || '',
+                    typedPhone: '',
+                    code: '',
+                    sent: false,
+                });
+                setInfoMessage(data.error || 'המכשיר אינו מזוהה. יש לאמת מספר טלפון מורשה.');
+                setError(null);
+                return;
+            }
+            setError(data?.error || 'פרטי ההתחברות שגויים. נסה שנית.');
+            setIsNotRegistered(Boolean(data?.notRegistered));
         } finally {
             setLoading(false);
         }
@@ -183,13 +212,15 @@ const Login: React.FC = () => {
 
                     <div className="text-center mb-6">
                         <h2 className="text-2xl font-black text-gray-900 tracking-tight">
-                            {authMode === 'OTP'
+                            {deviceChallenge
+                                ? 'אימות מכשיר מנהל המערכת'
+                                : authMode === 'OTP'
                                 ? 'כניסה מהירה לקביעת תור'
                                 : authMode === 'FORGOT'
                                     ? 'שחזור ואיפוס סיסמה'
                                     : 'ברוך הבא למערכת'}
                         </h2>
-                        {authMode === 'PASSWORD' && (
+                        {authMode === 'PASSWORD' && !deviceChallenge && (
                             <p className="mt-1.5 text-xs text-gray-500 font-medium">
                                 עדיין אין לך חשבון?{' '}
                                 <Link to={registerUrl} className="font-bold text-blue-600 hover:text-blue-500 underline">
@@ -380,6 +411,113 @@ const Login: React.FC = () => {
                                 </button>
                             </div>
                         </div>
+                    ) : deviceChallenge ? (
+                        <form
+                            className="space-y-4"
+                            onSubmit={async (event) => {
+                                event.preventDefault();
+                                setError(null);
+                                setLoading(true);
+                                try {
+                                    if (!deviceChallenge.sent) {
+                                        const res = await axiosClient.post('/auth/admin-device/send-otp', {
+                                            approvalToken: deviceChallenge.approvalToken,
+                                            phoneId: deviceChallenge.typedPhone ? undefined : deviceChallenge.phoneId,
+                                            phone: deviceChallenge.typedPhone || undefined,
+                                            deviceId: getOrCreateDeviceId(),
+                                        });
+                                        setDeviceChallenge({ ...deviceChallenge, sent: true });
+                                        setInfoMessage(res.data?.message || 'קוד האימות נשלח.');
+                                        return;
+                                    }
+                                    const res = await axiosClient.post('/auth/admin-device/verify', {
+                                        approvalToken: deviceChallenge.approvalToken,
+                                        phoneId: deviceChallenge.typedPhone ? undefined : deviceChallenge.phoneId,
+                                        phone: deviceChallenge.typedPhone || undefined,
+                                        code: deviceChallenge.code,
+                                        deviceId: getOrCreateDeviceId(),
+                                    });
+                                    const { user, token } = res.data;
+                                    localStorage.setItem('token', token);
+                                    localStorage.setItem('user', JSON.stringify(user));
+                                    login(user, token);
+                                    navigateAfterLogin(user);
+                                } catch (err: any) {
+                                    setError(err.response?.data?.error || 'אימות המכשיר נכשל.');
+                                } finally {
+                                    setLoading(false);
+                                }
+                            }}
+                        >
+                            <p className="text-xs text-gray-600 leading-relaxed">
+                                הסיסמה אומתה. המכשיר הזה עדיין לא מורשה. בחרו מספר מהרשימה או הזינו אותו במלואו, ואז אשרו את קוד ה-SMS.
+                            </p>
+                            {!deviceChallenge.sent ? (
+                                <>
+                                    <div className="space-y-2">
+                                        {deviceChallenge.phones.map((item) => (
+                                            <label key={item.id} className="flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-xs font-bold text-gray-700 cursor-pointer">
+                                                <input
+                                                    type="radio"
+                                                    name="admin-phone"
+                                                    checked={!deviceChallenge.typedPhone && deviceChallenge.phoneId === item.id}
+                                                    onChange={() => setDeviceChallenge({ ...deviceChallenge, phoneId: item.id, typedPhone: '' })}
+                                                />
+                                                <span>{item.label}</span>
+                                                <span dir="ltr">{item.masked}</span>
+                                            </label>
+                                        ))}
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-bold text-gray-700 mb-1">או הזנת המספר המלא</label>
+                                        <input
+                                            type="tel"
+                                            value={deviceChallenge.typedPhone}
+                                            onChange={(event) => setDeviceChallenge({ ...deviceChallenge, typedPhone: event.target.value })}
+                                            className="w-full px-4 py-3 border border-gray-200 rounded-xl bg-gray-50 text-sm font-medium"
+                                            placeholder="0501234567"
+                                        />
+                                    </div>
+                                    <button
+                                        type="submit"
+                                        disabled={loading || (!deviceChallenge.phoneId && !deviceChallenge.typedPhone)}
+                                        className="w-full py-3 px-4 text-sm font-black rounded-xl text-white bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 cursor-pointer"
+                                    >
+                                        {loading ? 'שולח קוד...' : 'שלח קוד SMS ←'}
+                                    </button>
+                                </>
+                            ) : (
+                                <>
+                                    <div>
+                                        <label className="block text-xs font-bold text-gray-700 mb-1">קוד אימות (6 ספרות)</label>
+                                        <input
+                                            type="text"
+                                            inputMode="numeric"
+                                            maxLength={6}
+                                            required
+                                            value={deviceChallenge.code}
+                                            onChange={(event) => setDeviceChallenge({ ...deviceChallenge, code: event.target.value.replace(/\D/g, '').slice(0, 6) })}
+                                            className="w-full text-center tracking-[0.4em] px-4 py-3 border border-gray-200 rounded-xl bg-gray-50 text-lg font-black"
+                                            placeholder="••••••"
+                                        />
+                                    </div>
+                                    <button
+                                        type="submit"
+                                        disabled={loading || deviceChallenge.code.length !== 6}
+                                        className="w-full py-3 px-4 text-sm font-black rounded-xl text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 cursor-pointer"
+                                    >
+                                        {loading ? 'מאמת...' : 'אשר מכשיר והיכנס ←'}
+                                    </button>
+                                </>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => { setDeviceChallenge(null); setError(null); setInfoMessage(null); }}
+                                className="w-full text-xs font-bold text-gray-500 hover:text-blue-600 underline cursor-pointer"
+                            >
+                                חזרה להתחברות
+                            </button>
+                        </form>
                     ) : (
                         <form className="space-y-4" onSubmit={handlePasswordSubmit}>
                             <div>
