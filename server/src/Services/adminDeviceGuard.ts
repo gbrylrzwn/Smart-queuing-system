@@ -229,18 +229,12 @@ export async function evaluateSuperAdminLoginDevice(input: {
     return { action: 'allow' };
   }
 
+  // רשימת מכשירים ריקה: הכניסה הראשונה (גם מדומיין חדש בלי מזהה שמור, וגם מנייד)
+  // רושמת את המכשיר הנוכחי כמכשיר הראשי. בלי מזהה עדיין מאפשרים כניסה מלאה.
   if (list.devices.length === 0) {
-    if (mobile || !input.deviceId) {
-      return {
-        action: 'deny',
-        status: 403,
-        body: {
-          ...DEVICE_NOT_ALLOWED,
-          error: 'טרם אושר מחשב ראשי. יש להתחבר לחשבון המנהל מהמחשב הראשי ולהוסיף מספר טלפון מורשה.',
-        },
-      };
+    if (input.deviceId) {
+      await bindDevice(input.deviceId, mobile ? 'מכשיר ראשי' : 'מחשב ראשי', null);
     }
-    await bindDevice(input.deviceId, 'מחשב ראשי', null);
     return { action: 'allow' };
   }
 
@@ -299,12 +293,12 @@ export async function enforceSuperAdminSessionDevice(input: {
   const list = await loadAllowlist();
   if (knownDevice(list, input.deviceId)) return { ok: true };
 
-  if (list.devices.length === 0 && input.deviceId && !isMobileUserAgent(input.userAgent)) {
-    await bindDevice(input.deviceId, 'מחשב ראשי', null);
+  if (list.devices.length === 0) {
+    if (input.deviceId) {
+      await bindDevice(input.deviceId, isMobileUserAgent(input.userAgent) ? 'מכשיר ראשי' : 'מחשב ראשי', null);
+    }
     return { ok: true };
   }
-
-  if (list.devices.length === 0 && !input.deviceId) return { ok: true };
 
   return {
     ok: false,

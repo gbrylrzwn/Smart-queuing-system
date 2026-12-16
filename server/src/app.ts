@@ -65,7 +65,7 @@ const corsOptions: cors.CorsOptions = {
     }
   },
   credentials: true,
-  allowedHeaders: ['Content-Type', 'Authorization', 'x-display-access'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-display-access', 'x-device-id'],
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
 };
 
@@ -166,7 +166,7 @@ app.listen(PORT, () => {
       console.error('שגיאה בהשלמת עמודות מסד הנתונים:', err);
     }
     try {
-      const adminEmail = process.env.ADMIN_EMAIL?.toLowerCase();
+      const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
       const adminPassword = process.env.ADMIN_PASSWORD;
       if (adminEmail && adminPassword) {
         const hashedPassword = await bcrypt.hash(adminPassword, 10);

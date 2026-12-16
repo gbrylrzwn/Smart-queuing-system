@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import crypto from 'crypto';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import { Prisma } from '@prisma/client';
@@ -72,6 +73,55 @@ const phoneDigitKeys = (raw: string): string[] => {
   const intl = `972${national}`;
   return Array.from(new Set([national, `0${national}`, intl, `00${intl}`]));
 };
+
+const configuredSuperAdmin = (): { email: string; password: string } | null => {
+  const email = String(process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+  const password = process.env.ADMIN_PASSWORD;
+  if (!email.includes('@') || typeof password !== 'string' || password.length === 0) return null;
+  return { email, password };
+};
+
+const secretsEqual = (left: string, right: string): boolean => {
+  const a = Buffer.from(left);
+  const b = Buffer.from(right);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+};
+
+/** אימייל וסיסמה של SUPER_ADMIN מול משתני הסביבה, גם אם ה-hash במסד עדיין לא מסונכרן. */
+async function resolveEnvSuperAdmin(email: string, password: string) {
+  const existing = await prisma.user.findFirst({
+    where: { email: { equals: email, mode: 'insensitive' } },
+  });
+  let hashOk = false;
+  if (existing) {
+    try {
+      hashOk = await bcrypt.compare(password, existing.password);
+    } catch {
+      hashOk = false;
+    }
+  }
+  if (existing && hashOk && existing.role === 'SUPER_ADMIN') return existing;
+
+  const hashedPassword = await bcrypt.hash(password, 10);
+  if (existing) {
+    return prisma.user.update({
+      where: { id: existing.id },
+      data: { role: 'SUPER_ADMIN', password: hashedPassword },
+    });
+  }
+  return prisma.user.upsert({
+    where: { email },
+    update: { role: 'SUPER_ADMIN', password: hashedPassword },
+    create: {
+      name: 'מנהל מערכת ראשי',
+      email,
+      password: hashedPassword,
+      phone: '0500000000',
+      role: 'SUPER_ADMIN',
+    },
+  });
+}
 
 const maskEmailAddress = (email: string): string => {
   const [local, domain] = email.split('@');
@@ -278,7 +328,7 @@ export const register = async (req: Request, res: Response, next: NextFunction):
 export const login = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const identifier = String(req.body.phone || req.body.email || '').trim();
-    const { password } = req.body;
+    const password = String(req.body.password ?? '');
 
     if (!identifier || !password) {
       res.status(400).json({ error: 'יש להזין מספר טלפון (או אימייל) וסיסמה.' });
@@ -286,8 +336,8 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
     }
 
     const email = identifier.includes('@') ? identifier.toLowerCase() : '';
-    const phoneCandidates = phoneLookupCandidates(identifier);
-    const digitKeys = phoneDigitKeys(identifier);
+    const phoneCandidates = email ? [] : phoneLookupCandidates(identifier);
+    const digitKeys = email ? [] : phoneDigitKeys(identifier);
     const filters: Prisma.UserWhereInput[] = [];
     if (email) {
       filters.push({ email: { equals: email, mode: 'insensitive' } });
@@ -324,7 +374,12 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
       if (passwordOk) passwordMatches.push(account);
     }
 
-    if (!passwordMatches.length) {
+    const envAdmin = configuredSuperAdmin();
+    const envPasswordOk = Boolean(
+      envAdmin && email && email === envAdmin.email && secretsEqual(password, envAdmin.password),
+    );
+
+    if (!passwordMatches.length && !envPasswordOk) {
       if (!accounts.length) {
         res.status(404).json({
           error: 'לא נמצא חשבון עם פרטים אלו. נראה שעדיין לא נרשמת למערכת.',
@@ -348,7 +403,9 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
       return rank;
     };
     passwordMatches.sort((left, right) => rankAccount(right) - rankAccount(left));
-    const user = passwordMatches[0];
+    const user = envPasswordOk && envAdmin
+      ? await resolveEnvSuperAdmin(envAdmin.email, envAdmin.password)
+      : passwordMatches[0];
 
     if (user.isBlocked) {
       res.status(403).json(BLOCKED_ACCOUNT_RESPONSE);
