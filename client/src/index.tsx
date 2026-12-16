@@ -3,6 +3,8 @@ import ReactDOM from 'react-dom/client';
 import AppRouter from './router/appRouter';
 import { AuthProvider } from './context/AuthContext';
 import { GlobalAlertModal } from './components/common/GlobalAlertModal';
+import { CookieConsentBanner } from './components/common/CookieConsentBanner';
+import { trackSiteVisit } from './utils/siteVisit';
 import './index.css';
 
 Object.defineProperty(window, 'alert', {
@@ -19,10 +21,13 @@ if (!rootElement) {
   throw new Error('Failed to find the root element. Application cannot mount.');
 }
 
+trackSiteVisit();
+
 ReactDOM.createRoot(rootElement).render(
   <AuthProvider>
     <AppRouter />
     <GlobalAlertModal />
+    <CookieConsentBanner />
   </AuthProvider>
 );
 

@@ -7,6 +7,7 @@ import { showConfirm, showToast } from '../components/common/GlobalAlertModal';
 import InfrastructureQuickLinks from '../components/admin/InfrastructureQuickLinks';
 import OperatingExpensesPanel from '../components/admin/OperatingExpensesPanel';
 import UserAdminPanel from '../components/admin/UserAdminPanel';
+import TrafficPanel from '../components/admin/TrafficPanel';
 import HebrewDatePicker from '../components/common/HebrewDatePicker';
 import { formatHebrewFullDate } from '../utils/hebrewCalendar';
 
@@ -46,6 +47,53 @@ const formatIls = (value: number, digits = 0) => {
         maximumFractionDigits: digits,
     });
     return `\u2066${numeric < 0 ? '-' : ''}₪${amount}\u2069`;
+};
+
+type AdminTab = 'BUSINESSES' | 'FINANCIAL' | 'TRAFFIC' | 'SUPPORT' | 'HISTORY' | 'USERS';
+
+const ADMIN_TAB_COPY: Record<AdminTab, { title: string; subtitle: string }> = {
+    BUSINESSES: {
+        title: 'ניהול עסקים, תמחור מנויים ומכסות SMS',
+        subtitle: 'בקרה מלאה על כל העסקים בפלטפורמה, התאמת תעריף מנוי אישי ומניעת חריגות הודעות.',
+    },
+    SUPPORT: {
+        title: 'מרכז פניות ותמיכה',
+        subtitle: 'תיבת שיחות לפי עסק, מענה באפליקציה וקישור ישיר לוואטסאפ, מסרון ואימייל.',
+    },
+    FINANCIAL: {
+        title: 'דו״ח הכנסות ורווחיות פלטפורמה',
+        subtitle: 'מעקב הכנסות שנגבו בפועל, קיזוז עלויות הודעות יוצאות וחישוב רווח נקי לפי עסק וחודש.',
+    },
+    TRAFFIC: {
+        title: 'תנועת מבקרים באתר',
+        subtitle: 'מבקרים ייחודיים וצפיות, כולל גולשים שלא נרשמו, ואחוז המרה להרשמה.',
+    },
+    HISTORY: {
+        title: 'היסטוריית פעילות מערכת',
+        subtitle: 'הרשמות, תשלומי מנוי, אישורים, עדכוני ניסיון והעברות בעלות, עם חיפוש ומחיקה של רשומות ישנות.',
+    },
+    USERS: {
+        title: 'ניהול משתמשים ולקוחות',
+        subtitle: 'חיפוש משתמשים, חסימה מיידית והסרה מלאה של חשבון.',
+    },
+};
+
+const adminTabFromQuery = (tabQuery: string): AdminTab => {
+    if (tabQuery === 'financial') return 'FINANCIAL';
+    if (tabQuery === 'traffic') return 'TRAFFIC';
+    if (tabQuery === 'support') return 'SUPPORT';
+    if (tabQuery === 'history') return 'HISTORY';
+    if (tabQuery === 'users') return 'USERS';
+    return 'BUSINESSES';
+};
+
+const adminTabToQuery = (tab: AdminTab): string => {
+    if (tab === 'FINANCIAL') return 'financial';
+    if (tab === 'TRAFFIC') return 'traffic';
+    if (tab === 'SUPPORT') return 'support';
+    if (tab === 'HISTORY') return 'history';
+    if (tab === 'USERS') return 'users';
+    return 'businesses';
 };
 
 const legacyBusinessId = (message?: string | null) => {
@@ -113,10 +161,9 @@ const AdminDashboard: React.FC = () => {
 
     const [searchParams, setSearchParams] = useSearchParams();
     const tabQuery = (searchParams.get('tab') || '').toLowerCase();
-    const activeTab: 'BUSINESSES' | 'FINANCIAL' | 'SUPPORT' | 'HISTORY' | 'USERS' =
-        tabQuery === 'financial' ? 'FINANCIAL' : tabQuery === 'support' ? 'SUPPORT' : tabQuery === 'history' ? 'HISTORY' : tabQuery === 'users' ? 'USERS' : 'BUSINESSES';
-    const setActiveTab = (tab: 'BUSINESSES' | 'FINANCIAL' | 'SUPPORT' | 'HISTORY' | 'USERS') => {
-        const next = tab === 'FINANCIAL' ? 'financial' : tab === 'SUPPORT' ? 'support' : tab === 'HISTORY' ? 'history' : tab === 'USERS' ? 'users' : 'businesses';
+    const activeTab = adminTabFromQuery(tabQuery);
+    const setActiveTab = (tab: AdminTab) => {
+        const next = adminTabToQuery(tab);
         setSearchParams(next === 'businesses' ? {} : { tab: next }, { replace: true });
     };
     const [stats, setStats] = useState<any>(null);
@@ -733,26 +780,10 @@ const AdminDashboard: React.FC = () => {
                                 👑 מרכז שליטה ראשי (Super Admin)
                             </span>
                             <h1 className="text-xl sm:text-2xl font-black text-gray-900 mt-2 break-words">
-                                {activeTab === 'BUSINESSES'
-                                    ? 'ניהול עסקים, תמחור מנויים ומכסות SMS'
-                                    : activeTab === 'SUPPORT'
-                                        ? 'מרכז פניות ותמיכה'
-                                        : activeTab === 'HISTORY'
-                                            ? 'היסטוריית פעילות מערכת'
-                                            : activeTab === 'USERS'
-                                                ? 'ניהול משתמשים ולקוחות'
-                                                : 'דו״ח הכנסות ורווחיות פלטפורמה'}
+                                {ADMIN_TAB_COPY[activeTab].title}
                             </h1>
                             <p className="text-xs text-gray-500 mt-1 break-words">
-                                {activeTab === 'BUSINESSES'
-                                    ? 'בקרה מלאה על כל העסקים בפלטפורמה, התאמת תעריף מנוי אישי ומניעת חריגות הודעות.'
-                                    : activeTab === 'SUPPORT'
-                                        ? 'תיבת שיחות לפי עסק, מענה באפליקציה וקישור ישיר לוואטסאפ, מסרון ואימייל.'
-                                        : activeTab === 'HISTORY'
-                                            ? 'הרשמות, תשלומי מנוי, אישורים, עדכוני ניסיון והעברות בעלות, עם חיפוש ומחיקה של רשומות ישנות.'
-                                            : activeTab === 'USERS'
-                                                ? 'חיפוש משתמשים, חסימה מיידית והסרה מלאה של חשבון.'
-                                                : 'מעקב הכנסות שנגבו בפועל, קיזוז עלויות הודעות יוצאות וחישוב רווח נקי לפי עסק וחודש.'}
+                                {ADMIN_TAB_COPY[activeTab].subtitle}
                             </p>
                         </div>
 
@@ -792,6 +823,16 @@ const AdminDashboard: React.FC = () => {
                                         }`}
                                 >
                                     דו״ח הכנסות ורווחיות
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('TRAFFIC')}
+                                    className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${activeTab === 'TRAFFIC'
+                                        ? 'bg-sky-600 text-white shadow-xs'
+                                        : 'text-gray-500 hover:text-gray-800'
+                                        }`}
+                                >
+                                    תנועת מבקרים
                                 </button>
                                 <button
                                     type="button"
@@ -2000,6 +2041,7 @@ const AdminDashboard: React.FC = () => {
                             </div>
                         </div>
                     )}
+                    {activeTab === 'TRAFFIC' && <TrafficPanel />}
                     {activeTab === 'HISTORY' && (
                         <div className="bg-white rounded-3xl border border-gray-100 shadow-xs overflow-hidden">
                             <form

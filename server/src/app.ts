@@ -27,6 +27,7 @@ import invoiceRoutes from './Routes/invoiceRoutes';
 import path from 'path';
 import staffRoutes from './Routes/staffRoutes';
 import queueRoutes from './Routes/queueRoutes';
+import analyticsRoutes from './Routes/analyticsRoutes';
 
 
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
@@ -112,6 +113,7 @@ app.use(async (req: Request, res: Response, next) => {
   if (
     req.path.startsWith('/api/admin') ||
     req.path.startsWith('/api/auth/login') ||
+    req.path.startsWith('/api/analytics') ||
     req.path === '/api/status'
   ) {
     return next();
@@ -143,6 +145,7 @@ app.use('/api/ai', aiRoutes);
 app.use('/api/invoices', invoiceRoutes);
 app.use('/api/staff', staffRoutes);
 app.use('/api/queue', queueRoutes);
+app.use('/api/analytics', analyticsRoutes);
 
 app.use(errorHandler);
 

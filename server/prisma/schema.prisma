@@ -560,3 +560,15 @@ model SystemExpense {
   @@index([isRecurring])
 }
 
+// מדדי תנועה יומיים מצטברים. מבקר ייחודי נספר פעם ביום, בלי לשמור מזהה לכל גולש.
+model DailySiteMetric {
+  id              Int      @id @default(autoincrement())
+  date            String   @unique // פורמט YYYY-MM-DD (אזור זמן Asia/Jerusalem)
+  uniqueVisitors  Int      @default(0)
+  pageViews       Int      @default(0)
+  mobileVisitors  Int      @default(0)
+  desktopVisitors Int      @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+

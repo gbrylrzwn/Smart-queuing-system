@@ -42,6 +42,19 @@ export function ensureRuntimeColumns(): Promise<void> {
         )`,
         `CREATE INDEX IF NOT EXISTS "SystemExpense_month_idx" ON "SystemExpense" ("month")`,
         `CREATE INDEX IF NOT EXISTS "SystemExpense_isRecurring_idx" ON "SystemExpense" ("isRecurring")`,
+        `CREATE TABLE IF NOT EXISTS "DailySiteMetric" (
+          "id" SERIAL PRIMARY KEY,
+          "date" TEXT NOT NULL,
+          "uniqueVisitors" INTEGER NOT NULL DEFAULT 0,
+          "pageViews" INTEGER NOT NULL DEFAULT 0,
+          "mobileVisitors" INTEGER NOT NULL DEFAULT 0,
+          "desktopVisitors" INTEGER NOT NULL DEFAULT 0,
+          "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )`,
+        `ALTER TABLE "DailySiteMetric" ADD COLUMN IF NOT EXISTS "mobileVisitors" INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE "DailySiteMetric" ADD COLUMN IF NOT EXISTS "desktopVisitors" INTEGER NOT NULL DEFAULT 0`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS "DailySiteMetric_date_key" ON "DailySiteMetric" ("date")`,
       ];
       for (const statement of statements) {
         await prisma.$executeRawUnsafe(statement);

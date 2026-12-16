@@ -48,6 +48,7 @@ import {
   operatingCostForMonth,
   parseExpenseBody,
 } from '../Services/systemExpenseService';
+import { loadTrafficStats } from '../Services/siteTraffic';
 
 const BUSINESS_CATEGORIES = ['HAIR_SALON', 'CLINIC', 'BEAUTY_SALON', 'SPA', 'FITNESS_STUDIO'];
 
@@ -1646,6 +1647,20 @@ export class AdminController {
       }
       const access = await listSuperAdminAccess(readDeviceId(req));
       res.status(200).json({ message: kind === 'phone' ? 'המספר והמכשירים שאושרו דרכו הוסרו.' : 'הרשאת המכשיר בוטלה.', ...access });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * GET /api/admin/traffic-stats
+   * מבקרים ייחודיים, צפיות ואחוז המרה להרשמה.
+   */
+  public static async getTrafficStats(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const stats = await loadTrafficStats();
+      res.status(200).json(stats);
     } catch (error) {
       next(error);
     }

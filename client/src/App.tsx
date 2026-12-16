@@ -2,7 +2,10 @@ import React, { useEffect } from 'react';
 import AppRouter from './router/appRouter';
 import { GlobalAlertModal } from './components/common/GlobalAlertModal';
 import { InstallPromptBanner } from './components/common/InstallPromptBanner';
+import { CookieConsentBanner } from './components/common/CookieConsentBanner';
 import { SmartQueueAssistant } from './components/common/SmartQueueAssistant';
+import { trackSiteVisit } from './utils/siteVisit';
+
 
 const App: React.FC = () => {
   useEffect(() => {
@@ -48,6 +51,10 @@ const App: React.FC = () => {
       link.href = pngUrl;
     }
   }, []);
+
+  useEffect(() => {
+    trackSiteVisit();
+  }, []);
   return (
     <div className="min-h-screen bg-gray-50 text-right font-sans antialiased text-gray-900 flex flex-col" dir="rtl">
       <div className="flex-1 flex flex-col">
@@ -77,6 +84,7 @@ const App: React.FC = () => {
 
       <GlobalAlertModal />
       <InstallPromptBanner />
+      <CookieConsentBanner />
       <SmartQueueAssistant />
     </div>
   );
