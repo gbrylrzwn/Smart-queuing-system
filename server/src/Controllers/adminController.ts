@@ -1639,9 +1639,9 @@ export class AdminController {
     try {
       if (!AdminController.verifySuperAdmin(req, res)) return;
       const kind = queryText(req.query.kind) === 'phone' ? 'phone' : 'device';
-      const result = await revokeSuperAdminEntry(kind, String(req.params.entryId || ''));
+      const result = await revokeSuperAdminEntry(kind, String(req.params.entryId || ''), readDeviceId(req));
       if (!result.ok) {
-        res.status(404).json({ error: result.error });
+        res.status(result.status || 404).json({ error: result.error });
         return;
       }
       const access = await listSuperAdminAccess(readDeviceId(req));

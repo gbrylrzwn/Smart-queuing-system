@@ -7,7 +7,6 @@ import { showConfirm, showToast } from '../components/common/GlobalAlertModal';
 import InfrastructureQuickLinks from '../components/admin/InfrastructureQuickLinks';
 import OperatingExpensesPanel from '../components/admin/OperatingExpensesPanel';
 import UserAdminPanel from '../components/admin/UserAdminPanel';
-import AdminDevicesCard from '../components/admin/AdminDevicesCard';
 import HebrewDatePicker from '../components/common/HebrewDatePicker';
 import { formatHebrewFullDate } from '../utils/hebrewCalendar';
 
@@ -887,7 +886,6 @@ const AdminDashboard: React.FC = () => {
                             {savingSettings ? 'מעדכן...' : launchFreezeMode ? 'פתח לקהל הלקוחות' : 'הפעל הקפאת השקה'}
                         </button>
                     </div>
-                    <AdminDevicesCard />
                     </>
                     )}
 

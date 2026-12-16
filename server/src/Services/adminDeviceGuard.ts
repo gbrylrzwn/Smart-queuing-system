@@ -457,33 +457,50 @@ export async function addSuperAdminPhone(rawPhone: string, rawLabel: string): Pr
   });
 }
 
-export async function revokeSuperAdminEntry(kind: 'phone' | 'device', id: string): Promise<{ ok: true } | { ok: false; error: string }> {
+const SELF_LOCK_ERROR = 'לא ניתן לבטל את המכשיר הפעיל כל עוד אין ברשימה מכשיר או מספר טלפון מורשה נוסף.';
+
+function leavesCurrentDeviceLockedOut(before: Allowlist, after: Allowlist, currentDeviceId: string): boolean {
+  if (!currentDeviceId) return false;
+  const wasCurrent = before.devices.some((device) => device.deviceId === currentDeviceId);
+  if (!wasCurrent) return false;
+  const stillCurrent = after.devices.some((device) => device.deviceId === currentDeviceId);
+  if (stillCurrent) return false;
+  return after.devices.length === 0 && after.phones.length === 0;
+}
+
+export async function revokeSuperAdminEntry(
+  kind: 'phone' | 'device',
+  id: string,
+  currentDeviceId = '',
+): Promise<{ ok: true } | { ok: false; error: string; status?: number }> {
   const entryId = String(id || '').trim();
   if (!entryId) return { ok: false, error: 'מזהה לא תקין.' };
 
-  return mutateAllowlist((list): { list: Allowlist; result: { ok: true } | { ok: false; error: string } } => {
+  return mutateAllowlist((list): { list: Allowlist; result: { ok: true } | { ok: false; error: string; status?: number } } => {
     if (kind === 'phone') {
       if (!list.phones.some((phone) => phone.id === entryId)) {
         return { list, result: { ok: false, error: 'מספר הטלפון לא נמצא ברשימה.' } };
       }
-      return {
-        list: {
-          phones: list.phones.filter((phone) => phone.id !== entryId),
-          devices: list.devices.filter((device) => device.phoneId !== entryId),
-        },
-        result: { ok: true },
+      const next = {
+        phones: list.phones.filter((phone) => phone.id !== entryId),
+        devices: list.devices.filter((device) => device.phoneId !== entryId),
       };
+      if (leavesCurrentDeviceLockedOut(list, next, currentDeviceId)) {
+        return { list, result: { ok: false, error: SELF_LOCK_ERROR, status: 409 } };
+      }
+      return { list: next, result: { ok: true } };
     }
     if (!list.devices.some((device) => device.id === entryId)) {
       return { list, result: { ok: false, error: 'המכשיר לא נמצא ברשימה.' } };
     }
-    return {
-      list: {
-        ...list,
-        devices: list.devices.filter((device) => device.id !== entryId),
-      },
-      result: { ok: true },
+    const next = {
+      ...list,
+      devices: list.devices.filter((device) => device.id !== entryId),
     };
+    if (leavesCurrentDeviceLockedOut(list, next, currentDeviceId)) {
+      return { list, result: { ok: false, error: SELF_LOCK_ERROR, status: 409 } };
+    }
+    return { list: next, result: { ok: true } };
   });
 }
 

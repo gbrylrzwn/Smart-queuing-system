@@ -63,7 +63,16 @@ const AdminDevicesCard: React.FC = () => {
     }
   };
 
+  const currentDeviceLocked = devices.some((item) => item.isCurrent)
+    && devices.filter((item) => !item.isCurrent).length === 0
+    && phones.length === 0;
+
   const revoke = async (kind: 'phone' | 'device', id: string, name: string) => {
+    const target = kind === 'device' ? devices.find((item) => item.id === id) : null;
+    if (target?.isCurrent && currentDeviceLocked) {
+      showToast('לא ניתן לבטל את המכשיר הפעיל כל עוד אין ברשימה מכשיר או מספר טלפון מורשה נוסף.');
+      return;
+    }
     const confirmed = await showConfirm({
       title: kind === 'phone' ? 'ביטול מספר מורשה' : 'ביטול מכשיר מורשה',
       message: kind === 'phone'
@@ -150,9 +159,15 @@ const AdminDevicesCard: React.FC = () => {
                     {item.phoneLabel ? `דרך ${item.phoneLabel} · ` : ''}נראה {formatWhen(item.lastSeenAt)}
                   </p>
                 </div>
-                <button type="button" onClick={() => revoke('device', item.id, item.label)} className="text-[11px] font-black text-red-600 cursor-pointer">
-                  בטל הרשאה
-                </button>
+                {item.isCurrent && currentDeviceLocked ? (
+                  <span className="text-[11px] font-bold text-gray-400 text-left leading-snug max-w-[9rem]" title="נדרש מכשיר או מספר טלפון מורשה נוסף">
+                    לא ניתן לבטל את המכשיר הפעיל
+                  </span>
+                ) : (
+                  <button type="button" onClick={() => revoke('device', item.id, item.label)} className="text-[11px] font-black text-red-600 cursor-pointer">
+                    בטל הרשאה
+                  </button>
+                )}
               </div>
             ))}
           </div>

@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
 import { showToast } from '../components/common/GlobalAlertModal';
 import QueueScreenLaunch from '../components/business/QueueScreenLaunch';
+import AdminDevicesCard from '../components/admin/AdminDevicesCard';
 import { registerBiometricPasskey, getBiometricCapability, BiometricCapability } from '../utils/passkeyHelper';
 import { emailError, mobilePhoneError } from '../utils/validation';
 
@@ -351,7 +352,7 @@ const UserProfile: React.FC = () => {
     <div className="min-h-screen bg-gray-50 flex flex-col font-sans relative" dir="rtl">
       <Navbar />
 
-      <main className={`flex-1 w-full mx-auto px-4 py-12 flex flex-col items-center z-10 space-y-6 ${isOwner ? 'max-w-2xl' : 'max-w-xl'}`}>
+      <main className={`flex-1 w-full mx-auto px-4 py-12 flex flex-col items-center z-10 space-y-6 ${isOwner ? 'max-w-2xl' : isRootAdmin ? 'max-w-3xl' : 'max-w-xl'}`}>
       <div className="w-full bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden text-right p-8 relative" dir="rtl">
   <button
     type="button"
@@ -967,6 +968,12 @@ const UserProfile: React.FC = () => {
           )}
 
         </div>
+
+        {user?.role === 'SUPER_ADMIN' && (
+          <div className="w-full">
+            <AdminDevicesCard />
+          </div>
+        )}
       </main>
 
       {showSuccessModal && (
