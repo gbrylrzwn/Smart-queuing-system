@@ -26,6 +26,17 @@ export function readCookieConsent(): CookieConsent | null {
   }
 }
 
+/** מנהל המערכת לא נמדד, כדי שכניסות ללוח הבקרה לא ייספרו כתנועת מבקרים. */
+function isSuperAdminSession(): boolean {
+  try {
+    const raw = localStorage.getItem('user');
+    if (!raw) return false;
+    return JSON.parse(raw)?.role === 'SUPER_ADMIN';
+  } catch {
+    return false;
+  }
+}
+
 /** מזהה אנונימי קבוע בדפדפן. נוצר רק אחרי הסכמה למדידת תנועה. */
 export function getOrCreateVisitorId(): string {
   try {
@@ -39,8 +50,9 @@ export function getOrCreateVisitorId(): string {
   }
 }
 
-/** דיווח כניסה אחד לכל סשן. רץ רק כשההסכמה היא «אישור הכל». */
+/** דיווח כניסה אחד לכל סשן. רץ רק כשההסכמה היא «אישור הכל», ולא עבור SUPER_ADMIN. */
 export function trackSiteVisit(): void {
+  if (isSuperAdminSession()) return;
   if (readCookieConsent() !== 'all') return;
 
   try {
@@ -53,10 +65,17 @@ export function trackSiteVisit(): void {
   const visitorId = getOrCreateVisitorId();
   const path = window.location.pathname.startsWith('/') ? window.location.pathname.slice(0, 180) : '/';
   const base = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace(/\/$/, '');
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  try {
+    const token = localStorage.getItem('token');
+    if (token) headers.Authorization = `Bearer ${token}`;
+  } catch {
+    // בלי טוקן הדיווח נשאר אנונימי והשרת סופר אותו כרגיל
+  }
 
   fetch(`${base}/analytics/visit`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ visitorId, path }),
     keepalive: true,
     credentials: 'omit',

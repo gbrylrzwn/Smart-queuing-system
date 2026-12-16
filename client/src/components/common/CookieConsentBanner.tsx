@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
+import { useAuth } from '../../context/AuthContext';
 import { readCookieConsent, setCookieConsent, type CookieConsent } from '../../utils/siteVisit';
 
 export const CookieConsentBanner: React.FC = () => {
+  const { user } = useAuth();
   const [visible, setVisible] = useState(() => readCookieConsent() == null);
 
-  if (!visible) return null;
+  if (user?.role === 'SUPER_ADMIN' || !visible) return null;
 
   const choose = (value: CookieConsent) => {
     setCookieConsent(value);
