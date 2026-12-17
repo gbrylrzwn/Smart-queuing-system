@@ -138,7 +138,9 @@ clientPackages  ClientPackage[]
 enum SupportStatus {
   OPEN
   IN_PROGRESS
+  AWAITING_BUSINESS
   RESOLVED
+  ARCHIVED
 }
 
 // שרשור פנייה של בעל עסק אל מנהל המערכת

@@ -2,7 +2,8 @@ import prisma from '../Config/db';
 import { AiService } from '../Services/aiService';
 import { presentSupportImage } from './supportImage';
 
-export type SupportStatusValue = 'OPEN' | 'IN_PROGRESS' | 'RESOLVED';
+export const SUPPORT_STATUS_VALUES = ['OPEN', 'IN_PROGRESS', 'AWAITING_BUSINESS', 'RESOLVED', 'ARCHIVED'] as const;
+export type SupportStatusValue = (typeof SUPPORT_STATUS_VALUES)[number];
 
 export type SupportPhoneLine = {
   label: string;
@@ -206,7 +207,7 @@ export async function appendOwnerMessage(businessId: number, ownerId: number, bo
   });
 
   const thread =
-    !latest || latest.status === 'RESOLVED'
+    !latest || latest.status === 'RESOLVED' || latest.status === 'ARCHIVED'
       ? await prisma.supportThread.create({ data: { businessId, status: 'OPEN' } })
       : latest;
 
@@ -223,9 +224,10 @@ export async function appendOwnerMessage(businessId: number, ownerId: number, bo
     },
   });
 
+  const ownerNextStatus: SupportStatusValue = thread.status === 'AWAITING_BUSINESS' ? 'IN_PROGRESS' : thread.status;
   await prisma.supportThread.update({
     where: { id: thread.id },
-    data: { updatedAt: new Date() },
+    data: { status: ownerNextStatus, updatedAt: new Date() },
   });
 
   return loadBusinessConversation(businessId);
@@ -347,7 +349,7 @@ export async function appendAdminMessage(businessId: number, adminId: number, bo
   });
 
   const nextStatus: SupportStatusValue =
-    latest.status === 'RESOLVED' || latest.status === 'OPEN' ? 'IN_PROGRESS' : latest.status;
+    latest.status === 'RESOLVED' || latest.status === 'OPEN' || latest.status === 'ARCHIVED' ? 'IN_PROGRESS' : latest.status;
   await prisma.supportThread.update({
     where: { id: latest.id },
     data: { status: nextStatus, updatedAt: new Date() },

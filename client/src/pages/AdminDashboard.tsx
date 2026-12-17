@@ -20,12 +20,36 @@ const toInternationalPhone = (raw?: string | null) => {
     return digits;
 };
 
-const supportStatusLabel = (status?: string | null) => {
-    if (status === 'IN_PROGRESS') return 'בטיפול';
-    if (status === 'RESOLVED') return 'טופלה';
-    if (status === 'OPEN') return 'פתוחה';
-    return 'ללא סטטוס';
+const formatSmsPhone = (raw?: string | null) => {
+    const digits = String(raw || '').replace(/[\s-]/g, '').replace(/\D/g, '');
+    if (!digits) return '';
+    if (digits.startsWith('00')) return `+${digits.slice(2)}`;
+    if (digits.startsWith('972')) return `+${digits}`;
+    if (digits.startsWith('0')) return `+972${digits.slice(1)}`;
+    return `+${digits}`;
 };
+
+const smsBodySeparator = () => (
+    /iPhone|iPad|iPod|Macintosh/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent) ? '&' : '?'
+);
+
+type SupportListFilter = 'ALL' | 'OPEN' | 'IN_PROGRESS' | 'AWAITING_BUSINESS' | 'RESOLVED' | 'ARCHIVED';
+
+const SUPPORT_STATUS_OPTIONS: { id: Exclude<SupportListFilter, 'ALL'>; label: string; badge: string }[] = [
+    { id: 'OPEN', label: 'חדש / לא נקרא', badge: 'bg-blue-50 text-blue-700 border-blue-200' },
+    { id: 'IN_PROGRESS', label: 'בטיפול', badge: 'bg-amber-50 text-amber-800 border-amber-200' },
+    { id: 'AWAITING_BUSINESS', label: 'ממתין לתגובת עסק', badge: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
+    { id: 'RESOLVED', label: 'טופל / נסגר', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+    { id: 'ARCHIVED', label: 'ארכיון', badge: 'bg-slate-100 text-slate-600 border-slate-200' },
+];
+
+const supportStatusLabel = (status?: string | null) => (
+    SUPPORT_STATUS_OPTIONS.find((item) => item.id === status)?.label || 'ללא סטטוס'
+);
+
+const supportStatusBadge = (status?: string | null) => (
+    SUPPORT_STATUS_OPTIONS.find((item) => item.id === status)?.badge || 'bg-slate-100 text-slate-500 border-slate-200'
+);
 
 const supportBubbleTime = (value?: string | null) => {
     if (!value) return '';
@@ -250,7 +274,7 @@ const AdminDashboard: React.FC = () => {
     const [selectedBusinessId, setSelectedBusinessId] = useState<number | null>(null);
     const [activeConversation, setActiveConversation] = useState<any | null>(null);
     const [supportQuery, setSupportQuery] = useState<string>('');
-    const [supportFilter, setSupportFilter] = useState<'ALL' | 'UNREAD' | 'IN_PROGRESS' | 'RESOLVED' | 'ARCHIVE'>('ALL');
+    const [supportFilter, setSupportFilter] = useState<SupportListFilter>('ALL');
     const [selectedLegacyId, setSelectedLegacyId] = useState<number | null>(null);
     const [activityRows, setActivityRows] = useState<any[]>([]);
     const [activityQuery, setActivityQuery] = useState('');
@@ -685,12 +709,18 @@ const AdminDashboard: React.FC = () => {
     };
 
     const updateConversationStatus = async (businessId: number, status: string) => {
+        const previousList = supportConversations;
+        const previousActive = activeConversation;
+        setSupportConversations((prev) => prev.map((item) => item.businessId === businessId ? { ...item, status } : item));
+        setActiveConversation((prev: any) => prev && (prev.business?.id === businessId || prev.businessId === businessId) ? { ...prev, status } : prev);
         try {
             const res = await axiosClient.put(`/admin/support/businesses/${businessId}/status`, { status });
             if (res.data?.conversation) setActiveConversation(res.data.conversation);
             await loadSupportConversations();
             showToast('סטטוס הפנייה עודכן.');
         } catch (err: any) {
+            setSupportConversations(previousList);
+            setActiveConversation(previousActive);
             showToast(err.response?.data?.error || 'עדכון הסטטוס נכשל.');
         }
     };
@@ -929,10 +959,8 @@ const AdminDashboard: React.FC = () => {
                     {activeTab === 'SUPPORT' && (() => {
                         const query = supportQuery.trim().toLowerCase();
                         const visibleConversations = supportConversations.filter((item) => {
-                            if (supportFilter === 'ARCHIVE') return false;
-                            if (supportFilter === 'UNREAD' && !(item.unreadCount > 0)) return false;
-                            if (supportFilter === 'IN_PROGRESS' && item.status !== 'IN_PROGRESS') return false;
-                            if (supportFilter === 'RESOLVED' && item.status !== 'RESOLVED') return false;
+                            if (supportFilter === 'ALL' && item.status === 'ARCHIVED') return false;
+                            if (supportFilter !== 'ALL' && item.status !== supportFilter) return false;
                             if (!query) return true;
                             const owner = item.business?.owner || {};
                             return [item.business?.name, owner.name, owner.phone, owner.email, item.lastMessage]
@@ -948,7 +976,7 @@ const AdminDashboard: React.FC = () => {
                                 };
                             })
                             .filter((item) => {
-                                const visible = supportFilter === 'ARCHIVE' || (supportFilter === 'ALL' && !item.merged);
+                                const visible = supportFilter === 'ARCHIVED' || (supportFilter === 'ALL' && !item.merged);
                                 if (!visible) return false;
                                 if (!query) return true;
                                 return [item.title, item.message].some((value) => String(value || '').toLowerCase().includes(query));
@@ -956,15 +984,13 @@ const AdminDashboard: React.FC = () => {
                         const selectedLegacy = supportMessages.find((item) => item.id === selectedLegacyId) || null;
                         const selectedBusiness = activeConversation?.business || null;
                         const ownerPhone = toInternationalPhone(selectedBusiness?.owner?.phone);
+                        const smsPhone = formatSmsPhone(selectedBusiness?.owner?.phone);
                         const ownerEmail = selectedBusiness?.owner?.email || '';
                         const outbound = replyDraft.trim() || `שלום ${selectedBusiness?.owner?.name || ''}, בנוגע לפנייה של "${selectedBusiness?.name || ''}".`;
                         const pendingQuota = pendingSmsAmount(activeConversation?.messages);
-                        const filters: { id: 'ALL' | 'UNREAD' | 'IN_PROGRESS' | 'RESOLVED' | 'ARCHIVE'; label: string }[] = [
+                        const filters: { id: SupportListFilter; label: string }[] = [
                             { id: 'ALL', label: 'הכל' },
-                            { id: 'UNREAD', label: 'לא נקראו' },
-                            { id: 'IN_PROGRESS', label: 'בטיפול' },
-                            { id: 'RESOLVED', label: 'טופלו' },
-                            { id: 'ARCHIVE', label: 'ארכיון' },
+                            ...SUPPORT_STATUS_OPTIONS.map((item) => ({ id: item.id, label: item.id === 'RESOLVED' ? 'טופלו' : item.label })),
                         ];
                         return (
                             <div className="space-y-4 min-w-0">
@@ -1007,11 +1033,14 @@ const AdminDashboard: React.FC = () => {
                                             >
                                                 <div className="flex items-center justify-between gap-2">
                                                     <p className="text-xs font-black text-gray-900 truncate">{conversation.business?.name}</p>
-                                                    {conversation.unreadCount > 0 && (
-                                                        <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-black flex items-center justify-center shrink-0">{conversation.unreadCount}</span>
-                                                    )}
+                                                    <span className="flex items-center gap-1 shrink-0">
+                                                        <span className={`inline-flex px-1.5 py-0.5 rounded-md border text-[10px] font-black ${supportStatusBadge(conversation.status)}`}>{supportStatusLabel(conversation.status)}</span>
+                                                        {conversation.unreadCount > 0 && (
+                                                            <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-black flex items-center justify-center">{conversation.unreadCount}</span>
+                                                        )}
+                                                    </span>
                                                 </div>
-                                                <p className="text-[10px] font-bold text-amber-700 mt-1">{supportStatusLabel(conversation.status)} • {supportBubbleTime(conversation.lastMessageAt)}</p>
+                                                <p className="text-[10px] font-bold text-slate-400 mt-1">{supportBubbleTime(conversation.lastMessageAt)}</p>
                                                 <p className="text-[11px] text-gray-500 mt-1 line-clamp-2 break-words">{conversation.lastMessage || 'אין הודעות'}</p>
                                             </button>
                                         ))}
@@ -1083,14 +1112,17 @@ const AdminDashboard: React.FC = () => {
                                                     >
                                                         מחיקת שיחה
                                                     </button>
+                                                    <span className={`inline-flex items-center px-2.5 py-1 rounded-full border text-[11px] font-black ${supportStatusBadge(activeConversation.status)}`}>
+                                                        {supportStatusLabel(activeConversation.status)}
+                                                    </span>
                                                     <select
-                                                        value={activeConversation.status || 'OPEN'}
+                                                        value={SUPPORT_STATUS_OPTIONS.some((item) => item.id === activeConversation.status) ? activeConversation.status : 'OPEN'}
                                                         onChange={(e) => selectedBusinessId && updateConversationStatus(selectedBusinessId, e.target.value)}
                                                         className="px-3 py-2 border border-gray-200 rounded-xl text-xs font-black bg-white text-gray-900 max-w-full"
                                                     >
-                                                        <option value="OPEN">פתוחה</option>
-                                                        <option value="IN_PROGRESS">בטיפול</option>
-                                                        <option value="RESOLVED">טופלה</option>
+                                                        {SUPPORT_STATUS_OPTIONS.map((item) => (
+                                                            <option key={item.id} value={item.id}>{item.label}</option>
+                                                        ))}
                                                     </select>
                                                     </div>
                                                 </div>
@@ -1137,25 +1169,18 @@ const AdminDashboard: React.FC = () => {
                                                         )}
                                                         <button
                                                             type="button"
-                                                            onClick={async () => {
-                                                                if (!ownerPhone) {
+                                                            onClick={() => {
+                                                                if (!smsPhone) {
                                                                     showToast('לבעל העסק אין מספר טלפון.');
                                                                     return;
                                                                 }
-                                                                const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-                                                                if (!mobile) {
-                                                                    try {
-                                                                        await navigator.clipboard.writeText(`${ownerPhone}\n${outbound}`);
-                                                                        showToast('המספר וההודעה הועתקו ללוח. אפשר להדביק אותם במסרון.');
-                                                                    } catch {
-                                                                        showToast(`מספר הטלפון: ${ownerPhone}`);
-                                                                    }
-                                                                    return;
-                                                                }
-                                                                try { await navigator.clipboard.writeText(outbound); } catch { /* המסרון ייפתח גם בלי העתקה */ }
-                                                                window.location.href = `sms:+${ownerPhone}?body=${encodeURIComponent(outbound)}`;
+                                                                const draft = replyDraft.trim();
+                                                                const bodyParam = draft ? `${smsBodySeparator()}body=${encodeURIComponent(draft)}` : '';
+                                                                const backup = draft ? `${smsPhone}\n${draft}` : smsPhone;
+                                                                navigator.clipboard?.writeText(backup).catch(() => undefined);
+                                                                window.location.href = `sms:${smsPhone}${bodyParam}`;
                                                             }}
-                                                            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black shadow-sm cursor-pointer ${ownerPhone ? 'bg-white text-slate-900 border border-slate-300 hover:bg-slate-100' : 'bg-slate-200 text-slate-500 border border-transparent'}`}
+                                                            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black shadow-sm cursor-pointer ${smsPhone ? 'bg-white text-slate-900 border border-slate-300 hover:bg-slate-100' : 'bg-slate-200 text-slate-500 border border-transparent'}`}
                                                         >
                                                             <AdminGlyph name="message" className="w-4 h-4" />
                                                             מסרון (SMS)

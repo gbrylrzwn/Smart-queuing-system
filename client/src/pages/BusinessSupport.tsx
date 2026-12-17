@@ -15,9 +15,11 @@ type SupportContact = {
 };
 
 const statusLabel = (status?: string | null) => {
-  if (status === 'RESOLVED') return 'טופלה';
+  if (status === 'RESOLVED') return 'טופל / נסגר';
   if (status === 'IN_PROGRESS') return 'בטיפול';
-  if (status === 'OPEN') return 'פתוחה';
+  if (status === 'AWAITING_BUSINESS') return 'ממתין לתגובת עסק';
+  if (status === 'ARCHIVED') return 'ארכיון';
+  if (status === 'OPEN') return 'חדש / לא נקרא';
   return 'אין פנייה פתוחה';
 };
 

@@ -765,7 +765,7 @@ const BusinessSubscription: React.FC = () => {
                   <p className="text-xs text-gray-500 mt-1">ארבעה ערוצים. ההתכתבות באפליקציה נשמרת כשרשור, כולל תשובות המנהל.</p>
                 </div>
                 <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-black shrink-0">
-                  {supportStatus === 'RESOLVED' ? 'טופלה' : supportStatus === 'IN_PROGRESS' ? 'בטיפול' : supportStatus === 'OPEN' ? 'פתוחה' : 'אין פנייה פתוחה'}
+                  {supportStatus === 'RESOLVED' ? 'טופל / נסגר' : supportStatus === 'IN_PROGRESS' ? 'בטיפול' : supportStatus === 'AWAITING_BUSINESS' ? 'ממתין לתגובת עסק' : supportStatus === 'ARCHIVED' ? 'ארכיון' : supportStatus === 'OPEN' ? 'חדש / לא נקרא' : 'אין פנייה פתוחה'}
                 </span>
               </div>
 

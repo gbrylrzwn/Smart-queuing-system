@@ -36,6 +36,7 @@ import {
   resolvePlatformSupportContact,
   suggestAdminReply,
   updateBusinessSupportStatus,
+  SUPPORT_STATUS_VALUES,
   type SupportStatusValue,
 } from '../Utils/supportDesk';
 import { resolveIncomingSupportImage, SupportImageError, supportTextError } from '../Utils/supportImage';
@@ -910,7 +911,7 @@ export class AdminController {
         res.status(400).json({ error: 'מזהה פנייה לא תקין.' });
         return;
       }
-      if (!['OPEN', 'IN_PROGRESS', 'RESOLVED'].includes(status)) {
+      if (!SUPPORT_STATUS_VALUES.includes(status as SupportStatusValue)) {
         res.status(400).json({ error: 'סטטוס פנייה לא חוקי.' });
         return;
       }
@@ -975,7 +976,7 @@ export class AdminController {
         },
       });
 
-      const nextStatus: SupportStatusValue = thread.status === 'RESOLVED' || thread.status === 'OPEN' ? 'IN_PROGRESS' : thread.status;
+      const nextStatus: SupportStatusValue = thread.status === 'RESOLVED' || thread.status === 'OPEN' || thread.status === 'ARCHIVED' ? 'IN_PROGRESS' : thread.status;
       await prisma.supportThread.update({
         where: { id: threadId },
         data: { status: nextStatus },
@@ -1114,7 +1115,7 @@ export class AdminController {
         res.status(400).json({ error: 'מזהה עסק לא תקין.' });
         return;
       }
-      if (!['OPEN', 'IN_PROGRESS', 'RESOLVED'].includes(status)) {
+      if (!SUPPORT_STATUS_VALUES.includes(status as SupportStatusValue)) {
         res.status(400).json({ error: 'סטטוס פנייה לא חוקי.' });
         return;
       }
