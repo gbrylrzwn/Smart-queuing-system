@@ -29,6 +29,7 @@ import {
   publicSupportContact,
   resolvePlatformSupportContact,
 } from '../Utils/supportDesk';
+import { resolveIncomingSupportImage, SupportImageError, supportTextError } from '../Utils/supportImage';
 import {
   bankAccountError,
   bankBranchError,
@@ -1520,8 +1521,20 @@ export class BusinessController {
         res.status(401).json({ error: 'יש להתחבר כדי לשלוח פנייה.' });
         return;
       }
-      if (message.length < 5 || message.length > 1000) {
-        res.status(400).json({ error: 'יש לכתוב פנייה בין 5 ל-1000 תווים.' });
+
+      let imageUrl: string | null = null;
+      try {
+        imageUrl = await resolveIncomingSupportImage(req.body?.image);
+      } catch (error) {
+        if (error instanceof SupportImageError) {
+          res.status(400).json({ error: error.message });
+          return;
+        }
+        throw error;
+      }
+      const textError = supportTextError(message, Boolean(imageUrl), 5);
+      if (textError) {
+        res.status(400).json({ error: textError });
         return;
       }
 
@@ -1546,11 +1559,11 @@ export class BusinessController {
         `טלפון: ${business.owner?.phone || 'לא צוין'}`,
         `הודעות תזכורת שנשלחו החודש: ${business.smsUsedThisMonth}/${business.smsQuota}`,
         '',
-        message,
+        message || 'נשלחה תמונה בצ׳אט התמיכה.',
       ].join('\n');
 
-      await appendOwnerMessage(business.id, ownerId, message);
-      await createOwnerSupportAutoReply(business.id, message);
+      await appendOwnerMessage(business.id, ownerId, message, imageUrl);
+      await createOwnerSupportAutoReply(business.id, message || 'בעל העסק שלח תמונה.');
       const [conversation, contact] = await Promise.all([
         loadBusinessConversation(business.id),
         resolvePlatformSupportContact(),

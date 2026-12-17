@@ -162,6 +162,7 @@ model SupportMessage {
   senderId    Int
   sender      User          @relation("SupportMessageSender", fields: [senderId], references: [id], onDelete: Cascade)
   body        String
+  imageUrl    String?       // תמונה מצורפת: מזהה Cloudinary פרטי, או data URL כשאין ספק אחסון
   readByAdmin Boolean       @default(false)
   readByOwner Boolean       @default(false)
   fromPlatform Boolean      @default(false) // נשמר ברגע השליחה, כדי שתשובות מנהל יישארו מנהל גם אחרי העברת בעלות

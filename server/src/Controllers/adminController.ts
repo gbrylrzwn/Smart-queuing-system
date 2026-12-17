@@ -38,6 +38,7 @@ import {
   updateBusinessSupportStatus,
   type SupportStatusValue,
 } from '../Utils/supportDesk';
+import { resolveIncomingSupportImage, SupportImageError, supportTextError } from '../Utils/supportImage';
 import { bankAccountError, bankBranchError, mobilePhoneError } from '../Utils/inputValidation';
 import { listPlatformActivity, purgeTrashedPlatformActivity, recordPlatformActivity, restorePlatformActivity, trashAllPlatformActivity, trashPlatformActivity } from '../Services/activityLog';
 import { SmsService } from '../Services/smsService';
@@ -936,8 +937,19 @@ export class AdminController {
         res.status(400).json({ error: 'מזהה פנייה לא תקין.' });
         return;
       }
-      if (body.length < 1 || body.length > 1000) {
-        res.status(400).json({ error: 'יש לכתוב תשובה עד 1000 תווים.' });
+      let imageUrl: string | null = null;
+      try {
+        imageUrl = await resolveIncomingSupportImage(req.body?.image);
+      } catch (error) {
+        if (error instanceof SupportImageError) {
+          res.status(400).json({ error: error.message });
+          return;
+        }
+        throw error;
+      }
+      const textError = supportTextError(body, Boolean(imageUrl), 1);
+      if (textError) {
+        res.status(400).json({ error: textError });
         return;
       }
 
@@ -955,6 +967,7 @@ export class AdminController {
           threadId,
           senderId: adminId,
           body,
+          imageUrl,
           readByAdmin: true,
           readByOwner: false,
           fromPlatform: true,
@@ -972,7 +985,7 @@ export class AdminController {
         await NotificationService.notifyUser({
           userId: thread.business.ownerId,
           title: 'תשובה ממרכז התמיכה',
-          message: body,
+          message: body || 'נשלחה תמונה בצ׳אט התמיכה.',
           type: 'SUPPORT',
           skipExternal: true,
         });
@@ -1030,12 +1043,23 @@ export class AdminController {
         res.status(400).json({ error: 'מזהה עסק לא תקין.' });
         return;
       }
-      if (body.length < 1 || body.length > 1000) {
-        res.status(400).json({ error: 'יש לכתוב תשובה עד 1000 תווים.' });
+      let imageUrl: string | null = null;
+      try {
+        imageUrl = await resolveIncomingSupportImage(req.body?.image);
+      } catch (error) {
+        if (error instanceof SupportImageError) {
+          res.status(400).json({ error: error.message });
+          return;
+        }
+        throw error;
+      }
+      const textError = supportTextError(body, Boolean(imageUrl), 1);
+      if (textError) {
+        res.status(400).json({ error: textError });
         return;
       }
 
-      const sent = await appendAdminMessage(businessId, adminId, body);
+      const sent = await appendAdminMessage(businessId, adminId, body, imageUrl);
       if (!sent) {
         res.status(404).json({ error: 'לא נמצאה פנייה לעסק הזה.' });
         return;
@@ -1045,7 +1069,7 @@ export class AdminController {
         await NotificationService.notifyUser({
           userId: sent.ownerId,
           title: 'תשובה ממרכז התמיכה',
-          message: body,
+          message: body || 'נשלחה תמונה בצ׳אט התמיכה.',
           type: 'SUPPORT',
           skipExternal: true,
         });

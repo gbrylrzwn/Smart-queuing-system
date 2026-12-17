@@ -31,4 +31,35 @@ export class CloudinaryService {
 
     return imageInput;
   }
+
+  public static isConfigured(): boolean {
+    return Boolean(
+      process.env.CLOUDINARY_CLOUD_NAME &&
+      process.env.CLOUDINARY_API_KEY &&
+      process.env.CLOUDINARY_API_SECRET
+    );
+  }
+
+  /** מעלה תמונת תמיכה כנכס פרטי. הצפייה אפשרית רק עם כתובת חתומה שנוצרת אחרי בדיקת הרשאה. */
+  public static async uploadAuthenticatedImage(
+    imageInput: string,
+    folder: string = 'smart-queue/support'
+  ): Promise<string | null> {
+    const result = await cloudinary.uploader.upload(imageInput, {
+      folder,
+      resource_type: 'image',
+      type: 'authenticated',
+    });
+    return result.public_id || null;
+  }
+
+  public static signedAuthenticatedUrl(publicId: string, expiresInSeconds = 60 * 60 * 6): string {
+    return cloudinary.url(publicId, {
+      type: 'authenticated',
+      sign_url: true,
+      secure: true,
+      resource_type: 'image',
+      expires_at: Math.floor(Date.now() / 1000) + expiresInSeconds,
+    });
+  }
 }

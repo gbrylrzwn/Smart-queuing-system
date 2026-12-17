@@ -54,6 +54,7 @@ export function ensureRuntimeColumns(): Promise<void> {
         )`,
         `ALTER TABLE "DailySiteMetric" ADD COLUMN IF NOT EXISTS "mobileVisitors" INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE "DailySiteMetric" ADD COLUMN IF NOT EXISTS "desktopVisitors" INTEGER NOT NULL DEFAULT 0`,
+        `ALTER TABLE "SupportMessage" ADD COLUMN IF NOT EXISTS "imageUrl" TEXT`,
         `CREATE UNIQUE INDEX IF NOT EXISTS "DailySiteMetric_date_key" ON "DailySiteMetric" ("date")`,
       ];
       for (const statement of statements) {

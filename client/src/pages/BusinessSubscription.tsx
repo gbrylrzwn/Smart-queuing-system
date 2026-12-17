@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import Navbar from '../components/layout/Navbar';
 import { showToast } from '../components/common/GlobalAlertModal';
+import { SupportImageButton, SupportImagePreview, SupportMessageImage } from '../components/support/SupportImageAttachment';
 import { formatHebrewFullDate } from '../utils/hebrewCalendar';
 const statusLabel = (status?: string) => {
   if (status === 'ACTIVE') return 'מנוי פעיל';
@@ -49,6 +50,7 @@ const BusinessSubscription: React.FC = () => {
   const [receipt, setReceipt] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState('');
+  const [pendingImage, setPendingImage] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [requestingTrial, setRequestingTrial] = useState(false);
   const [smsTopUp, setSmsTopUp] = useState<number>(100);
@@ -343,15 +345,16 @@ const BusinessSubscription: React.FC = () => {
 
   const sendToAdmin = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (message.trim().length < 5) {
-      showToast('כתבו פנייה קצרה למנהל המערכת.');
+    if (message.trim().length < 5 && !pendingImage) {
+      showToast('כתבו פנייה קצרה או צרפו תמונה.');
       return;
     }
     try {
       setSending(true);
-      const res = await axiosClient.post('/business/contact-admin', { message: message.trim() });
+      const res = await axiosClient.post('/business/contact-admin', { message: message.trim(), image: pendingImage }, { timeout: 60000 });
       applySupportPayload(res.data);
       setMessage('');
+      setPendingImage(null);
       showToast('הפנייה נשלחה למנהל המערכת.');
     } catch (err: any) {
       showToast(err.response?.data?.error || 'לא הצלחנו לשלוח את הפנייה.');
@@ -870,7 +873,8 @@ const BusinessSubscription: React.FC = () => {
                 ) : supportMessages.map((item) => (
                   <div key={item.id} className={`rounded-2xl px-3 py-2 text-xs min-w-0 ${item.isAutoReply ? 'bg-violet-50 border border-violet-100' : item.fromAdmin ? 'bg-indigo-50 border border-indigo-100' : 'bg-white border border-gray-100'}`}>
                     <p className="font-black text-gray-900">{item.isAutoReply ? 'עוזר המערכת האוטומטי • מענה ראשוני' : item.fromAdmin ? 'מנהל המערכת' : 'אתם'}</p>
-                    <p className="text-gray-700 mt-1 whitespace-pre-line break-words leading-relaxed">{item.body}</p>
+                    <SupportMessageImage src={item.imageUrl} />
+                    {item.body ? <p className="text-gray-700 mt-1 whitespace-pre-line break-words leading-relaxed">{item.body}</p> : null}
                     <p className="text-[10px] text-gray-400 mt-1">{new Date(item.createdAt).toLocaleString('he-IL')}</p>
                   </div>
                 ))}
@@ -879,6 +883,7 @@ const BusinessSubscription: React.FC = () => {
 
               {composerOpen && (
               <form onSubmit={sendToAdmin} className="space-y-3">
+                <SupportImagePreview preview={pendingImage} onClear={() => setPendingImage(null)} />
                 <textarea
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
@@ -887,13 +892,16 @@ const BusinessSubscription: React.FC = () => {
                   placeholder="לדוגמה: אשמח להפעיל מנוי חודשי או להרחיב את מכסת התזכורות."
                   className="w-full px-4 py-3 border border-gray-200 rounded-2xl text-sm font-semibold text-gray-800 bg-gray-50 focus:outline-none focus:border-blue-500"
                 />
-                <button
-                  type="submit"
-                  disabled={sending}
-                  className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 text-white text-xs font-black rounded-xl cursor-pointer"
-                >
-                  {sending ? 'שולח...' : 'שליחת הודעה'}
-                </button>
+                <div className="flex items-center gap-2">
+                  <SupportImageButton disabled={sending} onPick={setPendingImage} />
+                  <button
+                    type="submit"
+                    disabled={sending}
+                    className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 text-white text-xs font-black rounded-xl cursor-pointer"
+                  >
+                    {sending ? 'שולח...' : 'שליחת הודעה'}
+                  </button>
+                </div>
               </form>
               )}
             </section>

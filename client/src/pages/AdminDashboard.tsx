@@ -4,6 +4,7 @@ import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
 import { showConfirm, showToast } from '../components/common/GlobalAlertModal';
+import { SupportImageButton, SupportImagePreview, SupportMessageImage } from '../components/support/SupportImageAttachment';
 import InfrastructureQuickLinks from '../components/admin/InfrastructureQuickLinks';
 import OperatingExpensesPanel from '../components/admin/OperatingExpensesPanel';
 import UserAdminPanel from '../components/admin/UserAdminPanel';
@@ -265,6 +266,7 @@ const AdminDashboard: React.FC = () => {
     const [approvingSms, setApprovingSms] = useState(false);
     const [detailPendingSms, setDetailPendingSms] = useState<number | null>(null);
     const [replyDraft, setReplyDraft] = useState<string>('');
+    const [replyImage, setReplyImage] = useState<string | null>(null);
     const [replySending, setReplySending] = useState<boolean>(false);
     const [aiDrafting, setAiDrafting] = useState<boolean>(false);
     const [updatingId, setUpdatingId] = useState<number | null>(null);
@@ -462,6 +464,8 @@ const AdminDashboard: React.FC = () => {
     const openSupportConversation = async (businessId: number) => {
         setSelectedLegacyId(null);
         setSelectedBusinessId(businessId);
+        setReplyDraft('');
+        setReplyImage(null);
         const res = await axiosClient.get(`/admin/support/businesses/${businessId}`);
         setActiveConversation(res.data?.conversation || null);
         setSupportUnread(Number(res.data?.unreadCount || 0));
@@ -469,14 +473,15 @@ const AdminDashboard: React.FC = () => {
     };
 
     const sendSupportReply = async () => {
-        if (!selectedBusinessId || replyDraft.trim().length < 1) {
-            showToast('כתבו תשובה לבעל העסק.');
+        if (!selectedBusinessId || (replyDraft.trim().length < 1 && !replyImage)) {
+            showToast('כתבו תשובה או צרפו תמונה.');
             return;
         }
         try {
             setReplySending(true);
-            const res = await axiosClient.post(`/admin/support/businesses/${selectedBusinessId}/reply`, { message: replyDraft.trim() });
+            const res = await axiosClient.post(`/admin/support/businesses/${selectedBusinessId}/reply`, { message: replyDraft.trim(), image: replyImage }, { timeout: 60000 });
             setReplyDraft('');
+            setReplyImage(null);
             if (res.data?.conversation) setActiveConversation(res.data.conversation);
             if (res.data?.unreadCount !== undefined) setSupportUnread(Number(res.data.unreadCount));
             await loadSupportConversations();
@@ -1191,7 +1196,8 @@ const AdminDashboard: React.FC = () => {
                                                                 <div className={`max-w-[80%] rounded-2xl px-3 py-2 text-xs border ${fromOwner ? 'ml-auto bg-white border-slate-200' : item.isAutoReply ? 'mr-auto bg-violet-50 border-violet-200' : 'mr-auto bg-indigo-50 border-indigo-200'}`}>
                                                                     <p className={`inline-flex px-1.5 py-0.5 rounded-md text-[10px] font-black ${fromOwner ? 'bg-slate-100 text-slate-700' : item.isAutoReply ? 'bg-violet-100 text-violet-800' : 'bg-indigo-100 text-indigo-800'}`}>{roleLabel}</p>
                                                                     {fromOwner && item.senderName ? <p className="text-[10px] font-bold text-slate-500 mt-1">{item.senderName}</p> : null}
-                                                                    <p className="text-gray-800 mt-1 whitespace-pre-line break-words leading-relaxed">{item.body}</p>
+                                                                    <SupportMessageImage src={item.imageUrl} />
+                                                                    {item.body ? <p className="text-gray-800 mt-1 whitespace-pre-line break-words leading-relaxed">{item.body}</p> : null}
                                                                     <p className="text-[10px] text-gray-400 mt-1" dir="ltr">{supportBubbleTime(item.createdAt)}</p>
                                                                 </div>
                                                             </React.Fragment>
@@ -1200,6 +1206,7 @@ const AdminDashboard: React.FC = () => {
                                                 </div>
 
                                                 <div className="p-3 bg-white border-t border-gray-200 space-y-2">
+                                                    <SupportImagePreview preview={replyImage} onClear={() => setReplyImage(null)} />
                                                     <textarea
                                                         value={replyDraft}
                                                         onChange={(e) => setReplyDraft(e.target.value)}
@@ -1209,6 +1216,7 @@ const AdminDashboard: React.FC = () => {
                                                         className="w-full px-3 py-2 border border-gray-200 rounded-2xl text-sm font-semibold text-gray-800 focus:outline-none focus:border-indigo-500"
                                                     />
                                                     <div className="flex flex-wrap items-center gap-2">
+                                                        <SupportImageButton disabled={replySending} onPick={setReplyImage} />
                                                         <button
                                                             type="button"
                                                             disabled={replySending}

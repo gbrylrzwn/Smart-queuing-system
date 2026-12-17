@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import Navbar from '../components/layout/Navbar';
 import { showToast } from '../components/common/GlobalAlertModal';
+import { SupportImageButton, SupportImagePreview, SupportMessageImage } from '../components/support/SupportImageAttachment';
 
 type SupportPhone = { label: string; display: string; international: string };
 type SupportContact = {
@@ -30,6 +31,7 @@ const BusinessSupport: React.FC = () => {
   const navigate = useNavigate();
   const [businessName, setBusinessName] = useState('');
   const [message, setMessage] = useState('');
+  const [pendingImage, setPendingImage] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [supportContact, setSupportContact] = useState<SupportContact | null>(null);
   const [supportMessages, setSupportMessages] = useState<any[]>([]);
@@ -70,15 +72,16 @@ const BusinessSupport: React.FC = () => {
 
   const sendToAdmin = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (message.trim().length < 5) {
-      showToast('כתבו פנייה קצרה למנהל המערכת.');
+    if (message.trim().length < 5 && !pendingImage) {
+      showToast('כתבו פנייה קצרה או צרפו תמונה.');
       return;
     }
     try {
       setSending(true);
-      const res = await axiosClient.post('/business/contact-admin', { message: message.trim() });
+      const res = await axiosClient.post('/business/contact-admin', { message: message.trim(), image: pendingImage }, { timeout: 60000 });
       applySupportPayload(res.data);
       setMessage('');
+      setPendingImage(null);
       showToast('הפנייה נשלחה למנהל המערכת.');
     } catch (err: any) {
       showToast(err.response?.data?.error || 'לא הצלחנו לשלוח את הפנייה.');
@@ -192,7 +195,8 @@ const BusinessSupport: React.FC = () => {
                     <p className="font-black text-gray-900">
                       {item.isAutoReply ? 'עוזר המערכת האוטומטי • מענה ראשוני' : item.fromAdmin ? 'מנהל המערכת' : 'אתם'}
                     </p>
-                    <p className="text-gray-800 mt-1 whitespace-pre-line break-words leading-relaxed">{item.body}</p>
+                    <SupportMessageImage src={item.imageUrl} />
+                    {item.body ? <p className="text-gray-800 mt-1 whitespace-pre-line break-words leading-relaxed">{item.body}</p> : null}
                     <p className="text-[10px] text-gray-400 mt-1 text-left" dir="ltr">{bubbleTime(item.createdAt)}</p>
                   </div>
                 </React.Fragment>
@@ -201,22 +205,26 @@ const BusinessSupport: React.FC = () => {
             <div ref={threadEndRef} />
           </div>
 
-          <form onSubmit={sendToAdmin} className="p-3 bg-white border-t border-gray-100 flex items-end gap-2">
-            <textarea
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              maxLength={1000}
-              rows={2}
-              placeholder="כתבו למנהל המערכת..."
-              className="flex-1 px-3 py-2 border border-gray-200 rounded-2xl text-sm font-semibold text-gray-800 bg-gray-50 focus:outline-none focus:border-emerald-600"
-            />
-            <button
-              type="submit"
-              disabled={sending}
-              className="px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:bg-gray-300 text-white text-xs font-black rounded-2xl cursor-pointer shrink-0"
-            >
-              {sending ? 'שולח...' : 'שליחה'}
-            </button>
+          <form onSubmit={sendToAdmin} className="p-3 bg-white border-t border-gray-100 space-y-2">
+            <SupportImagePreview preview={pendingImage} onClear={() => setPendingImage(null)} />
+            <div className="flex items-end gap-2">
+              <SupportImageButton disabled={sending} onPick={setPendingImage} />
+              <textarea
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                maxLength={1000}
+                rows={2}
+                placeholder="כתבו למנהל המערכת..."
+                className="flex-1 px-3 py-2 border border-gray-200 rounded-2xl text-sm font-semibold text-gray-800 bg-gray-50 focus:outline-none focus:border-emerald-600"
+              />
+              <button
+                type="submit"
+                disabled={sending}
+                className="px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:bg-gray-300 text-white text-xs font-black rounded-2xl cursor-pointer shrink-0"
+              >
+                {sending ? 'שולח...' : 'שליחה'}
+              </button>
+            </div>
           </form>
         </section>
       </main>

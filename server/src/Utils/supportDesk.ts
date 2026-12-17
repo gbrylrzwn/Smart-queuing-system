@@ -1,5 +1,6 @@
 import prisma from '../Config/db';
 import { AiService } from '../Services/aiService';
+import { presentSupportImage } from './supportImage';
 
 export type SupportStatusValue = 'OPEN' | 'IN_PROGRESS' | 'RESOLVED';
 
@@ -104,6 +105,7 @@ const senderSelect = { id: true, name: true, role: true } as const;
 export function mapSupportMessage(message: {
   id: number;
   body: string;
+  imageUrl?: string | null;
   createdAt: Date;
   readByAdmin: boolean;
   readByOwner: boolean;
@@ -117,6 +119,7 @@ export function mapSupportMessage(message: {
   return {
     id: message.id,
     body: message.body,
+    imageUrl: presentSupportImage(message.imageUrl),
     createdAt: message.createdAt,
     readByAdmin: message.readByAdmin,
     readByOwner: message.readByOwner,
@@ -196,7 +199,7 @@ export async function markAdminBusinessRead(businessId: number): Promise<void> {
   });
 }
 
-export async function appendOwnerMessage(businessId: number, ownerId: number, body: string) {
+export async function appendOwnerMessage(businessId: number, ownerId: number, body: string, imageUrl?: string | null) {
   const latest = await prisma.supportThread.findFirst({
     where: { businessId },
     orderBy: { updatedAt: 'desc' },
@@ -212,6 +215,7 @@ export async function appendOwnerMessage(businessId: number, ownerId: number, bo
       threadId: thread.id,
       senderId: ownerId,
       body,
+      imageUrl: imageUrl || null,
       readByOwner: true,
       readByAdmin: false,
       fromPlatform: false,
@@ -321,7 +325,7 @@ export async function createOwnerSupportAutoReply(businessId: number, ownerMessa
   }
 }
 
-export async function appendAdminMessage(businessId: number, adminId: number, body: string) {
+export async function appendAdminMessage(businessId: number, adminId: number, body: string, imageUrl?: string | null) {
   const latest = await prisma.supportThread.findFirst({
     where: { businessId },
     orderBy: { updatedAt: 'desc' },
@@ -334,6 +338,7 @@ export async function appendAdminMessage(businessId: number, adminId: number, bo
       threadId: latest.id,
       senderId: adminId,
       body,
+      imageUrl: imageUrl || null,
       readByAdmin: true,
       readByOwner: false,
       fromPlatform: true,
@@ -436,13 +441,14 @@ export async function listSupportConversations() {
     seen.add(thread.businessId);
     const last = thread.messages[0];
     const lastMessageAt = last?.createdAt || thread.updatedAt;
+    const lastText = String(last?.body || '').trim();
     conversations.push({
       businessId: thread.businessId,
       threadId: thread.id,
       status: thread.status,
       updatedAt: thread.updatedAt,
       lastMessageAt,
-      lastMessage: String(last?.body || '').slice(0, 140),
+      lastMessage: (lastText || (last?.imageUrl ? 'תמונה' : '')).slice(0, 140),
       unreadCount: unreadByBusiness.get(thread.businessId) || 0,
       business: thread.business,
     });
