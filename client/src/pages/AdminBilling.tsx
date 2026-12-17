@@ -319,10 +319,7 @@ const AdminBilling: React.FC = () => {
           {/* כותרת עליונה וכפתור חזרה לניהול הראשי */}
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between bg-white p-6 rounded-3xl shadow-xs border border-gray-100">
             <div className="min-w-0">
-              <span className="inline-flex px-3 py-1 bg-emerald-50 text-emerald-700 text-xs font-black rounded-full">
-                💳 קופה והנהלת חשבונות (Super Admin)
-              </span>
-              <h1 className="text-2xl font-black text-gray-900 mt-2">
+              <h1 className="text-2xl font-black text-gray-900">
                 מרכז גבייה, תקבולים והסדרת מנויים
               </h1>
               <p className="text-xs text-gray-500 mt-1">
@@ -337,13 +334,6 @@ const AdminBilling: React.FC = () => {
                 className="h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl transition-all cursor-pointer"
               >
                 תיעוד תקבול ידני
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('/admin')}
-                className="h-10 px-4 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-black rounded-xl transition-all cursor-pointer"
-              >
-                ← חזרה למרכז השליטה
               </button>
               <button
                 type="button"

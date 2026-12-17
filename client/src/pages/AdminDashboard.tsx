@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
@@ -50,60 +50,9 @@ const formatIls = (value: number, digits = 0) => {
 };
 
 type AdminTab = 'BUSINESSES' | 'FINANCIAL' | 'TRAFFIC' | 'SUPPORT' | 'HISTORY' | 'USERS' | 'LINKS';
-type AdminNavGroupId = 'business' | 'finance' | 'analytics' | 'support';
-type AdminNavIcon = 'businesses' | 'users' | 'chart' | 'billing' | 'traffic' | 'history' | 'support' | 'links';
-
-type AdminNavItem =
-    | { kind: 'tab'; tab: AdminTab; label: string; icon: AdminNavIcon }
-    | { kind: 'link'; href: string; label: string; icon: AdminNavIcon };
-
-const ADMIN_NAV_GROUPS: { id: AdminNavGroupId; label: string; items: AdminNavItem[] }[] = [
-    {
-        id: 'business',
-        label: 'עסקים ומנויים',
-        items: [
-            { kind: 'tab', tab: 'BUSINESSES', label: 'ניהול עסקים ומנויים', icon: 'businesses' },
-            { kind: 'tab', tab: 'USERS', label: 'ניהול משתמשים ולקוחות', icon: 'users' },
-        ],
-    },
-    {
-        id: 'finance',
-        label: 'כספים וגבייה',
-        items: [
-            { kind: 'tab', tab: 'FINANCIAL', label: 'דו״ח הכנסות ורווחיות', icon: 'chart' },
-            { kind: 'link', href: '/admin/billing', label: 'גבייה ותשלומים', icon: 'billing' },
-        ],
-    },
-    {
-        id: 'analytics',
-        label: 'אנליטיקה ומעקב',
-        items: [
-            { kind: 'tab', tab: 'TRAFFIC', label: 'תנועת מבקרים', icon: 'traffic' },
-            { kind: 'tab', tab: 'HISTORY', label: 'היסטוריית פעילות מערכת', icon: 'history' },
-        ],
-    },
-    {
-        id: 'support',
-        label: 'תמיכה ותשתיות',
-        items: [
-            { kind: 'tab', tab: 'SUPPORT', label: 'מרכז פניות ותמיכה', icon: 'support' },
-            { kind: 'tab', tab: 'LINKS', label: 'פורטל תשתיות וספקים', icon: 'links' },
-        ],
-    },
-];
-
-const NAV_ACTIVE = 'bg-blue-600 text-white border-blue-600 shadow-sm';
-const NAV_IDLE = 'bg-white text-slate-700 border-slate-200 hover:bg-slate-200/70';
 const SECONDARY_ACTION = 'inline-flex items-center justify-center gap-1.5 min-h-9 px-3.5 py-2 rounded-xl text-xs font-black bg-white text-slate-700 border border-slate-200 hover:bg-slate-100 transition-all duration-200 cursor-pointer';
 
-const adminNavGroupForTab = (tab: AdminTab): AdminNavGroupId => {
-    if (tab === 'USERS' || tab === 'BUSINESSES') return 'business';
-    if (tab === 'FINANCIAL') return 'finance';
-    if (tab === 'TRAFFIC' || tab === 'HISTORY') return 'analytics';
-    return 'support';
-};
-
-const AdminGlyph: React.FC<{ name: 'mail' | 'message' | 'chat' | 'send' | 'sparkles' | 'chevron'; className?: string }> = ({ name, className = 'w-4 h-4' }) => {
+const AdminGlyph: React.FC<{ name: 'mail' | 'message' | 'chat' | 'send' | 'sparkles'; className?: string }> = ({ name, className = 'w-4 h-4' }) => {
     const common = {
         viewBox: '0 0 24 24',
         fill: 'none',
@@ -144,13 +93,6 @@ const AdminGlyph: React.FC<{ name: 'mail' | 'message' | 'chat' | 'send' | 'spark
             </svg>
         );
     }
-    if (name === 'chevron') {
-        return (
-            <svg {...common}>
-                <path d="m6 9 6 6 6-6" />
-            </svg>
-        );
-    }
     return (
         <svg {...common}>
             <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
@@ -159,178 +101,6 @@ const AdminGlyph: React.FC<{ name: 'mail' | 'message' | 'chat' | 'send' | 'spark
             <path d="M4 17v2" />
             <path d="M5 18H3" />
         </svg>
-    );
-};
-
-const AdminNavGlyph: React.FC<{ name: AdminNavIcon; className?: string }> = ({ name, className = 'w-4 h-4 shrink-0' }) => {
-    const common = {
-        viewBox: '0 0 24 24',
-        fill: 'none',
-        stroke: 'currentColor',
-        strokeWidth: 2,
-        strokeLinecap: 'round' as const,
-        strokeLinejoin: 'round' as const,
-        className,
-        'aria-hidden': true as const,
-    };
-    if (name === 'businesses') {
-        return <svg {...common}><path d="M3 21h18" /><path d="M5 21V7l7-4 7 4v14" /><path d="M9 21v-6h6v6" /><path d="M9 9h.01M15 9h.01M9 13h.01M15 13h.01" /></svg>;
-    }
-    if (name === 'users') {
-        return <svg {...common}><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>;
-    }
-    if (name === 'chart') {
-        return <svg {...common}><path d="M3 3v18h18" /><path d="M7 14l4-4 3 3 5-6" /></svg>;
-    }
-    if (name === 'billing') {
-        return <svg {...common}><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M2 10h20" /></svg>;
-    }
-    if (name === 'traffic') {
-        return <svg {...common}><path d="M22 12h-4l-3 9L9 3l-3 9H2" /></svg>;
-    }
-    if (name === 'history') {
-        return <svg {...common}><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l4 2" /></svg>;
-    }
-    if (name === 'support') {
-        return <svg {...common}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>;
-    }
-    return <svg {...common}><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></svg>;
-};
-
-const AdminGroupedNav: React.FC<{
-    activeTab: AdminTab;
-    openGroup: AdminNavGroupId | null;
-    supportUnread: number;
-    onToggleGroup: (id: AdminNavGroupId) => void;
-    onSelectTab: (tab: AdminTab) => void;
-    onNavigate: (href: string) => void;
-}> = ({ activeTab, openGroup, supportUnread, onToggleGroup, onSelectTab, onNavigate }) => {
-    const currentGroup = adminNavGroupForTab(activeTab);
-    const rootRef = useRef<HTMLDivElement>(null);
-    const menuRef = useRef<HTMLDivElement>(null);
-    const [menuSide, setMenuSide] = useState<'right' | 'left'>('right');
-
-    useEffect(() => {
-        if (!openGroup) return;
-        const closeIfOutside = (event: MouseEvent) => {
-            if (!rootRef.current?.contains(event.target as Node)) onToggleGroup(openGroup);
-        };
-        const closeOnEscape = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') onToggleGroup(openGroup);
-        };
-        document.addEventListener('mousedown', closeIfOutside);
-        document.addEventListener('keydown', closeOnEscape);
-        return () => {
-            document.removeEventListener('mousedown', closeIfOutside);
-            document.removeEventListener('keydown', closeOnEscape);
-        };
-    }, [openGroup, onToggleGroup]);
-
-    useLayoutEffect(() => {
-        if (!openGroup) {
-            setMenuSide('right');
-            return;
-        }
-        const placeMenu = () => {
-            const menu = menuRef.current;
-            const anchor = menu?.parentElement;
-            if (!menu || !anchor) return;
-            const anchorRect = anchor.getBoundingClientRect();
-            const width = menu.offsetWidth;
-            const pad = 8;
-            const overflowsLeft = anchorRect.right - width < pad;
-            const fitsOnLeftEdge = anchorRect.left + width <= window.innerWidth - pad;
-            const side = overflowsLeft && fitsOnLeftEdge ? 'left' : 'right';
-            setMenuSide((current) => (current === side ? current : side));
-        };
-        placeMenu();
-        window.addEventListener('resize', placeMenu);
-        return () => window.removeEventListener('resize', placeMenu);
-    }, [openGroup]);
-
-    return (
-        <div ref={rootRef} className="relative z-30 min-w-0">
-            <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="נושאי לוח הבקרה">
-                {ADMIN_NAV_GROUPS.map((group) => {
-                    const isCurrent = group.id === currentGroup;
-                    const isOpen = group.id === openGroup;
-                    const activeItem = group.items.find((item) => item.kind === 'tab' && item.tab === activeTab);
-                    return (
-                        <div key={group.id} className="relative">
-                            <button
-                                type="button"
-                                aria-expanded={isOpen}
-                                aria-haspopup="menu"
-                                onClick={() => onToggleGroup(group.id)}
-                                className={`inline-flex items-center gap-2 min-h-9 px-3.5 py-2 rounded-xl text-xs font-black transition-all duration-200 cursor-pointer border ${isCurrent
-                                    ? NAV_ACTIVE
-                                    : isOpen
-                                        ? 'bg-slate-100 text-slate-800 border-slate-300'
-                                        : NAV_IDLE
-                                    }`}
-                            >
-                                <span className="inline-flex flex-col items-start leading-tight text-right">
-                                    <span>{group.label}</span>
-                                    {isCurrent && activeItem && activeItem.kind === 'tab' && (
-                                        <span className="text-[10px] font-bold opacity-80">{activeItem.label}</span>
-                                    )}
-                                </span>
-                                {group.id === 'support' && supportUnread > 0 && (
-                                    <span className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-black flex items-center justify-center ${isCurrent ? 'bg-white text-blue-700' : 'bg-red-500 text-white'}`}>
-                                        {supportUnread > 99 ? '99+' : supportUnread}
-                                    </span>
-                                )}
-                                <AdminGlyph name="chevron" className={`w-3.5 h-3.5 shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
-                            </button>
-                            {isOpen && (
-                                <div
-                                    ref={menuRef}
-                                    role="menu"
-                                    aria-label={group.label}
-                                    className={`absolute top-full mt-2 z-50 min-w-[220px] max-w-[calc(100vw-1rem)] bg-white border border-slate-200 shadow-lg rounded-xl p-1.5 flex flex-col gap-0.5 ${menuSide === 'left' ? 'left-0' : 'right-0'}`}
-                                >
-                                    {group.items.map((item) => {
-                                        if (item.kind === 'link') {
-                                            return (
-                                                <button
-                                                    key={item.href}
-                                                    type="button"
-                                                    role="menuitem"
-                                                    onClick={() => onNavigate(item.href)}
-                                                    className="w-full text-right min-h-9 px-3 py-2 rounded-lg text-xs font-black text-slate-700 hover:bg-slate-50 transition-colors duration-150 cursor-pointer inline-flex items-center gap-2"
-                                                >
-                                                    <AdminNavGlyph name={item.icon} className="w-4 h-4 shrink-0 text-slate-400" />
-                                                    <span className="leading-5">{item.label}</span>
-                                                </button>
-                                            );
-                                        }
-                                        const active = activeTab === item.tab;
-                                        return (
-                                            <button
-                                                key={item.tab}
-                                                type="button"
-                                                role="menuitem"
-                                                aria-current={active ? 'page' : undefined}
-                                                onClick={() => onSelectTab(item.tab)}
-                                                className={`w-full text-right min-h-9 px-3 py-2 rounded-lg text-xs font-black transition-colors duration-150 cursor-pointer inline-flex items-center gap-2 ${active ? 'bg-blue-50 text-blue-600' : 'text-slate-700 hover:bg-slate-50'}`}
-                                            >
-                                                <AdminNavGlyph name={item.icon} className={`w-4 h-4 shrink-0 ${active ? 'text-blue-600' : 'text-slate-400'}`} />
-                                                <span className="leading-5">{item.label}</span>
-                                                {item.tab === 'SUPPORT' && supportUnread > 0 && (
-                                                    <span className="ms-auto min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-black flex items-center justify-center bg-red-500 text-white">
-                                                        {supportUnread > 99 ? '99+' : supportUnread}
-                                                    </span>
-                                                )}
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                            )}
-                        </div>
-                    );
-                })}
-            </div>
-        </div>
     );
 };
 
@@ -451,10 +221,8 @@ const AdminDashboard: React.FC = () => {
     const [searchParams, setSearchParams] = useSearchParams();
     const tabQuery = (searchParams.get('tab') || '').toLowerCase();
     const activeTab = adminTabFromQuery(tabQuery);
-    const [openNavGroup, setOpenNavGroup] = useState<AdminNavGroupId | null>(null);
     const setActiveTab = (tab: AdminTab) => {
         const next = adminTabToQuery(tab);
-        setOpenNavGroup(null);
         setSearchParams(next === 'businesses' ? {} : { tab: next }, { replace: true });
     };
     const [stats, setStats] = useState<any>(null);
@@ -565,13 +333,6 @@ const AdminDashboard: React.FC = () => {
         fetchAllAdminData();
         axiosClient.get('/admin/sms-provider-alert').then((res) => setSmsProviderAlert(Boolean(res.data?.exhausted))).catch(() => undefined);
     }, [user?.id, user?.role]);
-
-    const navTabRef = useRef(activeTab);
-    useEffect(() => {
-        if (navTabRef.current === activeTab) return;
-        navTabRef.current = activeTab;
-        setOpenNavGroup(null);
-    }, [activeTab]);
 
     useEffect(() => {
         if (user?.role !== 'SUPER_ADMIN' || activeTab !== 'HISTORY') return;
@@ -1080,13 +841,9 @@ const AdminDashboard: React.FC = () => {
                             </button>
                         </div>
                     )}
-                    <div className="relative z-30 flex flex-col gap-4 bg-white p-4 sm:p-6 rounded-3xl shadow-xs border border-gray-100 min-w-0">
-                        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 min-w-0">
+                    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 bg-white p-4 sm:p-6 rounded-3xl shadow-xs border border-gray-100 min-w-0">
                             <div className="min-w-0">
-                                <span className="px-3 py-1 bg-indigo-50 text-indigo-700 text-xs font-black rounded-full">
-                                    👑 מרכז שליטה ראשי (Super Admin)
-                                </span>
-                                <h1 className="text-xl sm:text-2xl font-black text-gray-900 mt-2 break-words">
+                                <h1 className="text-xl sm:text-2xl font-black text-gray-900 break-words">
                                     {ADMIN_TAB_COPY[activeTab].title}
                                 </h1>
                                 <p className="text-xs text-gray-500 mt-1 break-words">
@@ -1117,18 +874,6 @@ const AdminDashboard: React.FC = () => {
                                     רענון נתונים
                                 </button>
                             </div>
-                        </div>
-                        <AdminGroupedNav
-                            activeTab={activeTab}
-                            openGroup={openNavGroup}
-                            supportUnread={supportUnread}
-                            onToggleGroup={(id) => setOpenNavGroup((current) => current === id ? null : id)}
-                            onSelectTab={setActiveTab}
-                            onNavigate={(href) => {
-                                setOpenNavGroup(null);
-                                navigate(href);
-                            }}
-                        />
                     </div>
                     {activeTab === 'LINKS' && <InfrastructureQuickLinks />}
                     {activeTab === 'BUSINESSES' && (

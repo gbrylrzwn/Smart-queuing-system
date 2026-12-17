@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { http } from '../../api/http';
 import { SmartQueueLogo } from '../common/SmartQueueLogo';
+import AdminGroupedNav from '../admin/AdminGroupedNav';
 
 const loadNavbarDrawer = () => import('./NavbarDrawer');
 const NavbarDrawer = lazy(loadNavbarDrawer);
@@ -17,6 +18,8 @@ const Navbar: React.FC = () => {
             ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
             : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-200/70'
         }`;
+
+    const showAdminNav = user?.role === 'SUPER_ADMIN' && pathname.startsWith('/admin');
 
     const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
     const [drawerSession, setDrawerSession] = useState(0);
@@ -57,7 +60,7 @@ const Navbar: React.FC = () => {
 
     return (
         <>
-            <nav className="bg-white shadow-sm border-b border-gray-100 relative z-40" dir="rtl">
+            <nav className={`bg-white shadow-sm border-b relative z-40 ${showAdminNav ? 'sticky top-0 border-slate-200' : 'border-gray-100'}`} dir="rtl">
                 <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
                     <div className="flex justify-between h-16 items-center gap-2" style={{ height: '4rem' }}>
                         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
@@ -120,7 +123,7 @@ const Navbar: React.FC = () => {
                                     {user.role === 'SUPER_ADMIN' && (
                                         <Link
                                             to="/admin"
-                                            className={`relative inline-flex ${navShortcutClass(pathname.startsWith('/admin'))}`}
+                                            className={`relative ${showAdminNav ? 'inline-flex md:hidden' : 'inline-flex'} ${navShortcutClass(pathname.startsWith('/admin'))}`}
                                         >
                                             <span>ניהול מערכת</span>
                                             {supportUnread > 0 && (
@@ -161,6 +164,11 @@ const Navbar: React.FC = () => {
                             )}
                         </div>
                     </div>
+                    {showAdminNav && (
+                        <div className="hidden md:block pb-2">
+                            <AdminGroupedNav supportUnread={supportUnread} />
+                        </div>
+                    )}
                 </div>
             </nav>
             {drawerSession > 0 && (
