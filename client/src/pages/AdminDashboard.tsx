@@ -87,7 +87,7 @@ const ADMIN_NAV_GROUPS: { id: AdminNavGroupId; label: string; items: AdminNavIte
         label: 'תמיכה ותשתיות',
         items: [
             { kind: 'tab', tab: 'SUPPORT', label: 'מרכז פניות ותמיכה', icon: 'support' },
-            { kind: 'tab', tab: 'LINKS', label: 'קישורים מהירים לתשתיות', icon: 'links' },
+            { kind: 'tab', tab: 'LINKS', label: 'פורטל תשתיות וספקים', icon: 'links' },
         ],
     },
 ];
@@ -360,8 +360,8 @@ const ADMIN_TAB_COPY: Record<AdminTab, { title: string; subtitle: string }> = {
         subtitle: 'חיפוש משתמשים, חסימה מיידית והסרה מלאה של חשבון.',
     },
     LINKS: {
-        title: 'קישורים מהירים לתשתיות',
-        subtitle: 'כניסה בלחיצה אחת למסופי הניהול החיצוניים, ושמירת קישורים מותאמים בדפדפן.',
+        title: 'פורטל תשתיות וספקים',
+        subtitle: 'גישה ישירה לממשקי הניהול החיצוניים, ספקי התקשורת והסליקה ותשתיות הענן של המערכת.',
     },
 };
 
@@ -1103,7 +1103,7 @@ const AdminDashboard: React.FC = () => {
                                         <path strokeLinecap="round" strokeLinejoin="round" d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
                                         <path strokeLinecap="round" strokeLinejoin="round" d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
                                     </svg>
-                                    קישורים מהירים
+                                    פורטל תשתיות וספקים
                                 </button>
                                 <button
                                     type="button"

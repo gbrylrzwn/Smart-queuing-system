@@ -487,7 +487,7 @@ const NavbarDrawer: React.FC<NavbarDrawerProps> = ({ open, onClose, user, suppor
                                     </DrawerGroup>
                                     <DrawerGroup title="תמיכה ותשתיות">
                                         <DrawerNavButton label="מרכז פניות ותמיכה" icon="support" active={adminTab === 'support'} badge={supportUnread} onClick={() => go('/admin?tab=support')} />
-                                        <DrawerNavButton label="קישורים מהירים לתשתיות" icon="links" active={adminTab === 'links'} onClick={() => go('/admin?tab=links')} />
+                                        <DrawerNavButton label="פורטל תשתיות וספקים" icon="links" active={adminTab === 'links'} onClick={() => go('/admin?tab=links')} />
                                         <DrawerNavButton label="עוזר חכם (AI)" icon="assistant" active={assistantActive} onClick={() => { onClose(); openSmartQueueAssistant(); }} />
                                     </DrawerGroup>
                                 </>

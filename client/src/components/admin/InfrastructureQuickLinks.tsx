@@ -165,7 +165,7 @@ const InfrastructureQuickLinks: React.FC = () => {
         <span className="inline-flex px-3 py-1 bg-slate-100 text-slate-700 text-[11px] font-black rounded-full">
           פורטל תשתיות וניהול חיצוני
         </span>
-        <h2 className="text-base font-black text-gray-900 mt-2">קישורים מהירים לתשתיות המערכת</h2>
+        <h2 className="text-base font-black text-gray-900 mt-2">פורטל תשתיות וספקים</h2>
         <p className="text-xs text-gray-500 mt-1">
           כניסה בלחיצה אחת למסופי הניהול החיצוניים. כל קישור נפתח בחלון חדש.
         </p>
