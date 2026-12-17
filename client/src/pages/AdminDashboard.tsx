@@ -829,7 +829,7 @@ const AdminDashboard: React.FC = () => {
     };
 
     return (
-        <div className="min-h-screen bg-gray-50 overflow-x-hidden" dir="rtl">
+        <div className="min-h-screen bg-gray-50 overflow-x-clip" dir="rtl">
             <Navbar />
             <div className="py-6 sm:py-8">
                 <div className="max-w-7xl w-full mx-auto min-w-0 px-4 sm:px-6 space-y-5 sm:space-y-6">

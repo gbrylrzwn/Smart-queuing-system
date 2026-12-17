@@ -74,12 +74,10 @@ const Navbar: React.FC = () => {
 
     return (
         <>
-            <nav className={`border-b relative z-40 ${showOwnerNav
-                ? 'sticky top-0 bg-white/95 backdrop-blur border-slate-200'
-                : showAdminNav
-                    ? 'sticky top-0 bg-white border-slate-200'
-                    : 'bg-white shadow-sm border-gray-100'
-                }`} dir="rtl">
+            <nav className={showAdminNav || showOwnerNav
+                ? 'sticky top-0 z-50 w-full border-t-[3px] border-b border-t-blue-600 border-b-blue-100/80 bg-gradient-to-l from-slate-50/95 via-blue-50/75 to-slate-50/95 shadow-sm backdrop-blur-md'
+                : 'relative z-40 w-full border-b bg-white shadow-sm border-gray-100'
+            } dir="rtl">
                 <div className={`mx-auto ${showAdminNav || showOwnerNav ? 'max-w-7xl px-4 sm:px-6' : 'max-w-7xl px-3 sm:px-6 lg:px-8'}`}>
                     <div className={`flex items-center gap-2 sm:gap-3 h-16 ${showAdminNav || showOwnerNav ? '' : 'justify-between'}`} style={showAdminNav || showOwnerNav ? undefined : { height: '4rem' }}>
                         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 shrink-0">
@@ -136,9 +134,9 @@ const Navbar: React.FC = () => {
                                     to="/profile"
                                     aria-label="הגדרות ופרופיל העסק"
                                     aria-current={pathname === '/profile' ? 'page' : undefined}
-                                    className={`inline-flex items-center justify-center w-10 h-10 rounded-lg border transition-colors ${pathname === '/profile'
-                                        ? 'bg-blue-600 text-white border-blue-600'
-                                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900'
+                                    className={`inline-flex items-center justify-center w-10 h-10 rounded-lg transition-colors ${pathname === '/profile'
+                                        ? 'bg-blue-600 text-white shadow-sm'
+                                        : 'text-slate-700 font-medium hover:bg-white/85 hover:text-blue-700 hover:shadow-xs'
                                         }`}
                                 >
                                     <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">

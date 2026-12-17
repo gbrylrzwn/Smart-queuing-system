@@ -53,9 +53,9 @@ const OwnerNav: React.FC = () => {
                         key={item.href}
                         to={item.href}
                         aria-current={active ? 'page' : undefined}
-                        className={`inline-flex items-center whitespace-nowrap px-3.5 py-2 rounded-lg text-sm font-medium transition-colors ${active
-                            ? 'bg-blue-600 text-white'
-                            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                        className={`inline-flex items-center whitespace-nowrap px-3.5 py-2 rounded-lg text-sm transition-colors ${active
+                            ? 'bg-blue-600 text-white shadow-sm font-semibold'
+                            : 'text-slate-700 font-medium hover:bg-white/85 hover:text-blue-700 hover:shadow-xs'
                             }`}
                     >
                         {item.label}

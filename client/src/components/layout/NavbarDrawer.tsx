@@ -247,7 +247,7 @@ const NavbarDrawer: React.FC<NavbarDrawerProps> = ({ open, onClose, user, suppor
     };
 
     return (
-        <div className={`fixed inset-0 z-50 transition-all duration-300 ${open ? 'visible' : 'invisible'}`} style={{ position: 'fixed', top: 0, right: 0, bottom: 0, left: 0 }} dir="rtl">
+        <div className={`fixed inset-0 z-[80] transition-all duration-300 ${open ? 'visible' : 'invisible'}`} style={{ position: 'fixed', top: 0, right: 0, bottom: 0, left: 0 }} dir="rtl">
             <div
                 className={`absolute inset-0 bg-slate-900/25 backdrop-blur-sm transition-opacity duration-300 ${open ? 'opacity-100' : 'opacity-0'}`}
                 onClick={onClose}

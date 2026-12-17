@@ -4,7 +4,6 @@ import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
 import { showToast } from '../components/common/GlobalAlertModal';
-import InfrastructureQuickLinks, { TWILIO_BILLING_URL } from '../components/admin/InfrastructureQuickLinks';
 import { bankAccountError, bankBranchError, mobilePhoneError } from '../utils/validation';
 
 const DETAIL_FIELDS: { key: string; label: string }[] = [
@@ -58,12 +57,6 @@ const AdminBilling: React.FC = () => {
   const [waitingRoomPrice, setWaitingRoomPrice] = useState<string>('49');
   const [kioskPrice, setKioskPrice] = useState<string>('39');
   const [smsUnitPrice, setSmsUnitPrice] = useState<string>('0.29');
-  const [smsProviderAlert, setSmsProviderAlert] = useState(false);
-  const [resettingSmsAlert, setResettingSmsAlert] = useState(false);
-  const [smsBalance, setSmsBalance] = useState<any>(null);
-  const [smsBalanceLoading, setSmsBalanceLoading] = useState(false);
-  const [manualSmsPool, setManualSmsPool] = useState('0');
-  const [savingSmsPool, setSavingSmsPool] = useState(false);
   const [savingPrices, setSavingPrices] = useState<boolean>(false);
   const [bankName, setBankName] = useState('');
   const [bankBranch, setBankBranch] = useState('');
@@ -79,21 +72,14 @@ const AdminBilling: React.FC = () => {
   const fetchBillingAndBusinesses = async () => {
     try {
       setLoading(true);
-      const [overviewRes, billingRes, settingsRes, alertRes, balanceRes] = await Promise.all([
+      const [overviewRes, billingRes, settingsRes] = await Promise.all([
         axiosClient.get('/admin/overview'),
         axiosClient.get('/admin/billing'),
         axiosClient.get('/admin/settings'),
-        axiosClient.get('/admin/sms-provider-alert').catch(() => ({ data: { exhausted: false } })),
-        axiosClient.get('/admin/sms-provider-balance').catch((err) => ({ data: { error: err.response?.data?.error || 'לא הצלחנו לקרוא את יתרת ספק ה-SMS.' } })),
       ]);
       const bizList = overviewRes.data.businesses || [];
       setBusinesses(bizList);
       setBillingData(billingRes.data);
-      setSmsProviderAlert(Boolean(alertRes.data?.exhausted));
-      setSmsBalance(balanceRes.data || null);
-      if (balanceRes.data?.manualSmsPool !== undefined && balanceRes.data?.manualSmsPool !== null) {
-        setManualSmsPool(String(balanceRes.data.manualSmsPool));
-      }
 
       if (bizList.length > 0 && !selectedBizId) {
         setSelectedBizId(String(bizList[0].id));
@@ -133,42 +119,6 @@ const AdminBilling: React.FC = () => {
     }
     fetchBillingAndBusinesses();
   }, [user?.id, user?.role]);
-
-  const refreshSmsBalance = async () => {
-    try {
-      setSmsBalanceLoading(true);
-      const res = await axiosClient.get('/admin/sms-provider-balance');
-      setSmsBalance(res.data || null);
-      if (res.data?.manualSmsPool !== undefined && res.data?.manualSmsPool !== null) {
-        setManualSmsPool(String(res.data.manualSmsPool));
-      }
-      const awaiting = Boolean(res.data?.awaitingKeys) || res.data?.configured === false;
-      if (res.data?.error && !awaiting) showToast(res.data.error);
-    } catch (err: any) {
-      showToast(err.response?.data?.error || 'רענון יתרת ספק ה-SMS נכשל.');
-    } finally {
-      setSmsBalanceLoading(false);
-    }
-  };
-
-  const saveManualSmsPool = async () => {
-    const pool = Number(manualSmsPool);
-    if (!Number.isFinite(pool) || pool < 0) {
-      showToast('יש להזין מספר הודעות תקין.');
-      return;
-    }
-    try {
-      setSavingSmsPool(true);
-      const res = await axiosClient.put('/admin/sms-manual-pool', { pool: Math.floor(pool) });
-      setManualSmsPool(String(res.data?.manualSmsPool ?? Math.floor(pool)));
-      setSmsBalance((current: any) => ({ ...(current || {}), manualSmsPool: res.data?.manualSmsPool ?? Math.floor(pool) }));
-      showToast(res.data?.message || 'מאגר ה-SMS הידני עודכן.');
-    } catch (err: any) {
-      showToast(err.response?.data?.error || 'שמירת מאגר ה-SMS נכשלה.');
-    } finally {
-      setSavingSmsPool(false);
-    }
-  };
 
   const handleSavePriceList = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -292,30 +242,6 @@ const AdminBilling: React.FC = () => {
       <Navbar />
       <div className="py-8">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-6 min-w-0">
-          {smsProviderAlert && (
-            <div className="rounded-3xl border border-red-200 bg-red-50 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3 min-w-0">
-              <p className="text-sm font-black text-red-800 leading-relaxed flex-1 min-w-0 break-words">התראת מערכת: נגמרה מכסת המסרונים שרכשת אצל ספק ה-SMS החיצוני — יש לטעון יתרה בחשבון הספק להמשך שליחת הודעות</p>
-              <button
-                type="button"
-                disabled={resettingSmsAlert}
-                onClick={async () => {
-                  try {
-                    setResettingSmsAlert(true);
-                    await axiosClient.post('/admin/sms-provider-alert/reset');
-                    setSmsProviderAlert(false);
-                    showToast('התראת ספק ה-SMS אופסה.');
-                  } catch (err: any) {
-                    showToast(err.response?.data?.error || 'איפוס ההתראה נכשל.');
-                  } finally {
-                    setResettingSmsAlert(false);
-                  }
-                }}
-                className="px-4 py-2 bg-red-700 hover:bg-red-800 disabled:bg-red-300 text-white text-[11px] font-black rounded-xl cursor-pointer shrink-0"
-              >
-                {resettingSmsAlert ? 'מאפס...' : 'אפס התראה לאחר טעינת יתרה'}
-              </button>
-            </div>
-          )}
           {/* כותרת עליונה וכפתור חזרה לניהול הראשי */}
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between bg-white p-4 sm:p-6 rounded-3xl shadow-xs border border-gray-100 min-w-0">
             <div className="min-w-0">
@@ -331,16 +257,16 @@ const AdminBilling: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowManual(true)}
-                className="h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl transition-all cursor-pointer"
+                className="h-10 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-black rounded-xl transition-all cursor-pointer"
               >
                 תיעוד תקבול ידני
               </button>
               <button
                 type="button"
                 onClick={fetchBillingAndBusinesses}
-                className="h-10 px-4 bg-gray-900 hover:bg-gray-800 text-white text-xs font-black rounded-xl transition-all cursor-pointer"
+                className="h-10 px-4 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-black rounded-xl transition-all cursor-pointer"
               >
-                🔄 רענן קופה
+                רענן קופה
               </button>
             </div>
           </div>
@@ -371,96 +297,6 @@ const AdminBilling: React.FC = () => {
               <p className="text-[11px] text-gray-500 mt-1">דורשים הסדרה מול בעל העסק</p>
             </div>
           </div>
-          <section className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs">
-            {(() => {
-              const rawError = String(smsBalance?.error || '');
-              const awaitingTwilio = Boolean(smsBalance?.awaitingKeys) || smsBalance?.configured === false || rawError.includes('TWILIO_ACCOUNT_SID');
-              const visibleError = awaitingTwilio ? '' : rawError;
-              return (
-                <>
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h2 className="text-base font-black text-gray-900">יתרת ספק SMS חיצוני</h2>
-                <p className="text-xs text-gray-500 mt-1">יתרה חיה מחשבון Twilio ומספר הודעות יוצאות משוער שנותרו לפלטפורמה.</p>
-                {awaitingTwilio && (
-                  <span className="mt-2 inline-flex px-3 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-100 text-[11px] font-black">
-                    ממתין לחיבור מפתחות Twilio בשרת
-                  </span>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <a
-                  href={TWILIO_BILLING_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="h-10 px-4 inline-flex items-center bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl"
-                >
-                  פתח את Twilio לטעינת יתרה
-                </a>
-                <button
-                  type="button"
-                  onClick={refreshSmsBalance}
-                  disabled={smsBalanceLoading}
-                  className="h-10 px-4 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs font-black rounded-xl cursor-pointer shrink-0"
-                >
-                  {smsBalanceLoading ? 'מרענן...' : 'רענן יתרת ספק SMS'}
-                </button>
-              </div>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
-              <div className="rounded-2xl bg-slate-50 border border-slate-100 p-4">
-                <p className="text-[11px] font-bold text-slate-500">יתרה חיה</p>
-                <p className="text-2xl font-black text-slate-900 mt-1" dir="ltr">
-                  {smsBalance?.balance === null || smsBalance?.balance === undefined
-                    ? '—'
-                    : `${Number(smsBalance.balance).toLocaleString('he-IL', { maximumFractionDigits: 2 })} ${smsBalance.currency || ''}`.trim()}
-                </p>
-              </div>
-              <div className="rounded-2xl bg-emerald-50 border border-emerald-100 p-4">
-                <p className="text-[11px] font-bold text-emerald-700">הודעות SMS משוערות שנותרו</p>
-                <p className="text-2xl font-black text-emerald-800 mt-1">
-                  {smsBalance?.estimatedRemainingSms === null || smsBalance?.estimatedRemainingSms === undefined
-                    ? '—'
-                    : Number(smsBalance.estimatedRemainingSms).toLocaleString('he-IL')}
-                </p>
-              </div>
-            </div>
-            {smsBalance?.estimateBasis && (
-              <p className="text-[11px] font-bold text-slate-500 mt-3">{smsBalance.estimateBasis}</p>
-            )}
-            {visibleError && (
-              <p className="text-xs font-bold text-red-600 mt-3">{visibleError}</p>
-            )}
-            <div className="mt-4 rounded-2xl border border-slate-100 bg-slate-50 p-4">
-              <p className="text-xs font-black text-slate-800">מאגר הודעות SMS של הפלטפורמה</p>
-              <p className="text-[11px] text-slate-500 mt-1">אפשר לעדכן כאן חבילות SMS שנרכשו, גם לפני חיבור מפתחות Twilio.</p>
-              <div className="mt-3 flex flex-col sm:flex-row gap-2 sm:items-end">
-                <label className="block text-[11px] font-black text-slate-600 flex-1">
-                  מספר הודעות במאגר
-                  <input
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={manualSmsPool}
-                    onChange={(event) => setManualSmsPool(event.target.value)}
-                    className="mt-1 w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm font-black text-slate-900 bg-white"
-                  />
-                </label>
-                <button
-                  type="button"
-                  onClick={saveManualSmsPool}
-                  disabled={savingSmsPool}
-                  className="h-10 px-4 bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 text-white text-xs font-black rounded-xl cursor-pointer"
-                >
-                  {savingSmsPool ? 'שומר...' : 'שמירת מאגר'}
-                </button>
-              </div>
-            </div>
-                </>
-              );
-            })()}
-          </section>
-          <InfrastructureQuickLinks />
           <form onSubmit={handleSaveReceiving} className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs space-y-4">
             <div>
               <h2 className="text-base font-black text-gray-900">פרטי קבלת תשלום</h2>
@@ -493,7 +329,7 @@ const AdminBilling: React.FC = () => {
               </label>
             </div>
             <div className="flex justify-end">
-              <button type="submit" disabled={savingReceiving} className="px-5 py-2.5 bg-slate-900 text-white text-xs font-black rounded-xl cursor-pointer">
+              <button type="submit" disabled={savingReceiving} className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white text-xs font-black rounded-xl cursor-pointer">
                 {savingReceiving ? 'שומר...' : 'שמירת פרטי קבלה'}
               </button>
             </div>
@@ -528,13 +364,13 @@ const AdminBilling: React.FC = () => {
               </div>
             </div>
             <div className="flex justify-end">
-              <button type="submit" disabled={savingPrices} className="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-black rounded-xl cursor-pointer">
+              <button type="submit" disabled={savingPrices} className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white text-xs font-black rounded-xl cursor-pointer">
                 {savingPrices ? 'שומר...' : 'שמירת המחירון'}
               </button>
             </div>
           </form>
           {showManual && (
-          <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={() => setShowManual(false)}>
+          <div className="fixed inset-0 z-[70] bg-slate-900/50 flex items-center justify-center p-4" onClick={() => setShowManual(false)}>
           <form
             onSubmit={handleCreatePayment}
             onClick={(e) => e.stopPropagation()}
@@ -671,7 +507,7 @@ const AdminBilling: React.FC = () => {
               <button
                 type="submit"
                 disabled={submitting}
-                className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl shadow-md transition-all cursor-pointer"
+                className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-black rounded-xl shadow-md transition-all cursor-pointer"
               >
                 {submitting ? 'שומר...' : '💾 שמור תקבול / דרישת תשלום'}
               </button>
@@ -695,7 +531,7 @@ const AdminBilling: React.FC = () => {
                     key={tab.id}
                     type="button"
                     onClick={() => setPaymentFilter(tab.id as 'ALL' | 'PAID' | 'AWAITING' | 'FAILED')}
-                    className={`px-3 py-1.5 rounded-lg text-[11px] font-black cursor-pointer ${paymentFilter === tab.id ? 'bg-white text-indigo-700 shadow-xs' : 'text-gray-500'}`}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-black cursor-pointer ${paymentFilter === tab.id ? 'bg-white text-blue-700 shadow-xs' : 'text-gray-500'}`}
                   >
                     {tab.label}
                   </button>
@@ -780,12 +616,12 @@ const AdminBilling: React.FC = () => {
                             </span>
                           )}
                           {p.proofUrl && (
-                            <a href={p.proofUrl} target="_blank" rel="noopener noreferrer" className="block text-[10px] text-indigo-700 font-black mt-1">
+                            <a href={p.proofUrl} target="_blank" rel="noopener noreferrer" className="block text-[10px] text-blue-700 font-black mt-1">
                               {p.paymentMethod === 'CHECK' ? 'צילום צ׳ק' : 'צילום אישור'}
                             </a>
                           )}
                         </td>
-                        <td className="py-3.5 px-4 font-black text-indigo-600 text-sm">
+                        <td className="py-3.5 px-4 font-black text-blue-600 text-sm">
                           ₪{p.amount.toLocaleString()}
                         </td>
                         <td className="py-3.5 px-4">

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { showToast } from '../common/GlobalAlertModal';
+import SmsProviderCards from './SmsProviderCards';
 
 export const TWILIO_BILLING_URL = 'https://console.twilio.com/us1/billing';
 
@@ -160,6 +161,8 @@ const InfrastructureQuickLinks: React.FC = () => {
   };
 
   return (
+    <div className="space-y-5">
+    <SmsProviderCards />
     <section id="infrastructure-links" className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs space-y-5 scroll-mt-6">
       <div>
         <span className="inline-flex px-3 py-1 bg-slate-100 text-slate-700 text-[11px] font-black rounded-full">
@@ -268,6 +271,7 @@ const InfrastructureQuickLinks: React.FC = () => {
         </form>
       </div>
     </section>
+    </div>
   );
 };
 

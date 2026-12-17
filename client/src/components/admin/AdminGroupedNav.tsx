@@ -181,11 +181,11 @@ const AdminGroupedNav: React.FC<{ supportUnread?: number }> = ({ supportUnread =
                                         return current === group.id ? null : group.id;
                                     });
                                 }}
-                                className={`inline-flex items-center gap-1.5 whitespace-nowrap px-3.5 py-2 rounded-lg text-sm font-bold transition-colors duration-150 cursor-pointer ${isCurrent
-                                    ? 'bg-blue-600 text-white shadow-sm'
+                                className={`inline-flex items-center gap-1.5 whitespace-nowrap px-3.5 py-2 rounded-lg text-sm transition-colors duration-150 cursor-pointer ${isCurrent
+                                    ? 'bg-blue-600 text-white shadow-sm font-semibold'
                                     : isOpen
-                                        ? 'bg-slate-100 text-slate-900'
-                                        : 'text-slate-700 hover:bg-slate-100'
+                                        ? 'bg-white/85 text-blue-700 shadow-xs font-medium'
+                                        : 'text-slate-700 font-medium hover:bg-white/85 hover:text-blue-700 hover:shadow-xs'
                                     }`}
                             >
                                 <span>{group.label}</span>
@@ -197,7 +197,7 @@ const AdminGroupedNav: React.FC<{ supportUnread?: number }> = ({ supportUnread =
                                 <Chevron open={isOpen} />
                             </button>
                             {isOpen && (
-                                <div className="absolute top-full mt-1.5 right-0 z-50 before:absolute before:-top-1.5 before:inset-x-0 before:h-1.5 before:content-['']">
+                                <div className="absolute top-full mt-1.5 right-0 z-[60] before:absolute before:-top-1.5 before:inset-x-0 before:h-1.5 before:content-['']">
                                     <div
                                         role="menu"
                                         aria-label={group.label}

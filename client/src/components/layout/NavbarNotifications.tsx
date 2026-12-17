@@ -130,7 +130,7 @@ const NavbarNotifications: React.FC = () => {
             {isNotifOpen && (
                 <div
                     dir="rtl"
-                    className={`absolute left-0 mt-2 bg-white z-50 overflow-hidden text-right ${user.role === 'BUSINESS_OWNER'
+                    className={`absolute left-0 mt-2 bg-white z-[60] overflow-hidden text-right ${user.role === 'BUSINESS_OWNER'
                         ? 'w-80 sm:w-96 rounded-3xl shadow-2xl border border-slate-200'
                         : 'w-72 sm:w-80 rounded-2xl shadow-2xl border border-gray-100'
                         }`}
