@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
@@ -49,7 +49,203 @@ const formatIls = (value: number, digits = 0) => {
     return `\u2066${numeric < 0 ? '-' : ''}₪${amount}\u2069`;
 };
 
-type AdminTab = 'BUSINESSES' | 'FINANCIAL' | 'TRAFFIC' | 'SUPPORT' | 'HISTORY' | 'USERS';
+type AdminTab = 'BUSINESSES' | 'FINANCIAL' | 'TRAFFIC' | 'SUPPORT' | 'HISTORY' | 'USERS' | 'LINKS';
+type AdminNavGroupId = 'business' | 'finance' | 'analytics' | 'support';
+
+type AdminNavItem =
+    | { kind: 'tab'; tab: AdminTab; label: string }
+    | { kind: 'link'; href: string; label: string };
+
+const ADMIN_NAV_GROUPS: { id: AdminNavGroupId; label: string; items: AdminNavItem[] }[] = [
+    {
+        id: 'business',
+        label: 'עסקים ומנויים',
+        items: [
+            { kind: 'tab', tab: 'BUSINESSES', label: 'ניהול עסקים ומנויים' },
+            { kind: 'tab', tab: 'USERS', label: 'ניהול משתמשים ולקוחות' },
+        ],
+    },
+    {
+        id: 'finance',
+        label: 'כספים וגבייה',
+        items: [
+            { kind: 'tab', tab: 'FINANCIAL', label: 'דו״ח הכנסות ורווחיות' },
+            { kind: 'link', href: '/admin/billing', label: 'גבייה ותשלומים' },
+        ],
+    },
+    {
+        id: 'analytics',
+        label: 'אנליטיקה ומעקב',
+        items: [
+            { kind: 'tab', tab: 'TRAFFIC', label: 'תנועת מבקרים' },
+            { kind: 'tab', tab: 'HISTORY', label: 'היסטוריית פעילות מערכת' },
+        ],
+    },
+    {
+        id: 'support',
+        label: 'תמיכה ותשתיות',
+        items: [
+            { kind: 'tab', tab: 'SUPPORT', label: 'מרכז פניות ותמיכה' },
+            { kind: 'tab', tab: 'LINKS', label: 'קישורים מהירים לתשתיות' },
+        ],
+    },
+];
+
+const NAV_ACTIVE = 'bg-blue-600 text-white border-blue-600 shadow-sm';
+const NAV_IDLE = 'bg-white text-slate-700 border-slate-200 hover:bg-slate-200/70';
+const SECONDARY_ACTION = 'inline-flex items-center justify-center gap-1.5 min-h-9 px-3.5 py-2 rounded-xl text-xs font-black bg-white text-slate-700 border border-slate-200 hover:bg-slate-100 transition-all duration-200 cursor-pointer';
+
+const adminNavGroupForTab = (tab: AdminTab): AdminNavGroupId => {
+    if (tab === 'USERS' || tab === 'BUSINESSES') return 'business';
+    if (tab === 'FINANCIAL') return 'finance';
+    if (tab === 'TRAFFIC' || tab === 'HISTORY') return 'analytics';
+    return 'support';
+};
+
+const AdminGlyph: React.FC<{ name: 'mail' | 'message' | 'chat' | 'send' | 'sparkles' | 'chevron'; className?: string }> = ({ name, className = 'w-4 h-4' }) => {
+    const common = {
+        viewBox: '0 0 24 24',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 2,
+        strokeLinecap: 'round' as const,
+        strokeLinejoin: 'round' as const,
+        className,
+        'aria-hidden': true,
+    };
+    if (name === 'mail') {
+        return (
+            <svg {...common}>
+                <rect width="20" height="16" x="2" y="4" rx="2" />
+                <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+            </svg>
+        );
+    }
+    if (name === 'message') {
+        return (
+            <svg {...common}>
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+        );
+    }
+    if (name === 'chat') {
+        return (
+            <svg {...common}>
+                <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
+            </svg>
+        );
+    }
+    if (name === 'send') {
+        return (
+            <svg {...common}>
+                <path d="m22 2-7 20-4-9-9-4Z" />
+                <path d="M22 2 11 13" />
+            </svg>
+        );
+    }
+    if (name === 'chevron') {
+        return (
+            <svg {...common}>
+                <path d="m6 9 6 6 6-6" />
+            </svg>
+        );
+    }
+    return (
+        <svg {...common}>
+            <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
+            <path d="M20 3v4" />
+            <path d="M22 5h-4" />
+            <path d="M4 17v2" />
+            <path d="M5 18H3" />
+        </svg>
+    );
+};
+
+const AdminGroupedNav: React.FC<{
+    activeTab: AdminTab;
+    openGroup: AdminNavGroupId | null;
+    supportUnread: number;
+    onToggleGroup: (id: AdminNavGroupId) => void;
+    onSelectTab: (tab: AdminTab) => void;
+    onNavigate: (href: string) => void;
+}> = ({ activeTab, openGroup, supportUnread, onToggleGroup, onSelectTab, onNavigate }) => {
+    const currentGroup = adminNavGroupForTab(activeTab);
+    const opened = ADMIN_NAV_GROUPS.find((group) => group.id === openGroup) || null;
+    return (
+        <div className="space-y-2 min-w-0">
+            <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="נושאי לוח הבקרה">
+                {ADMIN_NAV_GROUPS.map((group) => {
+                    const isCurrent = group.id === currentGroup;
+                    const isOpen = group.id === openGroup;
+                    const activeItem = group.items.find((item) => item.kind === 'tab' && item.tab === activeTab);
+                    return (
+                        <button
+                            key={group.id}
+                            type="button"
+                            aria-expanded={isOpen}
+                            onClick={() => onToggleGroup(group.id)}
+                            className={`inline-flex items-center gap-2 min-h-9 px-3.5 py-2 rounded-xl text-xs font-black transition-all duration-200 cursor-pointer border ${isCurrent
+                                ? NAV_ACTIVE
+                                : isOpen
+                                    ? 'bg-slate-100 text-slate-800 border-slate-300'
+                                    : NAV_IDLE
+                                }`}
+                        >
+                            <span className="inline-flex flex-col items-start leading-tight text-right">
+                                <span>{group.label}</span>
+                                {isCurrent && activeItem && activeItem.kind === 'tab' && (
+                                    <span className="text-[10px] font-bold opacity-80">{activeItem.label}</span>
+                                )}
+                            </span>
+                            {group.id === 'support' && supportUnread > 0 && (
+                                <span className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-black flex items-center justify-center ${isCurrent ? 'bg-white text-blue-700' : 'bg-red-500 text-white'}`}>
+                                    {supportUnread > 99 ? '99+' : supportUnread}
+                                </span>
+                            )}
+                            <AdminGlyph name="chevron" className={`w-3.5 h-3.5 shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+                        </button>
+                    );
+                })}
+            </div>
+            {opened && (
+                <div className="bg-slate-100 p-1.5 rounded-xl flex flex-wrap items-center gap-1.5" role="tablist" aria-label={opened.label}>
+                    {opened.items.map((item) => {
+                        if (item.kind === 'link') {
+                            return (
+                                <button
+                                    key={item.href}
+                                    type="button"
+                                    onClick={() => onNavigate(item.href)}
+                                    className={`min-h-9 px-3.5 py-2 rounded-xl text-xs font-black border transition-all duration-200 cursor-pointer ${NAV_IDLE}`}
+                                >
+                                    {item.label}
+                                </button>
+                            );
+                        }
+                        const active = activeTab === item.tab;
+                        return (
+                            <button
+                                key={item.tab}
+                                type="button"
+                                role="tab"
+                                aria-selected={active}
+                                onClick={() => onSelectTab(item.tab)}
+                                className={`min-h-9 px-3.5 py-2 rounded-xl text-xs font-black border transition-all duration-200 cursor-pointer inline-flex items-center gap-1.5 ${active ? NAV_ACTIVE : NAV_IDLE}`}
+                            >
+                                {item.label}
+                                {item.tab === 'SUPPORT' && supportUnread > 0 && (
+                                    <span className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-black flex items-center justify-center ${active ? 'bg-white text-blue-700' : 'bg-red-500 text-white'}`}>
+                                        {supportUnread > 99 ? '99+' : supportUnread}
+                                    </span>
+                                )}
+                            </button>
+                        );
+                    })}
+                </div>
+            )}
+        </div>
+    );
+};
 
 const ADMIN_TAB_COPY: Record<AdminTab, { title: string; subtitle: string }> = {
     BUSINESSES: {
@@ -76,6 +272,10 @@ const ADMIN_TAB_COPY: Record<AdminTab, { title: string; subtitle: string }> = {
         title: 'ניהול משתמשים ולקוחות',
         subtitle: 'חיפוש משתמשים, חסימה מיידית והסרה מלאה של חשבון.',
     },
+    LINKS: {
+        title: 'קישורים מהירים לתשתיות',
+        subtitle: 'כניסה בלחיצה אחת למסופי הניהול החיצוניים, ושמירת קישורים מותאמים בדפדפן.',
+    },
 };
 
 const adminTabFromQuery = (tabQuery: string): AdminTab => {
@@ -84,6 +284,7 @@ const adminTabFromQuery = (tabQuery: string): AdminTab => {
     if (tabQuery === 'support') return 'SUPPORT';
     if (tabQuery === 'history') return 'HISTORY';
     if (tabQuery === 'users') return 'USERS';
+    if (tabQuery === 'links' || tabQuery === 'infrastructure') return 'LINKS';
     return 'BUSINESSES';
 };
 
@@ -93,6 +294,7 @@ const adminTabToQuery = (tab: AdminTab): string => {
     if (tab === 'SUPPORT') return 'support';
     if (tab === 'HISTORY') return 'history';
     if (tab === 'USERS') return 'users';
+    if (tab === 'LINKS') return 'links';
     return 'businesses';
 };
 
@@ -162,8 +364,10 @@ const AdminDashboard: React.FC = () => {
     const [searchParams, setSearchParams] = useSearchParams();
     const tabQuery = (searchParams.get('tab') || '').toLowerCase();
     const activeTab = adminTabFromQuery(tabQuery);
+    const [openNavGroup, setOpenNavGroup] = useState<AdminNavGroupId | null>(() => adminNavGroupForTab(adminTabFromQuery((searchParams.get('tab') || '').toLowerCase())));
     const setActiveTab = (tab: AdminTab) => {
         const next = adminTabToQuery(tab);
+        setOpenNavGroup(adminNavGroupForTab(tab));
         setSearchParams(next === 'businesses' ? {} : { tab: next }, { replace: true });
     };
     const [stats, setStats] = useState<any>(null);
@@ -204,6 +408,7 @@ const AdminDashboard: React.FC = () => {
     const [smsProviderAlert, setSmsProviderAlert] = useState(false);
     const [resettingSmsAlert, setResettingSmsAlert] = useState(false);
     const [approvingSms, setApprovingSms] = useState(false);
+    const [detailPendingSms, setDetailPendingSms] = useState<number | null>(null);
     const [replyDraft, setReplyDraft] = useState<string>('');
     const [replySending, setReplySending] = useState<boolean>(false);
     const [aiDrafting, setAiDrafting] = useState<boolean>(false);
@@ -273,6 +478,13 @@ const AdminDashboard: React.FC = () => {
         fetchAllAdminData();
         axiosClient.get('/admin/sms-provider-alert').then((res) => setSmsProviderAlert(Boolean(res.data?.exhausted))).catch(() => undefined);
     }, [user?.id, user?.role]);
+
+    const navTabRef = useRef(activeTab);
+    useEffect(() => {
+        if (navTabRef.current === activeTab) return;
+        navTabRef.current = activeTab;
+        setOpenNavGroup(adminNavGroupForTab(activeTab));
+    }, [activeTab]);
 
     useEffect(() => {
         if (user?.role !== 'SUPER_ADMIN' || activeTab !== 'HISTORY') return;
@@ -354,6 +566,7 @@ const AdminDashboard: React.FC = () => {
 
     const openBusinessDetails = (biz: any) => {
         setSelectedSubBiz(biz);
+        setDetailPendingSms(null);
         setDetailDraft({
             name: biz.name || '',
             category: biz.category || 'HAIR_SALON',
@@ -363,6 +576,9 @@ const AdminDashboard: React.FC = () => {
         axiosClient.get(`/admin/businesses/${biz.id}/packages`)
             .then((res) => setBizPackages(res.data.packages || []))
             .catch(() => setBizPackages([]));
+        axiosClient.get(`/admin/support/businesses/${biz.id}`)
+            .then((res) => setDetailPendingSms(pendingSmsAmount(res.data?.conversation?.messages)))
+            .catch(() => setDetailPendingSms(null));
     };
 
     const saveBusinessDetails = async () => {
@@ -591,12 +807,15 @@ const AdminDashboard: React.FC = () => {
         }
     };
 
-    const approveSmsQuota = async (amount: number) => {
-        if (!selectedBusinessId || approvingSms) return;
+    const approveSmsQuota = async (amount: number, businessId?: number | null) => {
+        const targetId = businessId ?? selectedBusinessId;
+        if (!targetId || approvingSms) return;
         try {
             setApprovingSms(true);
-            const res = await axiosClient.post(`/admin/support/businesses/${selectedBusinessId}/approve-sms-quota`, { amount });
-            if (res.data?.conversation) setActiveConversation(res.data.conversation);
+            const res = await axiosClient.post(`/admin/support/businesses/${targetId}/approve-sms-quota`, { amount });
+            const nextConversation = res.data?.conversation || null;
+            if (nextConversation && targetId === selectedBusinessId) setActiveConversation(nextConversation);
+            setDetailPendingSms((prev) => (selectedSubBiz?.id === targetId ? pendingSmsAmount(nextConversation?.messages) : prev));
             if (res.data?.business?.id) {
                 const updated = res.data.business;
                 setBusinesses((prev) => prev.map((biz) => biz.id === updated.id ? { ...biz, smsQuota: updated.smsQuota, paidMonthlySmsQuota: updated.paidMonthlySmsQuota, smsUsedThisMonth: updated.smsUsedThisMonth ?? biz.smsUsedThisMonth } : biz));
@@ -774,119 +993,54 @@ const AdminDashboard: React.FC = () => {
                             </button>
                         </div>
                     )}
-                    <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 bg-white p-4 sm:p-6 rounded-3xl shadow-xs border border-gray-100 min-w-0">
-                        <div className="min-w-0">
-                            <span className="px-3 py-1 bg-indigo-50 text-indigo-700 text-xs font-black rounded-full">
-                                👑 מרכז שליטה ראשי (Super Admin)
-                            </span>
-                            <h1 className="text-xl sm:text-2xl font-black text-gray-900 mt-2 break-words">
-                                {ADMIN_TAB_COPY[activeTab].title}
-                            </h1>
-                            <p className="text-xs text-gray-500 mt-1 break-words">
-                                {ADMIN_TAB_COPY[activeTab].subtitle}
-                            </p>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto min-w-0">
-                            <div className="bg-gray-100 p-1 rounded-2xl flex flex-wrap items-center gap-1 max-w-full">
+                    <div className="flex flex-col gap-4 bg-white p-4 sm:p-6 rounded-3xl shadow-xs border border-gray-100 min-w-0">
+                        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 min-w-0">
+                            <div className="min-w-0">
+                                <span className="px-3 py-1 bg-indigo-50 text-indigo-700 text-xs font-black rounded-full">
+                                    👑 מרכז שליטה ראשי (Super Admin)
+                                </span>
+                                <h1 className="text-xl sm:text-2xl font-black text-gray-900 mt-2 break-words">
+                                    {ADMIN_TAB_COPY[activeTab].title}
+                                </h1>
+                                <p className="text-xs text-gray-500 mt-1 break-words">
+                                    {ADMIN_TAB_COPY[activeTab].subtitle}
+                                </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 shrink-0 self-start">
                                 <button
                                     type="button"
-                                    onClick={() => setActiveTab('BUSINESSES')}
-                                    className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${activeTab === 'BUSINESSES'
-                                        ? 'bg-white text-gray-900 shadow-xs'
-                                        : 'text-gray-500 hover:text-gray-800'
-                                        }`}
+                                    onClick={() => setActiveTab('LINKS')}
+                                    className={SECONDARY_ACTION}
                                 >
-                                    ניהול עסקים ומנויים
+                                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                                    </svg>
+                                    קישורים מהירים
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => setActiveTab('SUPPORT')}
-                                    className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer inline-flex items-center gap-1.5 ${activeTab === 'SUPPORT'
-                                        ? 'bg-amber-500 text-white shadow-xs'
-                                        : 'text-gray-500 hover:text-gray-800'
-                                        }`}
+                                    onClick={fetchAllAdminData}
+                                    className={SECONDARY_ACTION}
                                 >
-                                    מרכז פניות ותמיכה
-                                    {supportUnread > 0 && (
-                                        <span className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-black flex items-center justify-center ${activeTab === 'SUPPORT' ? 'bg-white text-amber-700' : 'bg-red-500 text-white'}`}>
-                                            {supportUnread > 99 ? '99+' : supportUnread}
-                                        </span>
-                                    )}
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setActiveTab('FINANCIAL')}
-                                    className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${activeTab === 'FINANCIAL'
-                                        ? 'bg-indigo-600 text-white shadow-xs'
-                                        : 'text-gray-500 hover:text-gray-800'
-                                        }`}
-                                >
-                                    דו״ח הכנסות ורווחיות
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setActiveTab('TRAFFIC')}
-                                    className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${activeTab === 'TRAFFIC'
-                                        ? 'bg-sky-600 text-white shadow-xs'
-                                        : 'text-gray-500 hover:text-gray-800'
-                                        }`}
-                                >
-                                    תנועת מבקרים
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setActiveTab('HISTORY')}
-                                    className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${activeTab === 'HISTORY'
-                                        ? 'bg-slate-900 text-white shadow-xs'
-                                        : 'text-gray-500 hover:text-gray-800'
-                                        }`}
-                                >
-                                    היסטוריית פעילות מערכת
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setActiveTab('USERS')}
-                                    className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${activeTab === 'USERS'
-                                        ? 'bg-rose-600 text-white shadow-xs'
-                                        : 'text-gray-500 hover:text-gray-800'
-                                        }`}
-                                >
-                                    ניהול משתמשים ולקוחות
+                                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M21 12a9 9 0 1 1-2.64-6.36" />
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M21 3v6h-6" />
+                                    </svg>
+                                    רענון נתונים
                                 </button>
                             </div>
-                            <button
-                                type="button"
-                                onClick={() => navigate('/admin/billing')}
-                                className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl transition-all cursor-pointer"
-                            >
-                                💳 גבייה ותשלומים
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    const node = document.getElementById('infrastructure-links');
-                                    if (node) {
-                                        node.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                                        return;
-                                    }
-                                    navigate('/admin/billing#infrastructure-links');
-                                }}
-                                className="px-4 py-2.5 bg-slate-800 hover:bg-slate-900 text-white text-xs font-black rounded-xl transition-all cursor-pointer"
-                            >
-                                קישורים מהירים לתשתיות
-                            </button>
-
-                            <button
-                                type="button"
-                                onClick={fetchAllAdminData}
-                                className="px-4 py-2.5 bg-gray-900 hover:bg-gray-800 text-white text-xs font-black rounded-xl transition-all cursor-pointer"
-                            >
-                                🔄 רענן נתונים
-                            </button>
                         </div>
+                        <AdminGroupedNav
+                            activeTab={activeTab}
+                            openGroup={openNavGroup}
+                            supportUnread={supportUnread}
+                            onToggleGroup={(id) => setOpenNavGroup((current) => current === id ? null : id)}
+                            onSelectTab={setActiveTab}
+                            onNavigate={(href) => navigate(href)}
+                        />
                     </div>
-                    <InfrastructureQuickLinks />
+                    {activeTab === 'LINKS' && <InfrastructureQuickLinks />}
                     {activeTab === 'BUSINESSES' && (
                     <>
                     <div className={`p-4 sm:px-6 rounded-2xl border shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-w-0 ${maintenanceMode ? 'bg-red-50 border-red-200' : 'bg-white border-gray-100'}`}>
@@ -964,6 +1118,7 @@ const AdminDashboard: React.FC = () => {
                         const ownerPhone = toInternationalPhone(selectedBusiness?.owner?.phone);
                         const ownerEmail = selectedBusiness?.owner?.email || '';
                         const outbound = replyDraft.trim() || `שלום ${selectedBusiness?.owner?.name || ''}, בנוגע לפנייה של "${selectedBusiness?.name || ''}".`;
+                        const pendingQuota = pendingSmsAmount(activeConversation?.messages);
                         const filters: { id: 'ALL' | 'UNREAD' | 'IN_PROGRESS' | 'RESOLVED' | 'ARCHIVE'; label: string }[] = [
                             { id: 'ALL', label: 'הכל' },
                             { id: 'UNREAD', label: 'לא נקראו' },
@@ -973,7 +1128,7 @@ const AdminDashboard: React.FC = () => {
                         ];
                         return (
                             <div className="space-y-4 min-w-0">
-                                <div className="flex h-[72vh] min-h-[520px] bg-[#efe7df] rounded-3xl overflow-hidden border border-gray-200" dir="rtl">
+                                <div className="flex h-[72vh] min-h-[520px] bg-slate-100 rounded-3xl overflow-hidden border border-gray-200" dir="rtl">
                                     <aside className={`${selectedBusinessId || selectedLegacyId ? 'hidden lg:flex' : 'flex'} w-full lg:w-80 shrink-0 flex-col bg-white border-l border-gray-200 min-h-0`}>
                                         <div className="p-3 border-b border-gray-100 space-y-2 sticky top-0 bg-white z-10">
                                             <div className="flex items-center justify-between gap-2">
@@ -985,7 +1140,7 @@ const AdminDashboard: React.FC = () => {
                                                 value={supportQuery}
                                                 onChange={(e) => setSupportQuery(e.target.value)}
                                                 placeholder="חיפוש לפי עסק, בעלים, טלפון או אימייל"
-                                                className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold text-gray-800 focus:outline-none focus:border-emerald-600"
+                                                className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold text-gray-800 focus:outline-none focus:border-indigo-500"
                                             />
                                             <div className="flex flex-wrap gap-1">
                                                 {filters.map((filter) => (
@@ -993,7 +1148,7 @@ const AdminDashboard: React.FC = () => {
                                                         key={filter.id}
                                                         type="button"
                                                         onClick={() => setSupportFilter(filter.id)}
-                                                        className={`px-2.5 py-1 rounded-full text-[10px] font-black cursor-pointer ${supportFilter === filter.id ? 'bg-emerald-700 text-white' : 'bg-gray-100 text-gray-600'}`}
+                                                        className={`min-h-8 px-2.5 py-1 rounded-xl text-[10px] font-black border transition-all duration-200 cursor-pointer ${supportFilter === filter.id ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-200/70'}`}
                                                     >
                                                         {filter.label}
                                                     </button>
@@ -1008,7 +1163,7 @@ const AdminDashboard: React.FC = () => {
                                                 key={conversation.businessId}
                                                 type="button"
                                                 onClick={() => openSupportConversation(conversation.businessId)}
-                                                className={`w-full text-right px-4 py-3 border-b border-gray-50 cursor-pointer ${selectedBusinessId === conversation.businessId ? 'bg-emerald-50' : 'hover:bg-gray-50'}`}
+                                                className={`w-full text-right px-4 py-3 border-b border-gray-50 cursor-pointer transition-colors duration-200 ${selectedBusinessId === conversation.businessId ? 'bg-blue-50' : 'hover:bg-slate-100'}`}
                                             >
                                                 <div className="flex items-center justify-between gap-2">
                                                     <p className="text-xs font-black text-gray-900 truncate">{conversation.business?.name}</p>
@@ -1043,7 +1198,7 @@ const AdminDashboard: React.FC = () => {
                                         </div>
                                     </aside>
 
-                                    <section className={`${selectedBusinessId || selectedLegacyId ? 'flex' : 'hidden lg:flex'} flex-1 min-w-0 flex-col bg-[#efe7df]`}>
+                                    <section className={`${selectedBusinessId || selectedLegacyId ? 'flex' : 'hidden lg:flex'} flex-1 min-w-0 flex-col bg-slate-50`}>
                                         {selectedLegacy && !activeConversation ? (
                                             <div className="flex flex-col h-full">
                                                 <div className="px-4 py-3 bg-amber-700 text-white flex items-start justify-between gap-3">
@@ -1065,17 +1220,18 @@ const AdminDashboard: React.FC = () => {
                                             <p className="m-auto text-sm font-bold text-gray-500">בחרו שיחה כדי להשיב.</p>
                                         ) : (
                                             <>
-                                                <div className="px-4 py-3 bg-emerald-700 text-white flex flex-wrap items-start justify-between gap-3 min-w-0">
+                                                <div className="px-4 py-3 bg-white border-b border-gray-200 flex flex-wrap items-start justify-between gap-3 min-w-0">
                                                     <div className="min-w-0">
                                                         <button
                                                             type="button"
                                                             onClick={() => { setSelectedBusinessId(null); setActiveConversation(null); }}
-                                                            className="lg:hidden text-[11px] font-black text-emerald-50 mb-1 cursor-pointer"
+                                                            className="lg:hidden text-[11px] font-black text-indigo-700 mb-1 cursor-pointer"
                                                         >
                                                             חזרה לשיחות
                                                         </button>
-                                                        <p className="text-base font-black break-words">{selectedBusiness?.name}</p>
-                                                        <p className="text-[11px] text-emerald-50 break-words">
+                                                        <p className="text-[10px] font-black text-slate-500">פרטי העסק</p>
+                                                        <p className="text-base font-black text-gray-900 break-words">{selectedBusiness?.name}</p>
+                                                        <p className="text-[11px] text-gray-500 break-words">
                                                             {selectedBusiness?.owner?.name} • {selectedBusiness?.owner?.phone || 'ללא טלפון'} • {ownerEmail || 'ללא אימייל'}
                                                         </p>
                                                     </div>
@@ -1083,14 +1239,14 @@ const AdminDashboard: React.FC = () => {
                                                     <button
                                                         type="button"
                                                         onClick={() => selectedBusinessId && deleteSupportThread(selectedBusinessId)}
-                                                        className="px-3 py-2 rounded-xl bg-white text-red-700 text-[11px] font-black cursor-pointer"
+                                                        className="px-3 py-2 rounded-xl bg-red-50 text-red-700 border border-red-100 text-[11px] font-black cursor-pointer"
                                                     >
                                                         מחיקת שיחה
                                                     </button>
                                                     <select
                                                         value={activeConversation.status || 'OPEN'}
                                                         onChange={(e) => selectedBusinessId && updateConversationStatus(selectedBusinessId, e.target.value)}
-                                                        className="px-3 py-2 border border-emerald-500 rounded-xl text-xs font-black bg-white text-gray-900 max-w-full"
+                                                        className="px-3 py-2 border border-gray-200 rounded-xl text-xs font-black bg-white text-gray-900 max-w-full"
                                                     >
                                                         <option value="OPEN">פתוחה</option>
                                                         <option value="IN_PROGRESS">בטיפול</option>
@@ -1099,64 +1255,107 @@ const AdminDashboard: React.FC = () => {
                                                     </div>
                                                 </div>
 
-                                                <div className="flex flex-wrap gap-2 px-4 py-2 bg-white border-b border-gray-100">
-                                                    {ownerPhone && (
-                                                        <a
-                                                            href={`https://wa.me/${ownerPhone}?text=${encodeURIComponent(outbound)}`}
-                                                            target="_blank"
-                                                            rel="noopener noreferrer"
-                                                            className="px-3 py-2 rounded-xl bg-emerald-600 text-white text-[11px] font-black"
+                                                {pendingQuota ? (
+                                                    <div className="px-4 py-3 bg-blue-50 border-b border-blue-100 flex flex-col sm:flex-row sm:items-center gap-3">
+                                                        <div className="min-w-0 flex-1">
+                                                            <p className="text-[11px] font-black text-blue-900">ניהול מנוי — בקשת מכסת SMS</p>
+                                                            <p className="text-[11px] text-blue-800 mt-0.5">בעל העסק ביקש להוסיף {pendingQuota} הודעות למכסת המנוי.</p>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            disabled={approvingSms}
+                                                            onClick={() => approveSmsQuota(pendingQuota)}
+                                                            className="px-4 py-2.5 bg-blue-700 hover:bg-blue-800 disabled:bg-gray-300 text-white text-xs font-black rounded-xl cursor-pointer shrink-0"
                                                         >
-                                                            וואטסאפ
-                                                        </a>
-                                                    )}
-                                                    <button
-                                                        type="button"
-                                                        onClick={async () => {
-                                                            if (!ownerPhone) {
-                                                                showToast('לבעל העסק אין מספר טלפון.');
-                                                                return;
-                                                            }
-                                                            const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-                                                            if (!mobile) {
-                                                                try {
-                                                                    await navigator.clipboard.writeText(`${ownerPhone}\n${outbound}`);
-                                                                    showToast('המספר וההודעה הועתקו ללוח. אפשר להדביק אותם במסרון.');
-                                                                } catch {
-                                                                    showToast(`מספר הטלפון: ${ownerPhone}`);
+                                                            {approvingSms ? 'מוסיף מכסה...' : 'אשר והוסף מכסת SMS לעסק'}
+                                                        </button>
+                                                    </div>
+                                                ) : null}
+
+                                                <div className="flex flex-col gap-2 px-4 py-3 bg-slate-50 border-b border-gray-200">
+                                                    <p className="text-[10px] font-black text-slate-500">ערוצי תקשורת</p>
+                                                    <div className="flex flex-wrap gap-2">
+                                                        {ownerPhone ? (
+                                                            <a
+                                                                href={`https://wa.me/${ownerPhone}?text=${encodeURIComponent(outbound)}`}
+                                                                target="_blank"
+                                                                rel="noopener noreferrer"
+                                                                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-sm"
+                                                            >
+                                                                <AdminGlyph name="chat" className="w-4 h-4" />
+                                                                וואטסאפ
+                                                            </a>
+                                                        ) : (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => showToast('לבעל העסק אין מספר טלפון.')}
+                                                                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-200 text-slate-500 text-xs font-black cursor-pointer"
+                                                            >
+                                                                <AdminGlyph name="chat" className="w-4 h-4" />
+                                                                וואטסאפ
+                                                            </button>
+                                                        )}
+                                                        <button
+                                                            type="button"
+                                                            onClick={async () => {
+                                                                if (!ownerPhone) {
+                                                                    showToast('לבעל העסק אין מספר טלפון.');
+                                                                    return;
                                                                 }
-                                                                return;
-                                                            }
-                                                            try { await navigator.clipboard.writeText(outbound); } catch { /* המסרון ייפתח גם בלי העתקה */ }
-                                                            window.location.href = `sms:+${ownerPhone}?body=${encodeURIComponent(outbound)}`;
-                                                        }}
-                                                        className="px-3 py-2 rounded-xl bg-slate-900 text-white text-[11px] font-black cursor-pointer"
-                                                    >
-                                                        מסרון (SMS)
-                                                    </button>
-                                                    {ownerEmail && (
-                                                        <a
-                                                            href={`mailto:${ownerEmail}?subject=${encodeURIComponent(`תשובה לפנייה - ${selectedBusiness?.name || ''}`)}&body=${encodeURIComponent(outbound)}`}
-                                                            className="px-3 py-2 rounded-xl bg-sky-600 text-white text-[11px] font-black"
+                                                                const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+                                                                if (!mobile) {
+                                                                    try {
+                                                                        await navigator.clipboard.writeText(`${ownerPhone}\n${outbound}`);
+                                                                        showToast('המספר וההודעה הועתקו ללוח. אפשר להדביק אותם במסרון.');
+                                                                    } catch {
+                                                                        showToast(`מספר הטלפון: ${ownerPhone}`);
+                                                                    }
+                                                                    return;
+                                                                }
+                                                                try { await navigator.clipboard.writeText(outbound); } catch { /* המסרון ייפתח גם בלי העתקה */ }
+                                                                window.location.href = `sms:+${ownerPhone}?body=${encodeURIComponent(outbound)}`;
+                                                            }}
+                                                            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black shadow-sm cursor-pointer ${ownerPhone ? 'bg-white text-slate-900 border border-slate-300 hover:bg-slate-100' : 'bg-slate-200 text-slate-500 border border-transparent'}`}
                                                         >
-                                                            אימייל
-                                                        </a>
-                                                    )}
+                                                            <AdminGlyph name="message" className="w-4 h-4" />
+                                                            מסרון (SMS)
+                                                        </button>
+                                                        {ownerEmail ? (
+                                                            <a
+                                                                href={`mailto:${ownerEmail}?subject=${encodeURIComponent(`תשובה לפנייה - ${selectedBusiness?.name || ''}`)}&body=${encodeURIComponent(outbound)}`}
+                                                                className="inline-flex items-center gap-2 min-h-9 px-4 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-black transition-all duration-200"
+                                                            >
+                                                                <AdminGlyph name="mail" className="w-4 h-4" />
+                                                                אימייל
+                                                            </a>
+                                                        ) : (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => showToast('לבעל העסק אין כתובת אימייל.')}
+                                                                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-200 text-slate-500 text-xs font-black cursor-pointer"
+                                                            >
+                                                                <AdminGlyph name="mail" className="w-4 h-4" />
+                                                                אימייל
+                                                            </button>
+                                                        )}
+                                                    </div>
                                                 </div>
 
-                                                <div className="flex-1 overflow-y-auto min-h-0 px-3 py-3 space-y-2">
+                                                <div className="flex-1 overflow-y-auto min-h-0 px-3 py-4 space-y-2 bg-slate-50">
                                                     {(activeConversation.messages || []).map((item: any, index: number) => {
                                                         const day = new Date(item.createdAt).toLocaleDateString('he-IL');
                                                         const previous = activeConversation.messages[index - 1];
                                                         const previousDay = previous ? new Date(previous.createdAt).toLocaleDateString('he-IL') : '';
                                                         const fromOwner = !item.fromAdmin && !item.isAutoReply;
+                                                        const roleLabel = item.isAutoReply ? 'מענה אוטומטי' : fromOwner ? 'בעל העסק' : 'הודעת מערכת / מנהל';
                                                         return (
                                                             <React.Fragment key={item.id}>
                                                                 {day !== previousDay && (
-                                                                    <p className="text-center text-[10px] font-black text-gray-500 py-1">{day}</p>
+                                                                    <p className="text-center text-[10px] font-black text-gray-400 py-1">{day}</p>
                                                                 )}
-                                                                <div className={`max-w-[80%] rounded-2xl px-3 py-2 text-xs shadow-sm ${fromOwner ? 'ml-auto bg-white' : item.isAutoReply ? 'mr-auto bg-violet-50 border border-violet-100' : 'mr-auto bg-emerald-100'}`}>
-                                                                    <p className="font-black text-gray-900">{item.isAutoReply ? 'עוזר המערכת האוטומטי • מענה ראשוני' : item.fromAdmin ? 'מנהל המערכת' : item.senderName || 'בעל העסק'}</p>
+                                                                <div className={`max-w-[80%] rounded-2xl px-3 py-2 text-xs border ${fromOwner ? 'ml-auto bg-white border-slate-200' : item.isAutoReply ? 'mr-auto bg-violet-50 border-violet-200' : 'mr-auto bg-indigo-50 border-indigo-200'}`}>
+                                                                    <p className={`inline-flex px-1.5 py-0.5 rounded-md text-[10px] font-black ${fromOwner ? 'bg-slate-100 text-slate-700' : item.isAutoReply ? 'bg-violet-100 text-violet-800' : 'bg-indigo-100 text-indigo-800'}`}>{roleLabel}</p>
+                                                                    {fromOwner && item.senderName ? <p className="text-[10px] font-bold text-slate-500 mt-1">{item.senderName}</p> : null}
                                                                     <p className="text-gray-800 mt-1 whitespace-pre-line break-words leading-relaxed">{item.body}</p>
                                                                     <p className="text-[10px] text-gray-400 mt-1" dir="ltr">{supportBubbleTime(item.createdAt)}</p>
                                                                 </div>
@@ -1165,41 +1364,33 @@ const AdminDashboard: React.FC = () => {
                                                     })}
                                                 </div>
 
-                                                <div className="p-3 bg-white border-t border-gray-100 space-y-2">
+                                                <div className="p-3 bg-white border-t border-gray-200 space-y-2">
                                                     <textarea
                                                         value={replyDraft}
                                                         onChange={(e) => setReplyDraft(e.target.value)}
                                                         rows={3}
                                                         maxLength={1000}
-                                                        placeholder="תשובה לבעל העסק בתוך האפליקציה"
-                                                        className="w-full px-3 py-2 border border-gray-200 rounded-2xl text-sm font-semibold text-gray-800 focus:outline-none focus:border-emerald-600"
+                                                        placeholder="כתבו הודעת מערכת לבעל העסק"
+                                                        className="w-full px-3 py-2 border border-gray-200 rounded-2xl text-sm font-semibold text-gray-800 focus:outline-none focus:border-indigo-500"
                                                     />
-                                                    <div className="flex flex-wrap gap-2">
-                                                        {pendingSmsAmount(activeConversation?.messages) ? (
-                                                            <button
-                                                                type="button"
-                                                                disabled={approvingSms}
-                                                                onClick={() => approveSmsQuota(pendingSmsAmount(activeConversation?.messages) || 0)}
-                                                                className="px-4 py-2.5 bg-blue-700 hover:bg-blue-800 disabled:bg-gray-300 text-white text-xs font-black rounded-xl cursor-pointer"
-                                                            >
-                                                                {approvingSms ? 'מוסיף מכסה...' : 'אשר והוסף מכסת SMS לעסק'}
-                                                            </button>
-                                                        ) : null}
-                                                        <button
-                                                            type="button"
-                                                            disabled={aiDrafting}
-                                                            onClick={suggestSupportReply}
-                                                            className="px-4 py-2.5 bg-violet-600 hover:bg-violet-700 disabled:bg-gray-300 text-white text-xs font-black rounded-xl cursor-pointer"
-                                                        >
-                                                            {aiDrafting ? 'מנסח...' : 'הצע ניסוח תשובה (AI)'}
-                                                        </button>
+                                                    <div className="flex flex-wrap items-center gap-2">
                                                         <button
                                                             type="button"
                                                             disabled={replySending}
                                                             onClick={sendSupportReply}
-                                                            className="px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:bg-gray-300 text-white text-xs font-black rounded-xl cursor-pointer"
+                                                            className="inline-flex items-center gap-2 min-h-9 px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 text-white text-xs font-black rounded-xl transition-all duration-200 cursor-pointer"
                                                         >
-                                                            {replySending ? 'שולח...' : 'שליחת תשובה באפליקציה'}
+                                                            <AdminGlyph name="send" className="w-4 h-4" />
+                                                            {replySending ? 'שולח...' : 'שלח הודעת מערכת לעסק'}
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            disabled={aiDrafting}
+                                                            onClick={suggestSupportReply}
+                                                            className="ms-auto inline-flex items-center gap-2 min-h-9 px-4 py-2 bg-white hover:bg-violet-50 disabled:bg-gray-100 text-violet-700 border border-violet-200 text-xs font-black rounded-xl transition-all duration-200 cursor-pointer"
+                                                        >
+                                                            <AdminGlyph name="sparkles" className="w-4 h-4" />
+                                                            {aiDrafting ? 'מנסח...' : 'ניסוח תשובה עם AI'}
                                                         </button>
                                                     </div>
                                                 </div>
@@ -1261,7 +1452,7 @@ const AdminDashboard: React.FC = () => {
                                         type="button"
                                         disabled={savingSettings}
                                         onClick={handleSaveOnboardingPolicy}
-                                        className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl transition-all cursor-pointer"
+                                        className="min-h-9 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-black rounded-xl transition-all duration-200 cursor-pointer"
                                     >
                                         {savingSettings
                                             ? 'מעדכן...'
@@ -1319,11 +1510,11 @@ const AdminDashboard: React.FC = () => {
                                             className="px-3.5 py-2 border border-gray-200 rounded-xl text-xs font-bold text-gray-800 w-full sm:w-60 max-w-full focus:outline-none focus:border-indigo-500"
                                         />
 
-                                        <div className="bg-white border border-gray-200 p-0.5 rounded-lg flex items-center text-[10px] font-black">
-                                            <button type="button" onClick={() => setTrialCalendarMode('gregorian')} className={`px-2 py-1 rounded-md cursor-pointer ${trialCalendarMode === 'gregorian' ? 'bg-slate-900 text-white' : 'text-gray-500'}`}>לוח לועזי</button>
-                                            <button type="button" onClick={() => setTrialCalendarMode('hebrew')} className={`px-2 py-1 rounded-md cursor-pointer ${trialCalendarMode === 'hebrew' ? 'bg-slate-900 text-white' : 'text-gray-500'}`}>לוח עברי</button>
+                                        <div className="bg-slate-100 p-1 rounded-xl flex items-center text-[11px] font-black">
+                                            <button type="button" onClick={() => setTrialCalendarMode('gregorian')} className={`min-h-8 px-2.5 py-1 rounded-lg transition-all duration-200 cursor-pointer ${trialCalendarMode === 'gregorian' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-200/70'}`}>לוח לועזי</button>
+                                            <button type="button" onClick={() => setTrialCalendarMode('hebrew')} className={`min-h-8 px-2.5 py-1 rounded-lg transition-all duration-200 cursor-pointer ${trialCalendarMode === 'hebrew' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-200/70'}`}>לוח עברי</button>
                                         </div>
-                                        <div className="bg-gray-100 p-1 rounded-xl flex flex-wrap items-center gap-1 text-[11px] font-black max-w-full">
+                                        <div className="bg-slate-100 p-1 rounded-xl flex flex-wrap items-center gap-1 text-[11px] font-black max-w-full">
                                             {[
                                                 { key: 'ALL', label: 'הכל' },
                                                 { key: 'ACTIVE', label: 'פעילים' },
@@ -1334,9 +1525,9 @@ const AdminDashboard: React.FC = () => {
                                                     key={tab.key}
                                                     type="button"
                                                     onClick={() => setStatusFilter(tab.key as any)}
-                                                    className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${statusFilter === tab.key
-                                                        ? 'bg-white text-indigo-700 shadow-xs'
-                                                        : 'text-gray-500 hover:text-gray-800'
+                                                    className={`min-h-8 px-2.5 py-1 rounded-lg transition-all duration-200 cursor-pointer ${statusFilter === tab.key
+                                                        ? 'bg-blue-600 text-white shadow-sm'
+                                                        : 'text-slate-700 hover:bg-slate-200/70'
                                                         }`}
                                                 >
                                                     {tab.label}
@@ -1448,7 +1639,7 @@ const AdminDashboard: React.FC = () => {
                                                                     type="button"
                                                                     disabled={updatingId === biz.id}
                                                                     onClick={() => handleSaveCustomFee(biz.id)}
-                                                                    className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl font-black text-[11px] transition-all cursor-pointer"
+                                                                    className="min-h-8 px-2.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white border border-blue-600 rounded-xl font-black text-[11px] transition-all duration-200 cursor-pointer"
                                                                 >
                                                                     שמור
                                                                 </button>
@@ -1460,7 +1651,7 @@ const AdminDashboard: React.FC = () => {
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => openBusinessDetails(biz)}
-                                                                    className="px-3 py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl font-black text-[11px] cursor-pointer"
+                                                                    className="min-h-8 px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl font-black text-[11px] transition-all duration-200 cursor-pointer"
                                                                 >
                                                                     פרטי עסק
                                                                 </button>
@@ -1564,6 +1755,23 @@ const AdminDashboard: React.FC = () => {
                                                 </button>
                                             </div>
 
+                                            {detailPendingSms ? (
+                                                <div className="rounded-2xl border border-blue-200 bg-blue-50 p-3 flex flex-col sm:flex-row sm:items-center gap-3">
+                                                    <div className="min-w-0 flex-1">
+                                                        <p className="text-xs font-black text-blue-900">בקשת תוספת מכסת SMS</p>
+                                                        <p className="text-[11px] text-blue-800 mt-0.5">בעל העסק ביקש להוסיף {detailPendingSms} הודעות למנוי.</p>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        disabled={approvingSms}
+                                                        onClick={() => approveSmsQuota(detailPendingSms, selectedSubBiz.id)}
+                                                        className="px-4 py-2.5 bg-blue-700 hover:bg-blue-800 disabled:bg-gray-300 text-white text-xs font-black rounded-xl cursor-pointer shrink-0"
+                                                    >
+                                                        {approvingSms ? 'מוסיף מכסה...' : 'אשר והוסף מכסת SMS לעסק'}
+                                                    </button>
+                                                </div>
+                                            ) : null}
+
                                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                                 <input value={detailDraft.name} onChange={(e) => setDetailDraft((prev) => ({ ...prev, name: e.target.value }))} className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold" placeholder="שם העסק" />
                                                 <select value={detailDraft.category} onChange={(e) => setDetailDraft((prev) => ({ ...prev, category: e.target.value }))} className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold bg-white">
@@ -1576,7 +1784,7 @@ const AdminDashboard: React.FC = () => {
                                                 <input value={detailDraft.address} onChange={(e) => setDetailDraft((prev) => ({ ...prev, address: e.target.value }))} className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold" placeholder="כתובת" />
                                                 <input value={detailDraft.contactPhone} onChange={(e) => setDetailDraft((prev) => ({ ...prev, contactPhone: e.target.value }))} className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold" placeholder="טלפון העסק" dir="ltr" />
                                             </div>
-                                            <button type="button" disabled={updatingId === selectedSubBiz.id} onClick={saveBusinessDetails} className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl cursor-pointer">
+                                            <button type="button" disabled={updatingId === selectedSubBiz.id} onClick={saveBusinessDetails} className="w-full min-h-9 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 text-white text-xs font-black rounded-xl transition-all duration-200 cursor-pointer">
                                                 {updatingId === selectedSubBiz.id ? 'שומר...' : 'שמירת פרטי העסק'}
                                             </button>
 
@@ -1598,8 +1806,8 @@ const AdminDashboard: React.FC = () => {
                                                         return;
                                                     }
                                                     handleUpdateSubscription(selectedSubBiz.id, { smsQuota: nextQuota });
-                                                }} className="px-2.5 py-1.5 bg-blue-50 text-blue-700 border border-blue-200 rounded-lg font-black text-[11px] cursor-pointer">עדכון מכסה</button>
-                                                <button type="button" disabled={updatingId === selectedSubBiz.id} onClick={() => handleUpdateSubscription(selectedSubBiz.id, { resetSmsCounter: true })} className="px-2.5 py-1.5 bg-slate-100 text-slate-700 rounded-lg font-black text-[11px] cursor-pointer">איפוס מונה</button>
+                                                }} className="min-h-8 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 text-white rounded-xl font-black text-[11px] transition-all duration-200 cursor-pointer">עדכון מכסה</button>
+                                                <button type="button" disabled={updatingId === selectedSubBiz.id} onClick={() => handleUpdateSubscription(selectedSubBiz.id, { resetSmsCounter: true })} className="min-h-8 px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-xl font-black text-[11px] transition-all duration-200 cursor-pointer">איפוס מונה</button>
                                             </div>
 
                                             <div className="space-y-2">
@@ -2063,7 +2271,7 @@ const AdminDashboard: React.FC = () => {
                                 <label className="text-[11px] font-black text-gray-600">עד תאריך
                                     <input type="date" value={activityTo} onChange={(event) => setActivityTo(event.target.value)} className="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold" dir="ltr" />
                                 </label>
-                                <button type="submit" className="self-end px-4 py-2.5 bg-slate-900 text-white text-xs font-black rounded-xl cursor-pointer">
+                                <button type="submit" className="self-end min-h-9 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-black rounded-xl transition-all duration-200 cursor-pointer">
                                     {activityLoading ? 'טוען...' : 'הצג היסטוריה'}
                                 </button>
                             </form>
@@ -2076,7 +2284,7 @@ const AdminDashboard: React.FC = () => {
                                     <button
                                         type="button"
                                         onClick={openActivityTrash}
-                                        className="px-3 py-2 rounded-xl text-[11px] font-black cursor-pointer border bg-amber-50 text-amber-800 border-amber-100"
+                                        className="inline-flex items-center min-h-9 px-3.5 py-2 rounded-xl text-xs font-black cursor-pointer border bg-white text-slate-700 border-slate-200 hover:bg-slate-100 transition-all duration-200"
                                     >
                                         {`סל מחזור (${activityTrashRows.length})`}
                                     </button>

@@ -177,10 +177,10 @@ const InfrastructureQuickLinks: React.FC = () => {
             <ExternalLink
               key={portal.id}
               href={portal.actions[0].href}
-              className="rounded-2xl border border-gray-100 bg-gray-50 hover:bg-indigo-50 hover:border-indigo-200 p-4 flex items-start justify-between gap-3"
+              className="rounded-xl border border-slate-200 bg-white hover:bg-slate-100 p-4 flex items-start justify-between gap-3 transition-all duration-200"
             >
               <span className="text-xs font-black text-gray-900 leading-relaxed">{portal.title}</span>
-              <span aria-hidden="true" className="text-indigo-600 font-black shrink-0">↗</span>
+              <span aria-hidden="true" className="text-slate-500 font-black shrink-0">↗</span>
             </ExternalLink>
           ) : (
             <div key={portal.id} className="rounded-2xl border border-gray-100 bg-gray-50 p-4 flex flex-col gap-3">
@@ -190,7 +190,7 @@ const InfrastructureQuickLinks: React.FC = () => {
                   <ExternalLink
                     key={action.href}
                     href={action.href}
-                    className="inline-flex items-center gap-1.5 h-9 px-3 bg-white hover:bg-indigo-50 border border-gray-200 hover:border-indigo-200 text-indigo-700 text-[11px] font-black rounded-xl"
+                    className="inline-flex items-center gap-1.5 min-h-9 px-3.5 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-black rounded-xl transition-all duration-200"
                   >
                     <span>{action.label}</span>
                     <span aria-hidden="true">↗</span>
@@ -216,7 +216,7 @@ const InfrastructureQuickLinks: React.FC = () => {
               <li key={item.id} className="flex items-stretch gap-2">
                 <ExternalLink
                   href={item.url}
-                  className="flex-1 min-w-0 rounded-2xl border border-gray-100 bg-slate-50 hover:bg-indigo-50 px-4 py-3"
+                  className="flex-1 min-w-0 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 px-4 py-3 transition-all duration-200"
                 >
                   <span className="block text-xs font-black text-gray-900">{item.label}</span>
                   <span dir="ltr" className="block text-[10px] font-bold text-slate-500 truncate text-left mt-1">{item.url}</span>
@@ -260,7 +260,7 @@ const InfrastructureQuickLinks: React.FC = () => {
           <div className="sm:col-span-2 flex justify-start">
             <button
               type="submit"
-              className="h-10 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-black rounded-xl cursor-pointer"
+              className="min-h-9 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-black rounded-xl transition-all duration-200 cursor-pointer"
             >
               הוסף קישור חדש
             </button>

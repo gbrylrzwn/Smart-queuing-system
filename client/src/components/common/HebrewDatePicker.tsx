@@ -153,7 +153,7 @@ const HebrewDatePicker: React.FC<HebrewDatePickerProps> = ({ value, onChange, mi
                   }}
                   className={`h-9 rounded-lg border text-[11px] font-black leading-none cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed ${
                     selected
-                      ? 'bg-slate-900 text-white border-slate-900'
+                      ? 'bg-blue-600 text-white border-blue-600'
                       : info?.holiday
                         ? 'bg-red-50 text-red-700 border-red-100'
                         : 'bg-white text-gray-800 border-gray-100 hover:border-slate-400'
