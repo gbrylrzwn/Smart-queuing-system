@@ -3,8 +3,10 @@ import jwt from 'jsonwebtoken';
 import { Prisma } from '@prisma/client';
 import prisma from '../Config/db';
 import { AiService } from '../Services/aiService';
+import { loadUserAccess } from '../Services/userAccessCache';
 
 const AI_FULL_ROLES = new Set(['BUSINESS_OWNER', 'SUPER_ADMIN', 'ADMIN']);
+const PLATFORM_ADMIN_ROLES = new Set(['SUPER_ADMIN', 'ADMIN']);
 
 const CATEGORY_LABELS: Record<string, string> = {
   HAIR_SALON: 'מספרה ועיצוב שיער',
@@ -513,7 +515,13 @@ export const askAiAssistant = async (req: Request, res: Response): Promise<void>
       ההקשר הבא שייך אך ורק לעסק של המשתמש המחובר. אין בו נתונים של עסקים אחרים.
       ${scopedContext}
       `.trim();
-    } else if ((role === 'SUPER_ADMIN' || role === 'ADMIN') && userId) {
+    } else if (PLATFORM_ADMIN_ROLES.has(role) && userId) {
+      const access = await loadUserAccess(userId);
+      const dbRole = String(access.role || '').trim().toUpperCase();
+      if (!access.exists || !PLATFORM_ADMIN_ROLES.has(dbRole)) {
+        res.status(403).json({ error: 'אין הרשאה להשתמש בעוזר מנהל המערכת.' });
+        return;
+      }
       const [totalBusinesses, activeSubs, trialSubs, suspendedSubs, totalAppointments, settings] = await Promise.all([
         prisma.business.count(),
         prisma.business.count({ where: { subscriptionStatus: 'ACTIVE' } }),

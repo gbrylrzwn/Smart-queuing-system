@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import axiosClient from '../../api/axiosClient';
 import { useAuth } from '../../context/AuthContext';
+import { getOrCreateDeviceId } from '../../utils/deviceId';
 import { showConfirm, showToast } from './GlobalAlertModal';
 import { AI_OPEN_EVENT, readAiSession, writeAiSession } from './assistantEvents';
 
@@ -816,6 +817,7 @@ export const SmartQueueAssistant: React.FC<SmartQueueAssistantProps> = ({ onClos
       headers: {
         'Content-Type': 'application/json',
         Accept: body.stream ? 'text/event-stream' : 'application/json',
+        'x-device-id': getOrCreateDeviceId(),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify(body),
