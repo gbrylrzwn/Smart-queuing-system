@@ -4,6 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { http } from '../../api/http';
 import { SmartQueueLogo } from '../common/SmartQueueLogo';
 import AdminGroupedNav from '../admin/AdminGroupedNav';
+import OwnerNav from './OwnerNav';
 
 const loadNavbarDrawer = () => import('./NavbarDrawer');
 const NavbarDrawer = lazy(loadNavbarDrawer);
@@ -13,6 +14,19 @@ const Navbar: React.FC = () => {
     const { user, logout } = useAuth();
     const navigate = useNavigate();
     const { pathname } = useLocation();
+    const ownerShellPaths = [
+        '/business-home',
+        '/dashboard',
+        '/business-history',
+        '/business-subscription',
+        '/business-support',
+        '/business-checkout',
+        '/business-invoices',
+        '/financial-analytics',
+        '/create-business',
+        '/profile',
+    ];
+    const showOwnerNav = user?.role === 'BUSINESS_OWNER' && ownerShellPaths.includes(pathname);
     const navShortcutClass = (active: boolean) =>
         `items-center gap-1.5 min-h-9 px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-bold transition-all duration-200 ${active
             ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
@@ -60,9 +74,14 @@ const Navbar: React.FC = () => {
 
     return (
         <>
-            <nav className={`bg-white border-b relative z-40 ${showAdminNav ? 'sticky top-0 border-slate-200' : 'shadow-sm border-gray-100'}`} dir="rtl">
-                <div className={`mx-auto ${showAdminNav ? 'max-w-7xl px-4 sm:px-6' : 'max-w-7xl px-3 sm:px-6 lg:px-8'}`}>
-                    <div className={`flex items-center gap-2 sm:gap-3 ${showAdminNav ? 'h-16' : 'h-16 justify-between'}`} style={showAdminNav ? undefined : { height: '4rem' }}>
+            <nav className={`border-b relative z-40 ${showOwnerNav
+                ? 'sticky top-0 bg-white/95 backdrop-blur border-slate-200'
+                : showAdminNav
+                    ? 'sticky top-0 bg-white border-slate-200'
+                    : 'bg-white shadow-sm border-gray-100'
+                }`} dir="rtl">
+                <div className={`mx-auto ${showAdminNav || showOwnerNav ? 'max-w-7xl px-4 sm:px-6' : 'max-w-7xl px-3 sm:px-6 lg:px-8'}`}>
+                    <div className={`flex items-center gap-2 sm:gap-3 h-16 ${showAdminNav || showOwnerNav ? '' : 'justify-between'}`} style={showAdminNav || showOwnerNav ? undefined : { height: '4rem' }}>
                         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 shrink-0">
                             <button
                                 type="button"
@@ -90,6 +109,12 @@ const Navbar: React.FC = () => {
                             </div>
                         )}
 
+                        {showOwnerNav && (
+                            <div className="hidden lg:flex flex-1 items-center justify-center min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                                <OwnerNav />
+                            </div>
+                        )}
+
                         {showAdminNav ? (
                             <div className="hidden lg:flex items-center shrink-0">
                                 <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm font-bold text-slate-700">
@@ -101,6 +126,27 @@ const Navbar: React.FC = () => {
                                         </span>
                                     )}
                                 </span>
+                            </div>
+                        ) : showOwnerNav ? (
+                            <div className="ms-auto lg:ms-0 flex items-center gap-2 shrink-0">
+                                <Suspense fallback={null}>
+                                    <NavbarNotifications />
+                                </Suspense>
+                                <Link
+                                    to="/profile"
+                                    aria-label="הגדרות ופרופיל העסק"
+                                    aria-current={pathname === '/profile' ? 'page' : undefined}
+                                    className={`inline-flex items-center justify-center w-10 h-10 rounded-lg border transition-colors ${pathname === '/profile'
+                                        ? 'bg-blue-600 text-white border-blue-600'
+                                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900'
+                                        }`}
+                                >
+                                    <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                                        <circle cx="9" cy="7" r="4" />
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M19 8v6M22 11h-6" />
+                                    </svg>
+                                </Link>
                             </div>
                         ) : (
                         <div className="flex items-center gap-3 sm:gap-5 text-sm font-medium shrink-0">

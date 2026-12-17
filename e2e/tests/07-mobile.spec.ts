@@ -39,7 +39,15 @@ test.describe('Mobile 390x844 across all seven interfaces', () => {
 
     await loginUi(page, state.ownerA.phone, state.ownerA.password);
     await page.goto('/dashboard');
+    await expect(page.getByRole('heading', { name: 'לוח בקרה וניהול יומן' })).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+    await page.getByRole('button', { name: 'פתח תפריט' }).click();
+    await page.getByRole('button', { name: 'שירותים ומחירון' }).click();
     await expect(page.getByText('ניהול שירותים ומחירון')).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+    await page.getByRole('button', { name: 'פתח תפריט' }).click();
+    await page.getByRole('button', { name: 'הגדרות ומדיניות יומן' }).click();
+    await expect(page.getByText('מדיניות ביטול תור עצמי על ידי לקוח:')).toBeVisible();
     await assertNoHorizontalOverflow(page);
     await page.goto('/financial-analytics');
     await expect(page.getByText('הכנסה בפועל')).toBeVisible();

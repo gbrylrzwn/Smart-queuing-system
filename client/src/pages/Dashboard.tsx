@@ -191,14 +191,8 @@ const policyControlClass = 'w-full px-3.5 py-2 border border-gray-200 bg-gray-50
 
 const Dashboard: React.FC = () => {
     const navigate = useNavigate();
-    const [searchParams, setSearchParams] = useSearchParams();
+    const [searchParams] = useSearchParams();
     const activeSection = parseOwnerSection(searchParams.get('section'));
-    const openSection = (section: OwnerSection) => {
-        const next = new URLSearchParams(searchParams);
-        if (section === 'calendar') next.delete('section');
-        else next.set('section', section);
-        setSearchParams(next, { replace: true });
-    };
     const { user } = useAuth();
 
     const [myBusiness, setMyBusiness] = useState<any>(null);
@@ -745,36 +739,30 @@ const Dashboard: React.FC = () => {
             <Navbar />
 
             <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8" dir="rtl">
-                <div className="mb-6 bg-white p-6 rounded-2xl shadow-sm border border-gray-100 text-right" dir="rtl">
-                    <div className="text-right">
-                        <h1 className="text-2xl font-black text-gray-900">לוח בקרה וניהול יומן</h1>
-                        <p className="text-xs text-gray-500 mt-1">
-                            שלום <span className="font-bold text-gray-800">{user?.name}</span>, כאן אתה מנהל את סדר היום עבור העסק שלך:{' '}
-                            <span className="font-black text-blue-600">{myBusiness?.name}</span>
-                        </p>
-                    </div>
-                    <nav aria-label="נושאי ניהול העסק" role="tablist" className="mt-5 pt-4 border-t border-gray-100 flex flex-wrap gap-2">
-                        {OWNER_SECTIONS.map((item) => {
-                            const selected = activeSection === item.id;
-                            return (
-                                <button
-                                    key={item.id}
-                                    type="button"
-                                    role="tab"
-                                    id={`owner-tab-${item.id}`}
-                                    aria-selected={selected}
-                                    aria-controls={`owner-panel-${item.id}`}
-                                    onClick={() => openSection(item.id)}
-                                    className={`inline-flex items-center min-h-9 px-3.5 py-2 rounded-xl text-xs font-black border transition-all duration-200 cursor-pointer ${selected
-                                        ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
-                                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-200/70'
-                                    }`}
-                                >
-                                    {item.label}
-                                </button>
-                            );
-                        })}
-                    </nav>
+                <div className="mb-6 bg-white p-6 rounded-2xl shadow-sm border border-gray-100 text-right min-w-0" dir="rtl">
+                    <h1 className="text-xl sm:text-2xl font-black text-gray-900 break-words">
+                        {activeSection === 'services'
+                            ? 'שירותים ומחירון'
+                            : activeSection === 'staff'
+                                ? 'צוות ושעות פעילות'
+                                : activeSection === 'settings'
+                                    ? 'הגדרות ומדיניות'
+                                    : 'לוח בקרה וניהול יומן'}
+                    </h1>
+                    <p className="text-xs text-gray-500 mt-1 break-words">
+                        {activeSection === 'calendar' ? (
+                            <>
+                                שלום <span className="font-bold text-gray-800">{user?.name}</span>, כאן אתה מנהל את סדר היום עבור{' '}
+                                <span className="font-black text-blue-600">{myBusiness?.name}</span>
+                            </>
+                        ) : activeSection === 'services' ? (
+                            'עריכת השירותים, משך הטיפול והמחיר שמוצגים ללקוחות.'
+                        ) : activeSection === 'staff' ? (
+                            'ניהול אנשי הצוות, ההרשאות ושעות הפעילות של העסק.'
+                        ) : (
+                            'מדיניות ביטול, תזכורות, חלון ההזמנות ורשימת ההמתנה.'
+                        )}
+                    </p>
                 </div>
 
                 {myBusiness && (
@@ -854,9 +842,6 @@ const Dashboard: React.FC = () => {
 
                 {myBusiness && (
                     <div
-                        role="tabpanel"
-                        id="owner-panel-settings"
-                        aria-labelledby="owner-tab-settings"
                         hidden={activeSection !== 'settings' || loading}
                         className="max-w-3xl bg-white rounded-2xl shadow-sm border border-gray-100 px-5 sm:px-6 text-right"
                         dir="rtl"
@@ -1038,9 +1023,6 @@ const Dashboard: React.FC = () => {
                 ) : (
                     <>
                         <div
-                            role="tabpanel"
-                            id="owner-panel-calendar"
-                            aria-labelledby="owner-tab-calendar"
                             hidden={activeSection !== 'calendar'}
                             className="space-y-6 text-right"
                             dir="rtl"
@@ -1448,9 +1430,6 @@ const Dashboard: React.FC = () => {
                             </div>
                         </div>
                         <div
-                            role="tabpanel"
-                            id="owner-panel-staff"
-                            aria-labelledby="owner-tab-staff"
                             hidden={activeSection !== 'staff'}
                             className="max-w-3xl space-y-8 text-right"
                             dir="rtl"
@@ -1619,9 +1598,6 @@ const Dashboard: React.FC = () => {
                             />
                         </div>
                         <div
-                            role="tabpanel"
-                            id="owner-panel-services"
-                            aria-labelledby="owner-tab-services"
                             hidden={activeSection !== 'services'}
                             className="max-w-3xl text-right"
                             dir="rtl"

@@ -7,6 +7,7 @@ test.describe('Interface 6 — business owner operations and tenant isolation', 
     const track = trackPage(page);
     await loginUi(page, state.ownerA.phone, state.ownerA.password);
     await page.goto('/dashboard');
+    await page.getByRole('link', { name: 'שירותים ומחירון' }).click();
     await expect(page.getByText('ניהול שירותים ומחירון')).toBeVisible();
 
     const serviceName = `QA גוונים ${state.runId.slice(-4)}`;
@@ -26,6 +27,7 @@ test.describe('Interface 6 — business owner operations and tenant isolation', 
     blockDay.setDate(blockDay.getDate() + 8);
     if (blockDay.getDay() === 6) blockDay.setDate(blockDay.getDate() + 1);
     const iso = `${blockDay.getFullYear()}-${String(blockDay.getMonth() + 1).padStart(2, '0')}-${String(blockDay.getDate()).padStart(2, '0')}`;
+    await page.getByRole('link', { name: 'ניהול יומן' }).click();
     await page.getByRole('button', { name: 'חופשות וסגירת עסק' }).click();
     const modal = page.locator('form', { has: page.getByRole('button', { name: 'שמור סגירה ביומן' }) });
     await modal.getByRole('button', { name: 'לוח לועזי' }).click();
