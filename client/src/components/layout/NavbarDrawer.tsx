@@ -460,6 +460,10 @@ const NavbarDrawer: React.FC<NavbarDrawerProps> = ({ open, onClose, user, suppor
                                         <DrawerNavButton label="צוות ושעות פעילות" icon="users" active={ownerSection === 'staff'} onClick={() => go('/dashboard?section=staff')} />
                                         <DrawerNavButton label="הגדרות" icon="settings" active={ownerSection === 'settings'} onClick={() => go('/profile')} />
                                     </DrawerGroup>
+                                    <DrawerGroup title="דוחות וחשבוניות">
+                                        <DrawerNavButton label="אנליטיקה ודוחות" icon="chart" active={path === '/financial-analytics'} onClick={() => go('/financial-analytics')} />
+                                        <DrawerNavButton label="חשבוניות וקבלות" icon="invoice" active={path === '/business-invoices'} onClick={() => go('/business-invoices')} />
+                                    </DrawerGroup>
                                     <DrawerGroup title="מנוי, כספים וכלים">
                                         <DrawerNavButton
                                             label="מנוי, מכסות ותמיכה"
@@ -467,7 +471,6 @@ const NavbarDrawer: React.FC<NavbarDrawerProps> = ({ open, onClose, user, suppor
                                             active={path === '/business-subscription' || path === '/business-support' || path === '/business-checkout'}
                                             onClick={() => go('/business-subscription')}
                                         />
-                                        <DrawerNavButton label="הפקת חשבוניות וקבלות" icon="invoice" active={path === '/business-invoices'} onClick={() => go('/business-invoices')} />
                                         <DrawerNavButton label="עוזר חכם (AI)" icon="assistant" active={assistantActive} onClick={() => { onClose(); openSmartQueueAssistant(); }} />
                                     </DrawerGroup>
                                 </>

@@ -108,7 +108,7 @@ const Navbar: React.FC = () => {
                         )}
 
                         {showOwnerNav && (
-                            <div className="hidden lg:flex flex-1 items-center justify-center min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                            <div className="hidden lg:flex flex-1 items-center justify-center min-w-0 overflow-visible">
                                 <OwnerNav />
                             </div>
                         )}

@@ -167,53 +167,6 @@ const BusinessHome: React.FC = () => {
                     </div>
                 </div>
 
-
-
-                {/* 🚀 כפתורי ניווט ופעולה פרימיום למרכזי הניהול השונים */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-8" dir="rtl">
-
-                    <button
-                        type="button"
-                        onClick={() => navigate('/financial-analytics')}
-                        className="p-5 bg-gradient-to-br from-slate-800 to-slate-950 text-white rounded-2xl shadow-md transition-all active:scale-95 cursor-pointer text-right flex items-center justify-between group border border-slate-700 w-full"
-                    >
-                        <div className="text-right">
-                            <span className="text-sm font-black block">📊 מרכז אנליטיקה וגרפים פיננסיים</span>
-                            <span className="text-[10px] text-slate-400 block mt-0.5">צפייה במגמות חודשיות, עליות וירידות בהכנסות, דוחות גבייה ומצעד הטיפולים</span>
-                        </div>
-                        <span className="text-xl transition-transform group-hover:translate-x-[-4px] pr-2">◀</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => navigate('/dashboard')}
-                        className="p-5 bg-white border border-gray-200 text-gray-800 rounded-2xl shadow-xs transition-all active:scale-95 cursor-pointer text-right flex items-center justify-between group hover:border-blue-500 w-full"
-                    >
-                        <div className="text-right">
-                            <span className="text-sm font-black block text-gray-900 group-hover:text-blue-600 transition-colors">🗓️ ניהול יומן ותורים מפורט</span>
-                            <span className="text-[10px] text-gray-400 block mt-0.5">אישור וביטול תורים, ניהול אילוצי שעות פעילות וצוות עובדים</span>
-                        </div>
-                        <span className="text-xl text-gray-400 group-hover:text-blue-600 pr-2">◀</span>
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => navigate('/business-invoices')}
-                        className="p-5 bg-white border border-gray-200 text-gray-800 rounded-2xl shadow-xs transition-all active:scale-95 cursor-pointer text-right flex items-center justify-between group hover:border-emerald-500 w-full"
-                    >
-                        <div className="text-right">
-                            <span className="text-sm font-black text-gray-900 group-hover:text-emerald-600 transition-colors flex items-center gap-2">
-                                <svg className="w-4 h-4 text-emerald-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                                </svg>
-                                <span>הפקת חשבוניות וקבלות</span>
-                            </span>
-                            <span className="text-[10px] text-gray-400 block mt-0.5">הפקת מסמכים דיגיטליים ללקוחות, ארכיון והורדת PDF מאובטחת</span>
-                        </div>
-                        <span className="text-xl text-gray-400 group-hover:text-emerald-600 pr-2">◀</span>
-                    </button>
-
-                </div>
-
             </main>
         </div>
     );
