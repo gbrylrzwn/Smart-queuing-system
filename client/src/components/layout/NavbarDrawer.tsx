@@ -38,9 +38,10 @@ const adminTabFromPath = (pathname: string, search: string) => {
 };
 
 const ownerSectionFromPath = (pathname: string, search: string) => {
+    if (pathname === '/profile') return 'settings';
     if (pathname !== '/dashboard') return '';
     const section = new URLSearchParams(search).get('section') || '';
-    if (section === 'services' || section === 'staff' || section === 'settings') return section;
+    if (section === 'services' || section === 'staff') return section;
     return 'calendar';
 };
 
@@ -457,7 +458,7 @@ const NavbarDrawer: React.FC<NavbarDrawerProps> = ({ open, onClose, user, suppor
                                     <DrawerGroup title="הגדרות העסק">
                                         <DrawerNavButton label="שירותים ומחירון" icon="services" active={ownerSection === 'services'} onClick={() => go('/dashboard?section=services')} />
                                         <DrawerNavButton label="צוות ושעות פעילות" icon="users" active={ownerSection === 'staff'} onClick={() => go('/dashboard?section=staff')} />
-                                        <DrawerNavButton label="הגדרות ומדיניות יומן" icon="sliders" active={ownerSection === 'settings'} onClick={() => go('/dashboard?section=settings')} />
+                                        <DrawerNavButton label="הגדרות" icon="settings" active={ownerSection === 'settings'} onClick={() => go('/profile')} />
                                     </DrawerGroup>
                                     <DrawerGroup title="מנוי, כספים וכלים">
                                         <DrawerNavButton
@@ -613,7 +614,7 @@ const NavbarDrawer: React.FC<NavbarDrawerProps> = ({ open, onClose, user, suppor
                         <div className="border-t border-gray-100 pt-4 flex flex-col gap-0.5">
                             <DrawerNavButton label="היכרות עם המערכת" icon="about" active={path === '/about'} onClick={() => go('/about')} />
                             <DrawerNavButton label="מדיניות פרטיות ותנאי שימוש" icon="privacy" active={path === '/privacy'} onClick={() => go('/privacy')} />
-                            {user.role !== 'STAFF' && (
+                            {user.role !== 'STAFF' && user.role !== 'BUSINESS_OWNER' && (
                                 <DrawerNavButton label="הגדרות" icon="settings" active={path === '/profile'} onClick={() => go('/profile')} />
                             )}
                         </div>

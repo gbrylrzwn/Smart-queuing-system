@@ -75,7 +75,7 @@ const Navbar: React.FC = () => {
     return (
         <>
             <nav className={showAdminNav || showOwnerNav
-                ? 'sticky top-0 z-50 w-full border-t-[3px] border-b border-t-blue-600 border-b-blue-100/80 bg-gradient-to-l from-slate-50/95 via-blue-50/75 to-slate-50/95 shadow-sm backdrop-blur-md'
+                ? 'sticky top-0 z-50 w-full border-t-[3px] border-b border-t-blue-600 border-b-blue-100 bg-[#F4F7FB] shadow-sm'
                 : 'relative z-40 w-full border-b bg-white shadow-sm border-gray-100'
             } dir="rtl">
                 <div className={`mx-auto ${showAdminNav || showOwnerNav ? 'max-w-7xl px-4 sm:px-6' : 'max-w-7xl px-3 sm:px-6 lg:px-8'}`}>

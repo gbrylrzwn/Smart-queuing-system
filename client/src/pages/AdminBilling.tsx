@@ -261,13 +261,6 @@ const AdminBilling: React.FC = () => {
               >
                 תיעוד תקבול ידני
               </button>
-              <button
-                type="button"
-                onClick={fetchBillingAndBusinesses}
-                className="h-10 px-4 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-black rounded-xl transition-all cursor-pointer"
-              >
-                רענן קופה
-              </button>
             </div>
           </div>
 

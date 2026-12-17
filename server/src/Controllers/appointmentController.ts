@@ -895,11 +895,19 @@ export class AppointmentController {
         }
       }
 
-      const rangeStart = new Date(startDateStr || dateStr!);
-      rangeStart.setHours(0, 0, 0, 0);
+      const fromKey = String(startDateStr || dateStr || '').slice(0, 10);
+      const toKey = String(endDateStr || dateStr || fromKey).slice(0, 10);
+      const fromParts = QueueService.parseIsoDate(fromKey);
+      const toParts = QueueService.parseIsoDate(toKey);
+      if (!fromParts || !toParts) {
+        res.status(400).json({ error: 'יש לספק תאריך או טווח תאריכים לשליפת היומן.' });
+        return;
+      }
 
-      const rangeEnd = new Date(endDateStr || dateStr!);
-      rangeEnd.setHours(23, 59, 59, 999);
+      // חלון UTC רחב תופס גם חצות מקומית (יום קודם ב-UTC) וגם חצות UTC.
+      // הסינון הסופי נעשה לפי יום לוח של אסיה/ירושלים, בלי תלות באזור הזמן של השרת.
+      const rangeStart = new Date(Date.UTC(fromParts.year, fromParts.month - 1, fromParts.day - 1, 0, 0, 0));
+      const rangeEnd = new Date(Date.UTC(toParts.year, toParts.month - 1, toParts.day + 1, 23, 59, 59, 999));
 
       const appointments = await prisma.appointment.findMany({
         where: {
@@ -918,7 +926,10 @@ export class AppointmentController {
         orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
       });
 
-      const enrichedAppointments = await AppointmentController.enrichMultiServiceAppointments(appointments);
+      const enrichedAppointments = (await AppointmentController.enrichMultiServiceAppointments(appointments)).filter((app) => {
+        const key = QueueService.jerusalemDateKey(new Date(app.date));
+        return key >= fromKey && key <= toKey;
+      });
       let waitlist: any[] = [];
       try {
         try {
@@ -926,8 +937,6 @@ export class AppointmentController {
         } catch (processError) {
           console.error('Waitlist processor error:', processError);
         }
-        const fromKey = String(startDateStr || dateStr).slice(0, 10);
-        const toKey = String(endDateStr || dateStr || fromKey).slice(0, 10);
         if (/^\d{4}-\d{2}-\d{2}$/.test(fromKey) && /^\d{4}-\d{2}-\d{2}$/.test(toKey)) {
           waitlist = await WaitlistService.listForBusinessDateRange(business.id, fromKey, toKey);
         } else {

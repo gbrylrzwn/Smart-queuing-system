@@ -34,17 +34,42 @@ const displayClock = (value?: string) => (String(value || '').trim() === '24:00'
 
 const timeInputValue = (value?: string) => displayClock(value);
 
-const jerusalemTodayKey = () => new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Jerusalem',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-}).format(new Date());
+const calendarKeyFromParts = (year: number, month: number, day: number) =>
+    `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 
-const shiftIsoDays = (iso: string, days: number) => {
-    const [year, month, day] = iso.split('-').map(Number);
-    const date = new Date(year, (month || 1) - 1, (day || 1) + days, 12, 0, 0, 0);
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+const parseCalendarKey = (iso: string) => {
+    const [year, month, day] = String(iso || '').split('-').map(Number);
+    return { year: year || 1970, month: month || 1, day: day || 1 };
+};
+
+const localNoonFromKey = (iso: string) => {
+    const { year, month, day } = parseCalendarKey(iso);
+    return new Date(year, month - 1, day, 12, 0, 0, 0);
+};
+
+const weekRangeKeys = (iso: string) => {
+    const base = localNoonFromKey(iso);
+    const start = new Date(base);
+    start.setDate(base.getDate() - base.getDay());
+    const end = new Date(start);
+    end.setDate(start.getDate() + 6);
+    return {
+        start: calendarKeyFromParts(start.getFullYear(), start.getMonth() + 1, start.getDate()),
+        end: calendarKeyFromParts(end.getFullYear(), end.getMonth() + 1, end.getDate()),
+    };
+};
+
+/** יום לוח בירושלים. לא משתמש ב-toISOString, שעלול להזיז את היום אחורה באזור UTC+. */
+const appointmentDayKey = (value: unknown) => {
+    const raw = value instanceof Date ? value.toISOString() : String(value || '');
+    const date = value instanceof Date ? value : new Date(raw);
+    if (Number.isNaN(date.getTime())) return raw.slice(0, 10);
+    return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Jerusalem',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    }).format(date);
 };
 
 const timeInputMax = (closeTime?: string) => (closeTime && !isMidnightEnd(closeTime) ? closeTime : undefined);
@@ -174,13 +199,12 @@ const appointmentHasStarted = (app: { date: string | Date; startTime?: string },
     return !Number.isNaN(start.getTime()) && start.getTime() <= nowMs;
 };
 
-type OwnerSection = 'calendar' | 'services' | 'staff' | 'settings';
+type OwnerSection = 'calendar' | 'services' | 'staff';
 
 const OWNER_SECTIONS: Array<{ id: OwnerSection; label: string }> = [
     { id: 'calendar', label: 'ניהול יומן ותורים' },
     { id: 'services', label: 'שירותים ומחירון' },
     { id: 'staff', label: 'צוות ושעות פעילות' },
-    { id: 'settings', label: 'הגדרות ומדיניות' },
 ];
 
 const parseOwnerSection = (value: string | null): OwnerSection => (
@@ -201,6 +225,7 @@ const Dashboard: React.FC = () => {
     const [error, setError] = useState<string | null>(null);
     const [waitlist, setWaitlist] = useState<any[]>([]);
     const dashboardLoadedRef = useRef(false);
+    const ordersRequestRef = useRef(0);
 
     const [showInviteMenu, setShowInviteMenu] = useState<boolean>(false);
     const [nowTick, setNowTick] = useState<number>(() => Date.now());
@@ -230,33 +255,27 @@ const Dashboard: React.FC = () => {
     };
 
     const ordersQueryForView = () => {
-        let queryStr = `date=${selectedDate}`;
+        const { year, month } = parseCalendarKey(selectedDate);
         if (calendarView === 'WEEK') {
-            const base = new Date(selectedDate);
-            const dayOfWeek = base.getDay();
-            const start = new Date(base);
-            start.setDate(base.getDate() - dayOfWeek);
-            const end = new Date(start);
-            end.setDate(start.getDate() + 6);
-            queryStr = `startDate=${start.toISOString().split('T')[0]}&endDate=${end.toISOString().split('T')[0]}`;
-        } else if (calendarView === 'MONTH') {
-            const base = new Date(selectedDate);
-            const start = new Date(base.getFullYear(), base.getMonth(), 1);
-            const end = new Date(base.getFullYear(), base.getMonth() + 1, 0);
-            queryStr = `startDate=${start.toISOString().split('T')[0]}&endDate=${end.toISOString().split('T')[0]}`;
+            const range = weekRangeKeys(selectedDate);
+            return `startDate=${range.start}&endDate=${range.end}`;
         }
-        return queryStr;
+        if (calendarView === 'MONTH') {
+            const lastDay = new Date(year, month, 0).getDate();
+            return `startDate=${calendarKeyFromParts(year, month, 1)}&endDate=${calendarKeyFromParts(year, month, lastDay)}`;
+        }
+        return `date=${selectedDate}`;
     };
 
     const refreshAppointmentsQuietly = async () => {
+        const requestId = ordersRequestRef.current;
         try {
             const appRes = await axiosClient.get(`/appointments/business-orders?${ordersQueryForView()}`);
-            if (appRes.data) {
-                setAppointments(appRes.data.appointments || []);
-                setWaitlist(appRes.data.waitlist || []);
-            }
+            if (requestId !== ordersRequestRef.current || !appRes.data) return;
+            setAppointments(appRes.data.appointments || []);
+            setWaitlist(appRes.data.waitlist || []);
         } catch {
-            // רענון שקט של היומן בלי מסך טעינה
+            // רענון שקט של היומן בלי מסך טעינה ובלי למחוק תורים שכבר הוצגו
         }
     };
 
@@ -575,6 +594,13 @@ const Dashboard: React.FC = () => {
         }
     };
     useEffect(() => {
+        if (searchParams.get('section') === 'settings') {
+            navigate('/profile', { replace: true });
+        }
+    }, [searchParams, navigate]);
+
+    useEffect(() => {
+        const requestId = ++ordersRequestRef.current;
         const fetchDashboardData = async () => {
             try {
                 if (!dashboardLoadedRef.current) setLoading(true);
@@ -582,14 +608,17 @@ const Dashboard: React.FC = () => {
 
                 try {
                     const businessRes = await axiosClient.get('/business/my-business');
+                    if (requestId !== ordersRequestRef.current) return;
                     setMyBusiness(businessRes.data.business);
                 } catch (bErr) {
                     console.error("Business fetch failed:", bErr);
+                    if (requestId !== ordersRequestRef.current) return;
                     setMyBusiness(null);
                 }
 
                 try {
                     const appRes = await axiosClient.get(`/appointments/business-orders?${ordersQueryForView()}`);
+                    if (requestId !== ordersRequestRef.current) return;
 
                     if (appRes.data) {
                         setAppointments(appRes.data.appointments || []);
@@ -597,13 +626,13 @@ const Dashboard: React.FC = () => {
                     }
                 } catch (aErr) {
                     console.error("Appointments fetch failed:", aErr);
-                    setAppointments([]);
-                    setWaitlist([]);
                 }
 
             } catch (err: any) {
+                if (requestId !== ordersRequestRef.current) return;
                 setError('נכשלנו בטעינת נתוני לוח הבקרה. אנא רענן את העמוד.');
             } finally {
+                if (requestId !== ordersRequestRef.current) return;
                 dashboardLoadedRef.current = true;
                 setLoading(false);
             }
@@ -689,7 +718,17 @@ const Dashboard: React.FC = () => {
         setStaffServiceIds(member.services ? member.services.map((s: any) => s.id) : []);
     };
 
-    const countedAppointmentTotal = appointments.filter((app) =>
+    const shownAppointments = appointments.filter((app) => {
+        const key = appointmentDayKey(app.date);
+        if (calendarView === 'DAY') return key === selectedDate;
+        if (calendarView === 'WEEK') {
+            const range = weekRangeKeys(selectedDate);
+            return key >= range.start && key <= range.end;
+        }
+        return true;
+    });
+    const shownWaitlist = waitlist.filter((item) => appointmentDayKey(item.date) === selectedDate);
+    const countedAppointmentTotal = shownAppointments.filter((app) =>
         ['CONFIRMED', 'PENDING', 'PAID'].includes(String(app.status || '').toUpperCase())
     ).length;
 
@@ -697,6 +736,14 @@ const Dashboard: React.FC = () => {
         myBusiness?.subscriptionStatus === 'TRIAL' &&
         myBusiness?.trialEndsAt &&
         new Date(myBusiness.trialEndsAt).getTime() < Date.now();
+
+    if (searchParams.get('section') === 'settings') {
+        return (
+            <div className="min-h-screen bg-[#F4F7FB] flex flex-col" dir="rtl">
+                <Navbar />
+            </div>
+        );
+    }
 
     if (myBusiness && (myBusiness.subscriptionStatus === 'SUSPENDED' || isTrialExpired)) {
         const supportMessage = isTrialExpired
@@ -745,22 +792,18 @@ const Dashboard: React.FC = () => {
                             ? 'שירותים ומחירון'
                             : activeSection === 'staff'
                                 ? 'צוות ושעות פעילות'
-                                : activeSection === 'settings'
-                                    ? 'הגדרות ומדיניות'
-                                    : 'לוח בקרה וניהול יומן'}
+                                : 'לוח בקרה וניהול יומן'}
                     </h1>
                     <p className="text-xs text-gray-500 mt-1 break-words">
-                        {activeSection === 'calendar' ? (
-                            <>
-                                שלום <span className="font-bold text-gray-800">{user?.name}</span>, כאן אתה מנהל את סדר היום עבור{' '}
-                                <span className="font-black text-blue-600">{myBusiness?.name}</span>
-                            </>
-                        ) : activeSection === 'services' ? (
+                        {activeSection === 'services' ? (
                             'עריכת השירותים, משך הטיפול והמחיר שמוצגים ללקוחות.'
                         ) : activeSection === 'staff' ? (
                             'ניהול אנשי הצוות, ההרשאות ושעות הפעילות של העסק.'
                         ) : (
-                            'מדיניות ביטול, תזכורות, חלון ההזמנות ורשימת ההמתנה.'
+                            <>
+                                שלום <span className="font-bold text-gray-800">{user?.name}</span>, כאן אתה מנהל את סדר היום עבור{' '}
+                                <span className="font-black text-blue-600">{myBusiness?.name}</span>
+                            </>
                         )}
                     </p>
                 </div>
@@ -840,177 +883,6 @@ const Dashboard: React.FC = () => {
                     </div>
                 )}
 
-                {myBusiness && (
-                    <div
-                        hidden={activeSection !== 'settings' || loading}
-                        className="max-w-3xl bg-white rounded-2xl shadow-sm border border-gray-100 px-5 sm:px-6 text-right"
-                        dir="rtl"
-                    >
-                        <div className="py-5 border-b border-gray-100">
-                            <h2 className="text-base font-black text-gray-900">הגדרות ומדיניות</h2>
-                            <p className="text-[11px] text-gray-400 mt-1">מדיניות ביטול, תזכורות, חלון ההזמנות ורשימת ההמתנה של העסק</p>
-                        </div>
-                        <div className="divide-y divide-gray-100">
-                        <div className="grid grid-cols-1 items-start gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_18rem] sm:items-center sm:gap-8 [&>*]:min-w-0">
-                            <div>
-                                <span className="block text-xs font-black text-gray-800">⏳ מדיניות ביטול תור עצמי על ידי לקוח:</span>
-                                <span className="block text-[11px] text-gray-400">קבע כמה שעות מראש הלקוח רשאי לבטל תור בעצמו באפליקציה</span>
-                            </div>
-                            <select
-                                value={myBusiness.cancellationHours ?? 0}
-                                onChange={async (e) => {
-                                    const newHours = Number(e.target.value);
-                                    try {
-                                        await axiosClient.put('/business/update-my-business', {
-                                            ...myBusiness,
-                                            cancellationHours: newHours
-                                        });
-                                        setMyBusiness({ ...myBusiness, cancellationHours: newHours });
-                                        showToast('מדיניות הביטולים עודכנה בהצלחה!');
-                                    } catch {
-                                        showToast('נכשלנו בעדכון מדיניות הביטולים.');
-                                    }
-                                }}
-                                className={policyControlClass}
-                            >
-                                <option value={0}>ללא הגבלת זמן (מותר תמיד)</option>
-                                <option value={2}>עד 2 שעות לפני התור</option>
-                                <option value={6}>עד 6 שעות לפני התור</option>
-                                <option value={12}>עד 12 שעות לפני התור</option>
-                                <option value={24}>עד 24 שעות לפני התור</option>
-                                <option value={48}>עד 48 שעות לפני התור</option>
-                            </select>
-                        </div>
-                        <div className="grid grid-cols-1 items-start gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_18rem] sm:items-center sm:gap-8 [&>*]:min-w-0">
-                            <div>
-                                <span className="block text-xs font-black text-gray-800">תזכורת אוטומטית ללקוח לפני התור</span>
-                                <span className="block text-[11px] text-gray-400">התזכורת נשלחת לבד. כאן בוחרים כמה זמן מראש</span>
-                            </div>
-                            <select
-                                value={[1, 2, 3].includes(Number(myBusiness.reminderLeadHours)) ? myBusiness.reminderLeadHours : 2}
-                                onChange={async (e) => {
-                                    const reminderLeadHours = Number(e.target.value);
-                                    try {
-                                        await axiosClient.put('/business/update-my-business', {
-                                            ...myBusiness,
-                                            reminderLeadHours,
-                                        });
-                                        setMyBusiness({ ...myBusiness, reminderLeadHours });
-                                        showToast('מועד התזכורת האוטומטית עודכן.');
-                                    } catch {
-                                        showToast('נכשלנו בעדכון מועד התזכורת.');
-                                    }
-                                }}
-                                className={policyControlClass}
-                            >
-                                <option value={1}>שעה לפני התור</option>
-                                <option value={2}>שעתיים לפני התור</option>
-                                <option value={3}>3 שעות לפני התור</option>
-                            </select>
-                        </div>
-                        <div className="grid grid-cols-1 items-start gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_18rem] sm:items-center sm:gap-8 [&>*]:min-w-0">
-                            <div>
-                                <span className="block text-xs font-black text-gray-800">מדיניות זמן מינימום מראש לקביעת תור</span>
-                                <span className="block text-[11px] text-gray-400">משבצות שקרובות מדי לזמן הנוכחי לא יוצגו ללקוחות</span>
-                            </div>
-                            <select
-                                value={[0, 30, 60, 120, 180].includes(Number(myBusiness.minAdvanceMinutes)) ? myBusiness.minAdvanceMinutes : 0}
-                                onChange={async (e) => {
-                                    const minAdvanceMinutes = Number(e.target.value);
-                                    try {
-                                        await axiosClient.put('/business/update-my-business', {
-                                            ...myBusiness,
-                                            minAdvanceMinutes,
-                                        });
-                                        setMyBusiness({ ...myBusiness, minAdvanceMinutes });
-                                        showToast('מדיניות זמן המינימום מראש עודכנה.');
-                                    } catch {
-                                        showToast('נכשלנו בעדכון מדיניות זמן המינימום.');
-                                    }
-                                }}
-                                className={policyControlClass}
-                            >
-                                <option value={0}>ללא הגבלה</option>
-                                <option value={30}>30 דקות לפני</option>
-                                <option value={60}>שעה לפני</option>
-                                <option value={120}>שעתיים לפני</option>
-                                <option value={180}>3 שעות לפני</option>
-                            </select>
-                        </div>
-                        <div className="grid grid-cols-1 items-start gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_18rem] sm:items-center sm:gap-8 [&>*]:min-w-0">
-                            <div>
-                                <span className="block text-xs font-black text-gray-800">פתיחת יומן להזמנות עד תאריך</span>
-                                <span className="block text-[11px] text-gray-400">לקוחות יוכלו לקבוע תור עד התאריך הזה. התצוגה עוקבת אחרי מתג לוח לועזי / לוח עברי</span>
-                            </div>
-                            <div className="w-full">
-                                {(() => {
-                                    const storedUntil = String(myBusiness.bookingOpenUntil || '').slice(0, 10);
-                                    const fallbackDays = [14, 30, 60, 90].includes(Number(myBusiness.maxAdvanceDays)) ? Number(myBusiness.maxAdvanceDays) : 30;
-                                    const bookingOpenUntilValue = /^\d{4}-\d{2}-\d{2}$/.test(storedUntil)
-                                        ? storedUntil
-                                        : shiftIsoDays(jerusalemTodayKey(), fallbackDays);
-                                    const saveBookingOpenUntil = async (iso: string) => {
-                                        if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return;
-                                        if (iso < jerusalemTodayKey()) {
-                                            showToast('תאריך הפתיחה חייב להיות היום או תאריך עתידי.');
-                                            return;
-                                        }
-                                        try {
-                                            await axiosClient.put('/business/update-my-business', {
-                                                ...myBusiness,
-                                                bookingOpenUntil: iso,
-                                            });
-                                            setMyBusiness({ ...myBusiness, bookingOpenUntil: iso });
-                                            showToast('תאריך פתיחת היומן עודכן.');
-                                        } catch {
-                                            showToast('נכשלנו בעדכון תאריך פתיחת היומן.');
-                                        }
-                                    };
-                                    return calendarSystem === 'hebrew' ? (
-                                        <HebrewDatePicker value={bookingOpenUntilValue} onChange={saveBookingOpenUntil} min={jerusalemTodayKey()} className="bg-gray-50" />
-                                    ) : (
-                                        <input
-                                            type="date"
-                                            value={bookingOpenUntilValue}
-                                            min={jerusalemTodayKey()}
-                                            onChange={(e) => { if (e.target.value) saveBookingOpenUntil(e.target.value); }}
-                                            className={policyControlClass}
-                                        />
-                                    );
-                                })()}
-                            </div>
-                        </div>
-                        <div className="grid grid-cols-1 items-start gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_18rem] sm:items-center sm:gap-8 [&>*]:min-w-0">
-                            <div>
-                                <span className="block text-xs font-black text-gray-800">מדיניות פקיעת רשימת המתנה לפני התור</span>
-                                <span className="block text-[11px] text-gray-400">המתנה שלא שובצה עד הזמן הזה לפני התור נמחקת, והלקוח מקבל הודעה</span>
-                            </div>
-                            <select
-                                value={[30, 60, 120, 180].includes(Number(myBusiness.waitlistCutoffMinutes)) ? myBusiness.waitlistCutoffMinutes : 60}
-                                onChange={async (e) => {
-                                    const waitlistCutoffMinutes = Number(e.target.value);
-                                    try {
-                                        await axiosClient.put('/business/update-my-business', {
-                                            ...myBusiness,
-                                            waitlistCutoffMinutes,
-                                        });
-                                        setMyBusiness({ ...myBusiness, waitlistCutoffMinutes });
-                                        showToast('מדיניות פקיעת רשימת ההמתנה עודכנה.');
-                                    } catch {
-                                        showToast('נכשלנו בעדכון מדיניות רשימת ההמתנה.');
-                                    }
-                                }}
-                                className={policyControlClass}
-                            >
-                                <option value={30}>30 דקות לפני התור</option>
-                                <option value={60}>שעה לפני התור (ברירת מחדל)</option>
-                                <option value={120}>שעתיים לפני התור</option>
-                                <option value={180}>3 שעות לפני התור</option>
-                            </select>
-                        </div>
-                        </div>
-                    </div>
-                )}
                 {error && <div className="mb-6 p-4 bg-red-50 text-red-700 border border-red-200 rounded-xl text-sm text-right" dir="rtl">{error}</div>}
                 {loading ? (
                     <div className="text-center py-12 text-gray-500 text-lg font-medium animate-pulse">טוען את לוח הזמנים...</div>
@@ -1032,10 +904,10 @@ const Dashboard: React.FC = () => {
                                     <div className="flex flex-wrap items-center gap-3">
                                         <h2 className="text-sm font-black text-gray-800 text-right">
                                             {calendarView === 'DAY'
-                                                ? `📅 סדר יום: ${calendarSystem === 'hebrew' ? `${hebrewDayInfo(selectedDate).dateLabel} ${hebrewDayInfo(selectedDate).yearLabel}` : new Date(selectedDate).toLocaleDateString('he-IL')}`
+                                                ? `📅 סדר יום: ${calendarSystem === 'hebrew' ? `${hebrewDayInfo(selectedDate).dateLabel} ${hebrewDayInfo(selectedDate).yearLabel}` : localNoonFromKey(selectedDate).toLocaleDateString('he-IL')}`
                                                 : calendarView === 'WEEK'
                                                     ? '🗓️ פריסה שבועית (7 ימים)'
-                                                    : `📆 מבט חודשי (${calendarSystem === 'hebrew' ? hebrewMonthHeading(new Date(selectedDate).getFullYear(), new Date(selectedDate).getMonth() + 1) : new Date(selectedDate).toLocaleDateString('he-IL', { month: 'long', year: 'numeric' })})`}
+                                                    : `📆 מבט חודשי (${calendarSystem === 'hebrew' ? hebrewMonthHeading(parseCalendarKey(selectedDate).year, parseCalendarKey(selectedDate).month) : localNoonFromKey(selectedDate).toLocaleDateString('he-IL', { month: 'long', year: 'numeric' })})`}
                                         </h2>
                                         <div className="bg-slate-100 p-1 rounded-xl flex items-center text-[11px] font-black">
                                             <button type="button" onClick={() => chooseCalendarSystem('gregorian')} className={`min-h-8 px-2.5 py-1 rounded-lg transition-all duration-200 cursor-pointer ${calendarSystem === 'gregorian' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-200/70'}`}>לוח לועזי</button>
@@ -1111,11 +983,9 @@ const Dashboard: React.FC = () => {
                                             </div>
                                             <div className="grid grid-cols-7 gap-1.5">
                                                 {(() => {
-                                                    const base = new Date(selectedDate);
-                                                    const year = base.getFullYear();
-                                                    const month = base.getMonth();
-                                                    const firstDayIndex = new Date(year, month, 1).getDay();
-                                                    const daysInMonth = new Date(year, month + 1, 0).getDate();
+                                                    const { year, month } = parseCalendarKey(selectedDate);
+                                                    const firstDayIndex = new Date(year, month - 1, 1).getDay();
+                                                    const daysInMonth = new Date(year, month, 0).getDate();
                                                     const cells = [];
 
                                                     for (let i = 0; i < firstDayIndex; i++) {
@@ -1123,9 +993,9 @@ const Dashboard: React.FC = () => {
                                                     }
 
                                                     for (let day = 1; day <= daysInMonth; day++) {
-                                                        const cellDateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                                                        const cellDateStr = calendarKeyFromParts(year, month, day);
                                                         const count = appointments.filter(
-                                                            (a: any) => new Date(a.date).toISOString().split('T')[0] === cellDateStr
+                                                            (a: any) => appointmentDayKey(a.date) === cellDateStr
                                                         ).length;
                                                         const isSelected = cellDateStr === selectedDate;
                                                         const heb = calendarSystem === 'hebrew' ? hebrewDayInfo(cellDateStr) : null;
@@ -1166,11 +1036,11 @@ const Dashboard: React.FC = () => {
                                     ) : (
 
 
-                                        appointments.length === 0 ? (
+                                        shownAppointments.length === 0 ? (
                                             <div className="text-center py-12 text-xs font-bold text-gray-400 bg-white rounded-xl border border-dashed border-gray-200">אין תורים רשומים ביומן לתאריך זה.</div>
                                         ) : (
                                             <div className="space-y-4" dir="rtl">
-                                                {appointments.map((app: any) => {
+                                                {shownAppointments.map((app: any) => {
                                                     const isPending = app.status === 'PENDING' || app.status === 'WAITING';
                                                     const isCanceled = app.status === 'CANCELED';
                                                     const isNoShow = app.status === 'NO_SHOW';
@@ -1184,12 +1054,11 @@ const Dashboard: React.FC = () => {
                                                                     <span className="inline-block mb-1 px-2 py-0.5 bg-blue-50 text-blue-700 text-[10px] font-black rounded-md">
                                                                         📆 {calendarSystem === 'hebrew'
                                                                             ? (() => {
-                                                                                const shown = new Date(app.date);
-                                                                                const key = `${shown.getFullYear()}-${String(shown.getMonth() + 1).padStart(2, '0')}-${String(shown.getDate()).padStart(2, '0')}`;
+                                                                                const key = appointmentDayKey(app.date);
                                                                                 const heb = hebrewDayInfo(key);
                                                                                 return `${heb.dateLabel}${heb.holiday ? ` · ${heb.holiday}` : ''}`;
                                                                             })()
-                                                                            : new Date(app.date).toLocaleDateString('he-IL', { weekday: 'long', day: '2-digit', month: '2-digit' })}
+                                                                            : localNoonFromKey(appointmentDayKey(app.date)).toLocaleDateString('he-IL', { weekday: 'long', day: '2-digit', month: '2-digit' })}
                                                                     </span>
                                                                 )}
 
@@ -1381,16 +1250,16 @@ const Dashboard: React.FC = () => {
 
                             <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden text-right" dir="rtl">
                                 <div className="px-6 py-4 border-b border-gray-100 bg-red-50/30 text-right flex justify-between items-center w-full" dir="rtl">
-                                    <h3 className="text-xs font-black text-red-800 text-right">🔔 לקוחות בהמתנה להיום ({new Date(selectedDate).toLocaleDateString('he-IL')})</h3>
-                                    <span className="text-[10px] bg-red-100 text-red-700 px-2 py-0.5 rounded-full font-bold">{waitlist.length} ממתינים</span>
+                                    <h3 className="text-xs font-black text-red-800 text-right">🔔 לקוחות בהמתנה להיום ({localNoonFromKey(selectedDate).toLocaleDateString('he-IL')})</h3>
+                                    <span className="text-[10px] bg-red-100 text-red-700 px-2 py-0.5 rounded-full font-bold">{shownWaitlist.length} ממתינים</span>
                                 </div>
 
                                 <div className="p-5 text-right">
-                                    {waitlist.length === 0 ? (
+                                    {shownWaitlist.length === 0 ? (
                                         <div className="text-center py-6 text-[11px] font-bold text-gray-400 bg-gray-50/50 rounded-xl border border-dashed border-gray-200 p-4">אין לקוחות ברשימת ההמתנה לתאריך זה.</div>
                                     ) : (
                                         <div className="space-y-3" dir="rtl">
-                                            {waitlist.map((waitItem: any) => (
+                                            {shownWaitlist.map((waitItem: any) => (
                                                 <div key={waitItem.id} className="p-3 bg-red-50/20 border border-red-100/50 rounded-xl flex items-center justify-between gap-3 text-right" dir="rtl">
                                                     <div className="text-right">
                                                         <p className="text-xs font-black text-gray-800 text-right">{waitItem.client?.name}</p>

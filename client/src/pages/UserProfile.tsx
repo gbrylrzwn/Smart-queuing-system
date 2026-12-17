@@ -6,10 +6,49 @@ import Navbar from '../components/layout/Navbar';
 import { showToast } from '../components/common/GlobalAlertModal';
 import QueueScreenLaunch from '../components/business/QueueScreenLaunch';
 import AdminDevicesCard from '../components/admin/AdminDevicesCard';
+import HebrewDatePicker from '../components/common/HebrewDatePicker';
+import { loadCalendarSystem, CalendarSystem } from '../utils/hebrewCalendar';
 import { registerBiometricPasskey, getBiometricCapability, BiometricCapability } from '../utils/passkeyHelper';
 import { emailError, mobilePhoneError } from '../utils/validation';
 
-type OwnerTab = 'personal' | 'business';
+type OwnerSettingsSection = 'menu' | 'personal' | 'business' | 'policy' | 'reminders';
+
+const ownerSettingsSection = (params: URLSearchParams): OwnerSettingsSection => {
+  if (params.get('tab') === 'connections') return 'business';
+  const section = params.get('section');
+  if (section === 'personal' || section === 'business' || section === 'policy' || section === 'reminders') return section;
+  return 'menu';
+};
+
+const jerusalemTodayKey = () => new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Jerusalem',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+}).format(new Date());
+
+const shiftIsoDays = (iso: string, days: number) => {
+  const [year, month, day] = iso.split('-').map(Number);
+  const date = new Date(year, (month || 1) - 1, (day || 1) + days, 12, 0, 0, 0);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+};
+
+const policyControlClass = 'w-full px-3.5 py-2 border border-gray-200 bg-gray-50 rounded-xl text-xs font-black text-gray-800 cursor-pointer';
+
+const OWNER_SETTINGS_GROUPS: Array<{ id: Exclude<OwnerSettingsSection, 'menu'>; title: string; description: string; tint: string }> = [
+  { id: 'personal', title: 'פרופיל אישי ואבטחה', description: 'שם מלא, טלפון נייד, אימייל ופרטי התחברות', tint: 'bg-blue-100 text-blue-700' },
+  { id: 'business', title: 'פרופיל העסק וחיבורים', description: 'פרטי העסק, שיתוף קישור והגדרות חיבורים', tint: 'bg-emerald-100 text-emerald-700' },
+  { id: 'policy', title: 'מדיניות תורים וביטולים', description: 'הגבלת ביטול עצמי, זמן מינימום מראש ופתיחת היומן', tint: 'bg-amber-100 text-amber-700' },
+  { id: 'reminders', title: 'תזכורות ורשימת המתנה', description: 'תזכורת אוטומטית לפני התור ופקיעת רשימת ההמתנה', tint: 'bg-violet-100 text-violet-700' },
+];
+
+const SettingsGlyph: React.FC<{ id: Exclude<OwnerSettingsSection, 'menu'> }> = ({ id }) => {
+  const common = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, className: 'w-5 h-5', 'aria-hidden': true as const };
+  if (id === 'personal') return <svg {...common}><circle cx="12" cy="8" r="3.2" /><path strokeLinecap="round" d="M5 19.2c1.4-3 3.8-4.4 7-4.4s5.6 1.4 7 4.4" /></svg>;
+  if (id === 'business') return <svg {...common}><path strokeLinecap="round" strokeLinejoin="round" d="M4 20V8l8-4 8 4v12" /><path strokeLinecap="round" d="M9 20v-6h6v6M4 20h16" /></svg>;
+  if (id === 'policy') return <svg {...common}><rect x="4" y="5" width="16" height="15" rx="2" /><path strokeLinecap="round" d="M8 3.5v3M16 3.5v3M8 11h8M8 15h5" /></svg>;
+  return <svg {...common}><path strokeLinecap="round" strokeLinejoin="round" d="M6 9a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8" /><path strokeLinecap="round" d="M10 19.5a2 2 0 0 0 4 0" /></svg>;
+};
 
 const UserProfile: React.FC = () => {
   const { user, updateUser, logout } = useAuth();
@@ -40,7 +79,7 @@ const UserProfile: React.FC = () => {
   const [cancelingBusiness, setCancelingBusiness] = useState<boolean>(false);
   const [myBusiness, setMyBusiness] = useState<any>(null);
   const [businessLoading, setBusinessLoading] = useState<boolean>(false);
-  const [ownerTab, setOwnerTab] = useState<OwnerTab>('personal');
+  const [calendarSystem] = useState<CalendarSystem>(loadCalendarSystem);
 
   const [currentPassword, setCurrentPassword] = useState<string>('');
   const [newPassword, setNewPassword] = useState<string>('');
@@ -113,13 +152,6 @@ const UserProfile: React.FC = () => {
 
   useEffect(() => {
     if (user?.role !== 'BUSINESS_OWNER') return;
-    if (searchParams.get('tab') === 'connections') {
-      setOwnerTab('business');
-    }
-  }, [user?.role, searchParams]);
-
-  useEffect(() => {
-    if (user?.role !== 'BUSINESS_OWNER') return;
     let active = true;
     setBusinessLoading(true);
     axiosClient
@@ -150,6 +182,17 @@ const UserProfile: React.FC = () => {
       imageUrl,
     });
     setMyBusiness((prev: any) => (prev ? { ...prev, imageUrl: res.data?.business?.imageUrl || imageUrl } : prev));
+  };
+
+  const saveBusinessPatch = async (patch: Record<string, unknown>, success: string, failure: string) => {
+    if (!myBusiness) return;
+    try {
+      const res = await axiosClient.put('/business/update-my-business', { ...myBusiness, ...patch });
+      setMyBusiness((current: any) => (current ? { ...current, ...(res.data?.business || {}), ...patch } : current));
+      showToast(success);
+    } catch {
+      showToast(failure);
+    }
   };
 
   const profileDirty =
@@ -345,8 +388,13 @@ const UserProfile: React.FC = () => {
   const waitingOn = Boolean(myBusiness?.hasWaitingRoomAddon);
   const kioskOn = Boolean(myBusiness?.hasKioskAddon);
   const googleConnected = Boolean(myBusiness?.googleRefreshToken);
-  const showPersonal = !isOwner || ownerTab === 'personal';
-  const showBusiness = isOwner && ownerTab === 'business';
+  const ownerSection: OwnerSettingsSection = isOwner ? ownerSettingsSection(searchParams) : 'personal';
+  const activeOwnerGroup = OWNER_SETTINGS_GROUPS.find((group) => group.id === ownerSection);
+  const showOwnerMenu = isOwner && ownerSection === 'menu';
+  const showPersonal = !isOwner || ownerSection === 'personal';
+  const showBusiness = isOwner && ownerSection === 'business';
+  const showPolicy = isOwner && ownerSection === 'policy';
+  const showReminders = isOwner && ownerSection === 'reminders';
 
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col font-sans relative" dir="rtl">
@@ -363,38 +411,55 @@ const UserProfile: React.FC = () => {
     ✕
   </button>
 
-          <div className="flex flex-col items-center border-b border-gray-50 pb-6 mb-8">
-            <div className="w-20 h-20 bg-gradient-to-tr from-blue-500 to-indigo-600 rounded-3xl flex items-center justify-center text-white text-2xl font-black shadow-lg shadow-blue-500/20 mb-3">
-              {name.charAt(0).toUpperCase()}
-            </div>
-            <h2 className="text-xl font-black text-gray-800 text-center">הגדרות ופרטי חשבון</h2>
-            <p className="text-xs text-gray-400 font-bold mt-1 text-center">עריכת פרטים אישיים וניהול החשבון</p>
+          <div className="flex flex-col items-center border-b border-gray-50 pb-6 mb-6">
+            {!isOwner && (
+              <div className="w-20 h-20 bg-gradient-to-tr from-blue-500 to-indigo-600 rounded-3xl flex items-center justify-center text-white text-2xl font-black shadow-lg shadow-blue-500/20 mb-3">
+                {name.charAt(0).toUpperCase()}
+              </div>
+            )}
+            {isOwner && ownerSection !== 'menu' && (
+              <button
+                type="button"
+                onClick={() => navigate('/profile')}
+                className="self-start mb-4 inline-flex items-center gap-1.5 text-xs font-black text-blue-700 hover:text-blue-800 cursor-pointer"
+              >
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 6l6 6-6 6" />
+                </svg>
+                חזרה להגדרות
+              </button>
+            )}
+            <h2 className="text-xl font-black text-gray-800 text-center">
+              {isOwner ? (activeOwnerGroup?.title || 'הגדרות') : 'הגדרות ופרטי חשבון'}
+            </h2>
+            <p className="text-xs text-gray-400 font-bold mt-1 text-center">
+              {isOwner
+                ? (activeOwnerGroup?.description || 'כל הגדרות החשבון, העסק והיומן במקום אחד')
+                : 'עריכת פרטים אישיים וניהול החשבון'}
+            </p>
           </div>
 
-          {isOwner && (
-            <div className="grid grid-cols-2 gap-1 p-1 mb-8 bg-gray-100 rounded-2xl" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={ownerTab === 'personal'}
-                onClick={() => setOwnerTab('personal')}
-                className={`px-3 py-2.5 rounded-xl text-[11px] sm:text-xs font-black leading-tight text-center cursor-pointer transition-all ${
-                  ownerTab === 'personal' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-800'
-                }`}
-              >
-                פרטים אישיים ואבטחה
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={ownerTab === 'business'}
-                onClick={() => setOwnerTab('business')}
-                className={`px-3 py-2.5 rounded-xl text-[11px] sm:text-xs font-black leading-tight text-center cursor-pointer transition-all ${
-                  ownerTab === 'business' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-800'
-                }`}
-              >
-                פרופיל העסק וחיבורים
-              </button>
+          {showOwnerMenu && (
+            <div className="divide-y divide-gray-100" role="list">
+              {OWNER_SETTINGS_GROUPS.map((group) => (
+                <button
+                  key={group.id}
+                  type="button"
+                  onClick={() => navigate(`/profile?section=${group.id}`)}
+                  className="w-full flex items-center gap-3 py-3.5 text-right cursor-pointer hover:bg-slate-50 rounded-2xl px-1"
+                >
+                  <span className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${group.tint}`}>
+                    <SettingsGlyph id={group.id} />
+                  </span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-sm font-black text-gray-900">{group.title}</span>
+                    <span className="block text-[11px] font-bold text-gray-400 mt-0.5 leading-relaxed">{group.description}</span>
+                  </span>
+                  <svg className="w-4 h-4 text-gray-300 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M15 6l-6 6 6 6" />
+                  </svg>
+                </button>
+              ))}
             </div>
           )}
 
@@ -884,6 +949,36 @@ const UserProfile: React.FC = () => {
                 )}
               </div>
 
+              {myBusiness?.id && (
+                <div className="pt-6 border-t border-gray-100">
+                  <h3 className="text-sm font-black text-gray-800">שיתוף קישור להזמנת תור</h3>
+                  <p className="text-[11px] font-bold text-gray-400 mt-1 leading-relaxed">הקישור ששולחים ללקוחות כדי לקבוע תור אונליין.</p>
+                  <div className="mt-3 flex flex-col sm:flex-row gap-2">
+                    <input
+                      readOnly
+                      dir="ltr"
+                      value={`${window.location.origin}/business/${myBusiness.id}`}
+                      className="flex-1 px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold text-gray-700 bg-gray-50"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const link = `${window.location.origin}/business/${myBusiness.id}`;
+                        try {
+                          await navigator.clipboard.writeText(link);
+                          showToast('הקישור הועתק.');
+                        } catch {
+                          showToast('לא הצלחנו להעתיק את הקישור.');
+                        }
+                      }}
+                      className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-black cursor-pointer"
+                    >
+                      העתקת קישור
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="pt-6 border-t border-gray-100">
                 <h3 className="text-sm font-black text-gray-800">אופן חישוב ההכנסות</h3>
                 <p className="text-[11px] font-bold text-gray-400 mt-1 leading-relaxed">
@@ -965,6 +1060,122 @@ const UserProfile: React.FC = () => {
                 )}
               </div>
             </div>
+          )}
+
+          {showPolicy && myBusiness && (
+            <div className="divide-y divide-gray-100 text-right" dir="rtl">
+              <div className="grid grid-cols-1 items-start gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_16rem] sm:items-center">
+                <div>
+                  <span className="block text-xs font-black text-gray-800">מדיניות ביטול תור עצמי על ידי לקוח:</span>
+                  <span className="block text-[11px] text-gray-400">קבע כמה שעות מראש הלקוח רשאי לבטל תור בעצמו באפליקציה</span>
+                </div>
+                <select
+                  value={myBusiness.cancellationHours ?? 0}
+                  onChange={(e) => saveBusinessPatch({ cancellationHours: Number(e.target.value) }, 'מדיניות הביטולים עודכנה בהצלחה!', 'נכשלנו בעדכון מדיניות הביטולים.')}
+                  className={policyControlClass}
+                >
+                  <option value={0}>ללא הגבלת זמן (מותר תמיד)</option>
+                  <option value={2}>עד 2 שעות לפני התור</option>
+                  <option value={6}>עד 6 שעות לפני התור</option>
+                  <option value={12}>עד 12 שעות לפני התור</option>
+                  <option value={24}>עד 24 שעות לפני התור</option>
+                  <option value={48}>עד 48 שעות לפני התור</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-1 items-start gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_16rem] sm:items-center">
+                <div>
+                  <span className="block text-xs font-black text-gray-800">מדיניות זמן מינימום מראש לקביעת תור</span>
+                  <span className="block text-[11px] text-gray-400">משבצות שקרובות מדי לזמן הנוכחי לא יוצגו ללקוחות</span>
+                </div>
+                <select
+                  value={[0, 30, 60, 120, 180].includes(Number(myBusiness.minAdvanceMinutes)) ? myBusiness.minAdvanceMinutes : 0}
+                  onChange={(e) => saveBusinessPatch({ minAdvanceMinutes: Number(e.target.value) }, 'מדיניות זמן המינימום מראש עודכנה.', 'נכשלנו בעדכון מדיניות זמן המינימום.')}
+                  className={policyControlClass}
+                >
+                  <option value={0}>ללא הגבלה</option>
+                  <option value={30}>30 דקות לפני</option>
+                  <option value={60}>שעה לפני</option>
+                  <option value={120}>שעתיים לפני</option>
+                  <option value={180}>3 שעות לפני</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-1 items-start gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_16rem] sm:items-center">
+                <div>
+                  <span className="block text-xs font-black text-gray-800">פתיחת יומן להזמנות עד תאריך</span>
+                  <span className="block text-[11px] text-gray-400">לקוחות יוכלו לקבוע תור עד התאריך הזה. התצוגה עוקבת אחרי מתג לוח לועזי / לוח עברי</span>
+                </div>
+                <div className="w-full">
+                  {(() => {
+                    const storedUntil = String(myBusiness.bookingOpenUntil || '').slice(0, 10);
+                    const fallbackDays = [14, 30, 60, 90].includes(Number(myBusiness.maxAdvanceDays)) ? Number(myBusiness.maxAdvanceDays) : 30;
+                    const bookingOpenUntilValue = /^\d{4}-\d{2}-\d{2}$/.test(storedUntil)
+                      ? storedUntil
+                      : shiftIsoDays(jerusalemTodayKey(), fallbackDays);
+                    const saveBookingOpenUntil = (iso: string) => {
+                      if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return;
+                      if (iso < jerusalemTodayKey()) {
+                        showToast('תאריך הפתיחה חייב להיות היום או תאריך עתידי.');
+                        return;
+                      }
+                      saveBusinessPatch({ bookingOpenUntil: iso }, 'תאריך פתיחת היומן עודכן.', 'נכשלנו בעדכון תאריך פתיחת היומן.');
+                    };
+                    return calendarSystem === 'hebrew' ? (
+                      <HebrewDatePicker value={bookingOpenUntilValue} onChange={saveBookingOpenUntil} min={jerusalemTodayKey()} className="bg-gray-50" />
+                    ) : (
+                      <input
+                        type="date"
+                        value={bookingOpenUntilValue}
+                        min={jerusalemTodayKey()}
+                        onChange={(e) => { if (e.target.value) saveBookingOpenUntil(e.target.value); }}
+                        className={policyControlClass}
+                      />
+                    );
+                  })()}
+                </div>
+              </div>
+            </div>
+          )}
+          {showPolicy && !myBusiness && (
+            <p className="text-xs font-bold text-gray-500">{businessLoading ? 'טוען את פרופיל העסק...' : 'לא נמצא עסק משויך לחשבון.'}</p>
+          )}
+
+          {showReminders && myBusiness && (
+            <div className="divide-y divide-gray-100 text-right" dir="rtl">
+              <div className="grid grid-cols-1 items-start gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_16rem] sm:items-center">
+                <div>
+                  <span className="block text-xs font-black text-gray-800">תזכורת אוטומטית ללקוח לפני התור</span>
+                  <span className="block text-[11px] text-gray-400">התזכורת נשלחת לבד. כאן בוחרים כמה זמן מראש</span>
+                </div>
+                <select
+                  value={[1, 2, 3].includes(Number(myBusiness.reminderLeadHours)) ? myBusiness.reminderLeadHours : 2}
+                  onChange={(e) => saveBusinessPatch({ reminderLeadHours: Number(e.target.value) }, 'מועד התזכורת האוטומטית עודכן.', 'נכשלנו בעדכון מועד התזכורת.')}
+                  className={policyControlClass}
+                >
+                  <option value={1}>שעה לפני התור</option>
+                  <option value={2}>שעתיים לפני התור</option>
+                  <option value={3}>3 שעות לפני התור</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-1 items-start gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_16rem] sm:items-center">
+                <div>
+                  <span className="block text-xs font-black text-gray-800">מדיניות פקיעת רשימת המתנה לפני התור</span>
+                  <span className="block text-[11px] text-gray-400">המתנה שלא שובצה עד הזמן הזה לפני התור נמחקת, והלקוח מקבל הודעה</span>
+                </div>
+                <select
+                  value={[30, 60, 120, 180].includes(Number(myBusiness.waitlistCutoffMinutes)) ? myBusiness.waitlistCutoffMinutes : 60}
+                  onChange={(e) => saveBusinessPatch({ waitlistCutoffMinutes: Number(e.target.value) }, 'מדיניות פקיעת רשימת ההמתנה עודכנה.', 'נכשלנו בעדכון מדיניות רשימת ההמתנה.')}
+                  className={policyControlClass}
+                >
+                  <option value={30}>30 דקות לפני התור</option>
+                  <option value={60}>שעה לפני התור (ברירת מחדל)</option>
+                  <option value={120}>שעתיים לפני התור</option>
+                  <option value={180}>3 שעות לפני התור</option>
+                </select>
+              </div>
+            </div>
+          )}
+          {showReminders && !myBusiness && (
+            <p className="text-xs font-bold text-gray-500">{businessLoading ? 'טוען את פרופיל העסק...' : 'לא נמצא עסק משויך לחשבון.'}</p>
           )}
 
         </div>

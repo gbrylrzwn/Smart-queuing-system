@@ -46,7 +46,8 @@ test.describe('Mobile 390x844 across all seven interfaces', () => {
     await expect(page.getByText('ניהול שירותים ומחירון')).toBeVisible();
     await assertNoHorizontalOverflow(page);
     await page.getByRole('button', { name: 'פתח תפריט' }).click();
-    await page.getByRole('button', { name: 'הגדרות ומדיניות יומן' }).click();
+    await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
+    await page.getByRole('button', { name: /מדיניות תורים וביטולים/ }).click();
     await expect(page.getByText('מדיניות ביטול תור עצמי על ידי לקוח:')).toBeVisible();
     await assertNoHorizontalOverflow(page);
     await page.goto('/financial-analytics');

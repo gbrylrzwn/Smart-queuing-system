@@ -16,7 +16,7 @@ const OWNER_LINKS: OwnerLink[] = [
     {
         href: '/dashboard',
         label: 'ניהול יומן',
-        isActive: (pathname, section) => pathname === '/dashboard' && section !== 'services' && section !== 'staff' && section !== 'settings',
+        isActive: (pathname, section) => pathname === '/dashboard' && section !== 'services' && section !== 'staff',
     },
     {
         href: '/dashboard?section=services',
@@ -29,9 +29,9 @@ const OWNER_LINKS: OwnerLink[] = [
         isActive: (pathname, section) => pathname === '/dashboard' && section === 'staff',
     },
     {
-        href: '/dashboard?section=settings',
-        label: 'הגדרות ומדיניות',
-        isActive: (pathname, section) => pathname === '/dashboard' && section === 'settings',
+        href: '/profile',
+        label: 'הגדרות',
+        isActive: (pathname) => pathname === '/profile',
     },
     {
         href: '/business-history',
