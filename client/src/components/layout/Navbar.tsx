@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Settings } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { http } from '../../api/http';
 import { SmartQueueLogo } from '../common/SmartQueueLogo';
@@ -132,18 +133,15 @@ const Navbar: React.FC = () => {
                                 </Suspense>
                                 <Link
                                     to="/profile"
-                                    aria-label="הגדרות ופרופיל העסק"
+                                    title="הגדרות"
+                                    aria-label="הגדרות"
                                     aria-current={pathname === '/profile' ? 'page' : undefined}
                                     className={`inline-flex items-center justify-center w-10 h-10 rounded-lg transition-colors ${pathname === '/profile'
                                         ? 'bg-blue-600 text-white shadow-sm'
-                                        : 'text-slate-700 font-medium hover:bg-white/85 hover:text-blue-700 hover:shadow-xs'
+                                        : 'text-slate-700 font-medium hover:bg-white hover:text-blue-700 hover:shadow-xs'
                                         }`}
                                 >
-                                    <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                                        <path strokeLinecap="round" strokeLinejoin="round" d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-                                        <circle cx="9" cy="7" r="4" />
-                                        <path strokeLinecap="round" strokeLinejoin="round" d="M19 8v6M22 11h-6" />
-                                    </svg>
+                                    <Settings className="w-5 h-5" strokeWidth={2} aria-hidden="true" />
                                 </Link>
                             </div>
                         ) : (

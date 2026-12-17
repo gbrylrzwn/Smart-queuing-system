@@ -29,11 +29,6 @@ const OWNER_LINKS: OwnerLink[] = [
         isActive: (pathname, section) => pathname === '/dashboard' && section === 'staff',
     },
     {
-        href: '/profile',
-        label: 'הגדרות',
-        isActive: (pathname) => pathname === '/profile',
-    },
-    {
         href: '/business-history',
         label: 'היסטוריית תורים',
         isActive: (pathname) => pathname === '/business-history',
