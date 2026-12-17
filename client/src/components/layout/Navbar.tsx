@@ -60,10 +60,10 @@ const Navbar: React.FC = () => {
 
     return (
         <>
-            <nav className={`bg-white shadow-sm border-b relative z-40 ${showAdminNav ? 'sticky top-0 border-slate-200' : 'border-gray-100'}`} dir="rtl">
-                <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
-                    <div className="flex justify-between h-16 items-center gap-2" style={{ height: '4rem' }}>
-                        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <nav className={`bg-white border-b relative z-40 ${showAdminNav ? 'sticky top-0 border-slate-200' : 'shadow-sm border-gray-100'}`} dir="rtl">
+                <div className={`mx-auto ${showAdminNav ? 'max-w-7xl px-4 sm:px-6' : 'max-w-7xl px-3 sm:px-6 lg:px-8'}`}>
+                    <div className={`flex items-center gap-2 sm:gap-3 ${showAdminNav ? 'h-16' : 'h-16 justify-between'}`} style={showAdminNav ? undefined : { height: '4rem' }}>
+                        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 shrink-0">
                             <button
                                 type="button"
                                 onPointerDown={() => { void loadNavbarDrawer(); }}
@@ -84,6 +84,25 @@ const Navbar: React.FC = () => {
                             </Link>
                         </div>
 
+                        {showAdminNav && (
+                            <div className="hidden lg:flex flex-1 items-center justify-center min-w-0">
+                                <AdminGroupedNav supportUnread={supportUnread} />
+                            </div>
+                        )}
+
+                        {showAdminNav ? (
+                            <div className="hidden lg:flex items-center shrink-0">
+                                <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm font-bold text-slate-700">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
+                                    ניהול מערכת
+                                    {supportUnread > 0 && (
+                                        <span className="min-w-[18px] h-[18px] px-1 bg-red-500 text-white text-[10px] font-black rounded-full flex items-center justify-center">
+                                            {supportUnread > 99 ? '99+' : supportUnread}
+                                        </span>
+                                    )}
+                                </span>
+                            </div>
+                        ) : (
                         <div className="flex items-center gap-3 sm:gap-5 text-sm font-medium shrink-0">
                             {!user ? (
                                 <div className="hidden md:flex items-center gap-4">
@@ -123,7 +142,7 @@ const Navbar: React.FC = () => {
                                     {user.role === 'SUPER_ADMIN' && (
                                         <Link
                                             to="/admin"
-                                            className={`relative ${showAdminNav ? 'inline-flex md:hidden' : 'inline-flex'} ${navShortcutClass(pathname.startsWith('/admin'))}`}
+                                            className={`relative inline-flex ${navShortcutClass(pathname.startsWith('/admin'))}`}
                                         >
                                             <span>ניהול מערכת</span>
                                             {supportUnread > 0 && (
@@ -163,12 +182,8 @@ const Navbar: React.FC = () => {
                                 </Suspense>
                             )}
                         </div>
+                        )}
                     </div>
-                    {showAdminNav && (
-                        <div className="hidden md:block pb-2">
-                            <AdminGroupedNav supportUnread={supportUnread} />
-                        </div>
-                    )}
                 </div>
             </nav>
             {drawerSession > 0 && (

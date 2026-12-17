@@ -152,7 +152,7 @@ const AdminGroupedNav: React.FC<{ supportUnread?: number }> = ({ supportUnread =
 
     return (
         <div ref={rootRef} className="relative min-w-0" dir="rtl">
-            <div className="flex flex-nowrap items-center gap-1" role="menubar" aria-label="ניווט מנהל מערכת">
+            <div className="flex flex-nowrap items-center gap-2" role="menubar" aria-label="ניווט מנהל מערכת">
                 {ADMIN_NAV_GROUPS.map((group) => {
                     const activeItem = group.items.find(itemIsActive) || null;
                     const isCurrent = Boolean(activeItem);
@@ -181,7 +181,7 @@ const AdminGroupedNav: React.FC<{ supportUnread?: number }> = ({ supportUnread =
                                         return current === group.id ? null : group.id;
                                     });
                                 }}
-                                className={`inline-flex items-center gap-1.5 whitespace-nowrap min-h-9 px-2.5 lg:px-3.5 py-2 rounded-lg text-[13px] lg:text-sm font-bold transition-colors duration-150 cursor-pointer ${isCurrent
+                                className={`inline-flex items-center gap-1.5 whitespace-nowrap px-3.5 py-2 rounded-lg text-sm font-bold transition-colors duration-150 cursor-pointer ${isCurrent
                                     ? 'bg-blue-600 text-white shadow-sm'
                                     : isOpen
                                         ? 'bg-slate-100 text-slate-900'
@@ -197,7 +197,7 @@ const AdminGroupedNav: React.FC<{ supportUnread?: number }> = ({ supportUnread =
                                 <Chevron open={isOpen} />
                             </button>
                             {isOpen && (
-                                <div className="absolute top-full right-0 z-50 pt-1.5">
+                                <div className="absolute top-full mt-1.5 right-0 z-50 before:absolute before:-top-1.5 before:inset-x-0 before:h-1.5 before:content-['']">
                                     <div
                                         role="menu"
                                         aria-label={group.label}

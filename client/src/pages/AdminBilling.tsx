@@ -290,11 +290,11 @@ const AdminBilling: React.FC = () => {
   return (
     <div className="min-h-screen bg-gray-50" dir="rtl">
       <Navbar />
-      <div className="py-8 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto space-y-6">
+      <div className="py-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-6 min-w-0">
           {smsProviderAlert && (
-            <div className="rounded-3xl border border-red-200 bg-red-50 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3">
-              <p className="text-sm font-black text-red-800 leading-relaxed flex-1">התראת מערכת: נגמרה מכסת המסרונים שרכשת אצל ספק ה-SMS החיצוני — יש לטעון יתרה בחשבון הספק להמשך שליחת הודעות</p>
+            <div className="rounded-3xl border border-red-200 bg-red-50 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3 min-w-0">
+              <p className="text-sm font-black text-red-800 leading-relaxed flex-1 min-w-0 break-words">התראת מערכת: נגמרה מכסת המסרונים שרכשת אצל ספק ה-SMS החיצוני — יש לטעון יתרה בחשבון הספק להמשך שליחת הודעות</p>
               <button
                 type="button"
                 disabled={resettingSmsAlert}
@@ -317,9 +317,9 @@ const AdminBilling: React.FC = () => {
             </div>
           )}
           {/* כותרת עליונה וכפתור חזרה לניהול הראשי */}
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between bg-white p-6 rounded-3xl shadow-xs border border-gray-100">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between bg-white p-4 sm:p-6 rounded-3xl shadow-xs border border-gray-100 min-w-0">
             <div className="min-w-0">
-              <h1 className="text-2xl font-black text-gray-900">
+              <h1 className="text-xl sm:text-2xl font-black text-gray-900 break-words">
                 מרכז גבייה, תקבולים והסדרת מנויים
               </h1>
               <p className="text-xs text-gray-500 mt-1">
