@@ -205,10 +205,15 @@ export class StaffAuthController {
         }
       }
 
+      const dashboardWindowStart = new Date();
+      dashboardWindowStart.setDate(dashboardWindowStart.getDate() - 30);
+      dashboardWindowStart.setHours(0, 0, 0, 0);
+
       const appointments = await prisma.appointment.findMany({
         where: {
           businessId: staffProfile.businessId,
           isDeleted: false,
+          date: { gte: dashboardWindowStart },
           OR: [
             { staffId: staffProfile.id },
             { isWalkIn: true },
@@ -230,6 +235,7 @@ export class StaffAuthController {
           clientPackage: { select: { id: true, title: true } },
         },
         orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
+        take: 500,
       });
 
       res.status(200).json({

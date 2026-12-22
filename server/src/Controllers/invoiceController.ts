@@ -18,7 +18,10 @@ const computeDigitalSeal = (payload: {
   clientName: string;
   issuedAt: Date;
 }): string => {
-  const secret = process.env.JWT_SECRET || 'smartqueue-invoice-integrity-key';
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    throw new Error('JWT_SECRET is missing from the environment variables.');
+  }
   const raw = `${payload.invoiceNumber}|${payload.businessId}|${payload.amount.toFixed(2)}|${payload.clientName}|${payload.issuedAt.toISOString()}`;
   return crypto.createHmac('sha256', secret).update(raw).digest('hex').slice(0, 16).toUpperCase();
 };
@@ -52,10 +55,19 @@ export class InvoiceController {
         return;
       }
 
-      const [invoices, paidAppointments] = await Promise.all([
+      const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
+      const limit = Math.min(500, Math.max(1, Math.floor(Number(req.query.limit) || 200)));
+      const skip = (page - 1) * limit;
+
+      const [invoices, totalInvoices, paidAppointments] = await Promise.all([
         prisma.invoice.findMany({
           where: { businessId: business.id },
           orderBy: { issuedAt: 'desc' },
+          skip,
+          take: limit,
+        }),
+        prisma.invoice.count({
+          where: { businessId: business.id },
         }),
         prisma.appointment.findMany({
           where: {
@@ -78,6 +90,12 @@ export class InvoiceController {
       res.status(200).json({
         business: { id: business.id, name: business.name, address: business.address },
         invoices: invoices.map(enrichInvoiceSecurity),
+        pagination: {
+          page,
+          limit,
+          total: totalInvoices,
+          hasMore: skip + invoices.length < totalInvoices,
+        },
         paidAppointments: paidAppointments.map((app) => ({
           ...app,
           hasInvoice: invoicedAppIds.has(app.id),

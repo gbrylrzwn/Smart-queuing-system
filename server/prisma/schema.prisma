@@ -133,7 +133,8 @@ clientPackages  ClientPackage[]
   waitlist        Waitlist[]
   supportThreads  SupportThread[]
 
-
+  @@index([ownerId])
+  @@index([subscriptionStatus])
 }
 
 enum SupportStatus {
@@ -193,6 +194,7 @@ model Staff {
   user         User?               @relation("StaffUserAccount", fields: [userId], references: [id], onDelete: SetNull)
   googleRefreshToken String?
 
+  @@index([businessId])
 }
 
 model StaffWorkingHours {
@@ -231,6 +233,7 @@ model Service {
 clientPackages  ClientPackage[]
   waitlist        Waitlist[]
 
+  @@index([businessId])
 }
 
 // טבלת התורים במערכת - מעודכן עם שיוך לאיש צוות
@@ -269,6 +272,11 @@ model Appointment {
 clientPackage   ClientPackage?    @relation(fields: [clientPackageId], references: [id], onDelete: SetNull)
 
   @@unique([businessId, ticketDayKey, queueTicketNumber], map: "appointment_daily_ticket")
+  @@index([businessId, date])
+  @@index([businessId, status, date])
+  @@index([businessId, staffId, date])
+  @@index([businessId, isDeleted, date])
+  @@index([clientId, date])
 }
 
 model Favorite {
@@ -312,6 +320,8 @@ model BlockedTime {
   endTime    String // לדוגמה: "13:00" (או "23:59" ליום שלם)
   reason     String? // סיבת החסימה (אופציונלי, לדוגמה: "חופשה" / "סידורים")
   createdAt  DateTime @default(now())
+
+  @@index([businessId, date])
 }
 
 // טבלת התראות ותזכורות חיות למשתמשים (בעלי עסקים ולקוחות)
@@ -324,6 +334,8 @@ model Notification {
   type      String   @default("INFO") // BOOKING, CANCEL, REMINDER, WAITLIST
   isRead    Boolean  @default(false)
   createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
 }
 
 // הגדרות פלטפורמה ראשיות (מנהל מערכת)
@@ -387,6 +399,9 @@ model PlatformPayment {
   gatewayVerified Boolean   @default(false) // אושר בחתימת שער הסליקה, לא בדיווח עצמי של בעל העסק
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
+
+  @@index([businessId, createdAt])
+  @@index([status])
 }
 
 // הערות מטפל פרטיות בתיק הלקוח (CRM)
@@ -398,6 +413,8 @@ model ClientNote {
   client     User     @relation(fields: [clientId], references: [id], onDelete: Cascade)
   content    String
   createdAt  DateTime @default(now())
+
+  @@index([businessId, clientId, createdAt])
 }
 
 // הצהרות בריאות וטפסים דיגיטליים חתומים
@@ -411,6 +428,8 @@ model SignedForm {
   answersJson      String // תשובות השאלון בפורמט JSON
   signatureDataUrl String   @db.Text // חתימה דיגיטלית בפורמט Base64
   signedAt         DateTime @default(now())
+
+  @@index([businessId, clientId, signedAt])
 }
 
 model Passkey {
@@ -435,6 +454,8 @@ model Review {
   appointmentId Int         @unique
   appointment   Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
   createdAt     DateTime    @default(now())
+
+  @@index([businessId, createdAt])
 }
 // טבלת חשבוניות וקבלות דיגיטליות לבעלי עסקים (מופרדת ומאובטחת לכל עסק)
 model Invoice {
@@ -460,6 +481,8 @@ model Invoice {
 
   @@unique([businessId, invoiceNumber])
   @@index([gatewayProcessId])
+  @@index([businessId, issuedAt])
+  @@index([businessId, appointmentId])
 }
 model ServicePackage {
   id             Int             @id @default(autoincrement())

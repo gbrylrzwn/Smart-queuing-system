@@ -44,7 +44,8 @@ const extractOptionalUser = (req: Request): { userId: number; role: string } | n
     if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
     const token = authHeader.split(' ').at(1);
     if (!token) return null;
-    const secret = process.env.JWT_SECRET || 'smartqueue_secret_key';
+    const secret = process.env.JWT_SECRET;
+    if (!secret) return null;
     const decoded: any = jwt.verify(token, secret);
     const userId = Number(decoded?.id || decoded?.userId);
     const role = String(decoded?.role || 'CLIENT');

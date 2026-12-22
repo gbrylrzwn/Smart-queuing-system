@@ -39,14 +39,17 @@ export class CrmController {
             clientPackage: true,
           },
           orderBy: [{ date: 'desc' }, { startTime: 'desc' }],
+          take: 200,
         }),
         prisma.clientNote.findMany({
           where: { businessId, clientId },
           orderBy: { createdAt: 'desc' },
+          take: 100,
         }),
         prisma.signedForm.findMany({
           where: { businessId, clientId },
           orderBy: { signedAt: 'desc' },
+          take: 100,
         }),
         prisma.clientPackage.findMany({
           where: { businessId, clientId },
@@ -97,7 +100,7 @@ export class CrmController {
    */
   public static async addClientNote(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const userId = (req as any).user?.id;
+      const userId = Number((req as any).user?.userId || (req as any).user?.id);
       const { businessId, clientId, content } = req.body;
 
       if (!businessId || !clientId || !content?.trim()) {
@@ -131,7 +134,7 @@ export class CrmController {
    */
   public static async deleteClientNote(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const userId = (req as any).user?.id;
+      const userId = Number((req as any).user?.userId || (req as any).user?.id);
       const noteId = Number(req.params.id);
 
       const note = await prisma.clientNote.findUnique({

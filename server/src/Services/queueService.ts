@@ -362,7 +362,7 @@ export class QueueService {
       }),
       QueueService.blocksForCalendarDay(businessId, QueueService.calendarKey(year, month, day)),
       prisma.service.findMany({
-        where: { id: { in: serviceIds } },
+        where: { id: { in: serviceIds }, businessId },
       }),
       prisma.staff.findMany({
         where: { businessId },
@@ -497,7 +497,7 @@ export class QueueService {
     }
 
     const services = await prisma.service.findMany({
-      where: { id: { in: data.serviceIds } },
+      where: { id: { in: data.serviceIds }, businessId: data.businessId },
     });
     const duration = services.length > 0
       ? services.reduce((sum, service) => sum + service.durationMinutes, 0)
@@ -642,6 +642,42 @@ export class QueueService {
     throw lastError;
   }
 
+  /** נועל את יום העסקים של העסק בתוך טרנזקציית Prisma למניעת מרוצי כפילות או שיבוש מונים. */
+  public static async lockBusinessDay(
+    db: any,
+    businessId: number,
+    dateOrParts: Date | { year: number; month: number; day: number }
+  ): Promise<{ year: number; month: number; day: number; ticketDayKey: string }> {
+    let year: number;
+    let month: number;
+    let day: number;
+    if (dateOrParts instanceof Date) {
+      const key = QueueService.jerusalemDateKey(dateOrParts);
+      const parsed = QueueService.parseIsoDate(key);
+      if (parsed) {
+        year = parsed.year;
+        month = parsed.month;
+        day = parsed.day;
+      } else {
+        year = dateOrParts.getFullYear();
+        month = dateOrParts.getMonth() + 1;
+        day = dateOrParts.getDate();
+      }
+    } else {
+      year = dateOrParts.year;
+      month = dateOrParts.month;
+      day = dateOrParts.day;
+    }
+    const ticketDayKey = QueueService.calendarKey(year, month, day);
+    const lockDay = year * 10000 + month * 100 + day;
+    await db.$executeRawUnsafe(
+      'SELECT pg_advisory_xact_lock($1::int, $2::int)',
+      Math.trunc(Number(businessId)),
+      lockDay
+    );
+    return { year, month, day, ticketDayKey };
+  }
+
   /** נועל את רצף המספרים של העסק והיום, ואז קורא את המקסימום. חובה לקרוא מתוך טרנזקציה. */
   public static async claimNextDailyTicket(
     db: any,
@@ -650,13 +686,7 @@ export class QueueService {
     month: number,
     day: number
   ): Promise<{ queueTicketNumber: number; ticketDayKey: string }> {
-    const ticketDayKey = QueueService.calendarKey(year, month, day);
-    const lockDay = year * 10000 + month * 100 + day;
-    await db.$executeRawUnsafe(
-      'SELECT pg_advisory_xact_lock($1::int, $2::int)',
-      Math.trunc(Number(businessId)),
-      lockDay
-    );
+    const { ticketDayKey } = await QueueService.lockBusinessDay(db, businessId, { year, month, day });
     const queueTicketNumber = await QueueService.nextDailyTicket(db, businessId, year, month, day);
     return { queueTicketNumber, ticketDayKey };
   }
@@ -784,16 +814,17 @@ export class QueueService {
       throw new Error(`TOO_SOON:${minAdvanceMinutes}`);
     }
 
-    const serviceKey = idsToCalc.map(Number).sort((a, b) => a - b).join(',');
+    const uniqueServiceIds = Array.from(new Set(idsToCalc.map(Number).filter((id) => Number.isFinite(id) && id > 0)));
+    const serviceKey = `${businessId}|${uniqueServiceIds.sort((a, b) => a - b).join(',')}`;
     const services = await serviceCache.getOrLoad(
       serviceKey,
       () => prisma.service.findMany({
-        where: { id: { in: idsToCalc } },
+        where: { id: { in: uniqueServiceIds }, businessId },
       }),
       SERVICE_TTL_MS
     );
 
-    if (services.length === 0) {
+    if (services.length === 0 || services.length !== uniqueServiceIds.length) {
       throw new Error('The requested service was not found.');
     }
 
@@ -831,10 +862,54 @@ export class QueueService {
     // 3. טרנזקציה אטומית למניעת מרוץ כפילויות (Race Condition) באותה שנייה, עם ניסיון חוזר אם מספר התור נתפס
     const created = await QueueService.withDailyTicketAttempts(() => prisma.$transaction(async (tx) => {
       const claimedTicket = await QueueService.claimNextDailyTicket(tx, businessId, year, month, day);
-      const allStaff = await tx.staff.findMany({
-        where: { businessId },
-        include: { services: { select: { id: true } } }
-      });
+      const dayOfWeek = QueueService.weekdayIndex(year, month, day);
+      const [allStaff, businessHours, rawDayBlocks] = await Promise.all([
+        tx.staff.findMany({
+          where: { businessId },
+          include: {
+            services: { select: { id: true } },
+            workingHours: true,
+            breaks: true,
+          },
+        }),
+        tx.workingHours.findFirst({ where: { businessId, day: dayOfWeek } }),
+        tx.blockedTime.findMany({
+          where: { businessId, date: QueueService.jerusalemQueryWindow(year, month, day) },
+        }),
+      ]);
+      const dayBlockedTimes = QueueService.onJerusalemDay(rawDayBlocks, year, month, day);
+      if (!businessHours || !businessHours.isOpen || dayBlockedTimes.some((block) => QueueService.isFullDayClosure(block))) {
+        throw new Error('BUSINESS_CLOSED_TODAY');
+      }
+
+      const overlapsRange = (rangeStart: string, rangeEnd: string) => {
+        const aStart = QueueService.clockToMinutes(rangeStart);
+        const aEnd = QueueService.clockToMinutes(rangeEnd, true);
+        if (Number.isNaN(aStart) || Number.isNaN(aEnd)) return false;
+        return newStartTotal < aEnd && newEndTotal > aStart;
+      };
+
+      const memberCanTakeSlot = async (member: (typeof allStaff)[number]): Promise<boolean> => {
+        if (!this.canMemberPerformServices(member, idsToCalc)) return false;
+        const schedule = member.workingHours.length === 0
+          ? businessHours
+          : member.workingHours.find((h) => h.day === dayOfWeek) || null;
+        if (!schedule || !schedule.isOpen) return false;
+        const shiftOpen = QueueService.clockToMinutes(schedule.openTime);
+        const shiftClose = QueueService.clockToMinutes(schedule.closeTime, true);
+        if (Number.isNaN(shiftOpen) || Number.isNaN(shiftClose) || newStartTotal < shiftOpen || newEndTotal > shiftClose) {
+          return false;
+        }
+        if (member.breaks.some((brk) => brk.day === dayOfWeek && overlapsRange(brk.startTime, brk.endTime))) {
+          return false;
+        }
+        const memberBlocks = dayBlockedTimes.filter((b) => b.staffId == null || b.staffId === member.id);
+        if (memberBlocks.some((b) => overlapsRange(b.startTime, b.endTime))) {
+          return false;
+        }
+        const memberApps = await QueueService.appointmentsForCalendarDay(tx, businessId, year, month, day, member.id);
+        return !memberApps.some((app) => overlapsRange(app.startTime, app.endTime));
+      };
 
       let assignedStaffId: number | null = staffId ? Number(staffId) : null;
       let assignedStaffName: string | null = null;
@@ -846,12 +921,7 @@ export class QueueService {
 
           const memberApps = await QueueService.appointmentsForCalendarDay(tx, businessId, year, month, day, assignedStaffId);
 
-          const hasConflict = memberApps.some(app => {
-            const aStart = QueueService.clockToMinutes(app.startTime);
-            const aEnd = QueueService.clockToMinutes(app.endTime, true);
-            if (Number.isNaN(aStart) || Number.isNaN(aEnd)) return false;
-            return newStartTotal < aEnd && newEndTotal > aStart;
-          });
+          const hasConflict = memberApps.some(app => overlapsRange(app.startTime, app.endTime));
 
           if (hasConflict) {
             throw new Error('The requested time slot is no longer available.');
@@ -859,12 +929,10 @@ export class QueueService {
 
           assignedStaffName = member.name;
         } else {
-          // מצב "הראשון שמתפנה": איתור עובד פנוי ומוסמך בתוך הטרנזקציה
+          // מצב "הראשון שמתפנה": איתור עובד פנוי ומוסמך באופן אטומי בתוך הטרנזקציה הנעולה (ללא תלות ב-Cache)
           let availableMember = null;
           for (const member of allStaff) {
-            if (!this.canMemberPerformServices(member, idsToCalc)) continue;
-            const slots = await this.getAvailableSlots(businessId, idsToCalc, dateStr, member.id);
-            if (slots.includes(startTime)) {
+            if (await memberCanTakeSlot(member)) {
               availableMember = member;
               break;
             }
@@ -880,12 +948,7 @@ export class QueueService {
       } else {
         const businessApps = await QueueService.appointmentsForCalendarDay(tx, businessId, year, month, day);
 
-        const hasConflict = businessApps.some(app => {
-          const aStart = QueueService.clockToMinutes(app.startTime);
-          const aEnd = QueueService.clockToMinutes(app.endTime, true);
-          if (Number.isNaN(aStart) || Number.isNaN(aEnd)) return false;
-          return newStartTotal < aEnd && newEndTotal > aStart;
-        });
+        const hasConflict = businessApps.some(app => overlapsRange(app.startTime, app.endTime));
 
         if (hasConflict) {
           throw new Error('The requested time slot is no longer available.');
@@ -949,7 +1012,10 @@ export class QueueService {
     return created;
   }
 
-  /** One statement: lock the day, enforce client limits and overlap, then insert. */
+  /**
+   * Lock the business+day in its own statement inside a transaction BEFORE reading limits/overlaps
+   * so PostgreSQL READ COMMITTED takes a fresh MVCC snapshot after acquiring pg_advisory_xact_lock.
+   */
   private static async insertLockedStaffSlot(input: {
     userId: number;
     businessId: number;
@@ -967,88 +1033,95 @@ export class QueueService {
     const lockDay = input.year * 10000 + input.month * 100 + input.day;
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
-    const rows = await prisma.$queryRawUnsafe<Array<{
-      id: number | null;
-      status: string | null;
-      startTime: string | null;
-      endTime: string | null;
-      staffName: string | null;
-      queueTicketNumber: number | null;
-      futureCount: number;
-      sameDay: number;
-      overlap: number;
-      businessName: string | null;
-      ownerId: number | null;
-      noShowCount: number | null;
-    }>>(
-      `WITH locked AS (
-         SELECT pg_advisory_xact_lock($1::int, $2::int)
-       ),
-       limits AS (
-         SELECT
-           (SELECT COUNT(*)::int FROM "Appointment" a
-             WHERE a."clientId" = $3
-               AND a.status IN ('CONFIRMED'::"AppointmentStatus", 'PENDING'::"AppointmentStatus")
-               AND a.date >= $4
-               AND a."isDeleted" = false) AS "futureCount",
-           (SELECT COUNT(*)::int FROM "Appointment" a
-             WHERE a."clientId" = $3
-               AND a."businessId" = $5
-               AND a.status IN ('CONFIRMED'::"AppointmentStatus", 'PENDING'::"AppointmentStatus")
-               AND a."isDeleted" = false
-               AND (a."ticketDayKey" = $6 OR a.date = $7)) AS "sameDay",
-           (SELECT COUNT(*)::int FROM "Appointment" a
-             WHERE a."businessId" = $5
-               AND a."staffId" = $8
-               AND a.status NOT IN ('CANCELED'::"AppointmentStatus", 'NO_SHOW'::"AppointmentStatus")
-               AND a."isDeleted" = false
-               AND (a."ticketDayKey" = $6 OR a.date = $7)
-               AND a."startTime" < $9
-               AND a."endTime" > $10) AS overlap,
-           (SELECT COALESCE(MAX(a."queueTicketNumber"), 100) + 1
-             FROM "Appointment" a
-             WHERE a."businessId" = $5
-               AND (a."ticketDayKey" = $6 OR a.date = $7)) AS "nextTicket",
-           (SELECT s.name FROM "Staff" s WHERE s.id = $8 AND s."businessId" = $5) AS "staffName",
-           (SELECT b.name FROM "Business" b WHERE b.id = $5) AS "businessName",
-           (SELECT b."ownerId" FROM "Business" b WHERE b.id = $5) AS "ownerId",
-           (SELECT u."noShowCount" FROM "User" u WHERE u.id = $3) AS "noShowCount"
-         FROM locked
-       ),
-       inserted AS (
-         INSERT INTO "Appointment" (
-           "clientId", "businessId", "serviceId", "staffId", "staffName", "date",
-           "startTime", "endTime", "status", "confirmToken", "queueTicketNumber", "ticketDayKey",
-           "isWalkIn", "isUnpaid", "isDeleted", "reminder24hSent", "reminder2hSent", "clientConfirmed", "updatedAt"
-         )
-         SELECT $3, $5, $11, $8, limits."staffName", $7, $10, $9, 'CONFIRMED'::"AppointmentStatus", $12, limits."nextTicket", $6,
-                false, false, false, false, false, false, NOW()
-         FROM limits
-         WHERE limits."futureCount" < 3
-           AND limits."sameDay" = 0
-           AND limits.overlap = 0
-           AND limits."staffName" IS NOT NULL
-         RETURNING id, status::text AS status, "startTime", "endTime", "staffName", "queueTicketNumber"
-       )
-       SELECT inserted.id, inserted.status, inserted."startTime", inserted."endTime", inserted."staffName",
-              inserted."queueTicketNumber", limits."futureCount", limits."sameDay", limits.overlap,
-              limits."businessName", limits."ownerId", limits."noShowCount"
-       FROM limits
-       LEFT JOIN inserted ON true`,
-      Math.trunc(input.businessId),
-      lockDay,
-      input.userId,
-      startOfToday,
-      input.businessId,
-      ticketDayKey,
-      input.date,
-      input.staffId,
-      input.endTime,
-      input.startTime,
-      input.serviceId,
-      crypto.randomUUID(),
+
+    const row = await QueueService.withDailyTicketAttempts(() =>
+      prisma.$transaction(async (tx) => {
+        // Statement 1: acquire transaction-scoped advisory lock BEFORE taking the read snapshot
+        await tx.$executeRawUnsafe(
+          'SELECT pg_advisory_xact_lock($1::int, $2::int)',
+          Math.trunc(input.businessId),
+          lockDay
+        );
+
+        // Statement 2: runs on a fresh MVCC snapshot that sees all previously committed bookings
+        const rows = await tx.$queryRawUnsafe<Array<{
+          id: number | null;
+          status: string | null;
+          startTime: string | null;
+          endTime: string | null;
+          staffName: string | null;
+          queueTicketNumber: number | null;
+          futureCount: number;
+          sameDay: number;
+          overlap: number;
+          businessName: string | null;
+          ownerId: number | null;
+          noShowCount: number | null;
+        }>>(
+          `WITH limits AS (
+             SELECT
+               (SELECT COUNT(*)::int FROM "Appointment" a
+                 WHERE a."clientId" = $1
+                   AND a.status IN ('CONFIRMED'::"AppointmentStatus", 'PENDING'::"AppointmentStatus")
+                   AND a.date >= $2
+                   AND a."isDeleted" = false) AS "futureCount",
+               (SELECT COUNT(*)::int FROM "Appointment" a
+                 WHERE a."clientId" = $1
+                   AND a."businessId" = $3
+                   AND a.status IN ('CONFIRMED'::"AppointmentStatus", 'PENDING'::"AppointmentStatus")
+                   AND a."isDeleted" = false
+                   AND (a."ticketDayKey" = $4 OR a.date = $5)) AS "sameDay",
+               (SELECT COUNT(*)::int FROM "Appointment" a
+                 WHERE a."businessId" = $3
+                   AND a."staffId" = $6
+                   AND a.status NOT IN ('CANCELED'::"AppointmentStatus", 'NO_SHOW'::"AppointmentStatus")
+                   AND a."isDeleted" = false
+                   AND (a."ticketDayKey" = $4 OR a.date = $5)
+                   AND a."startTime" < $7
+                   AND a."endTime" > $8) AS overlap,
+               (SELECT COALESCE(MAX(a."queueTicketNumber"), 100) + 1
+                 FROM "Appointment" a
+                 WHERE a."businessId" = $3
+                   AND (a."ticketDayKey" = $4 OR a.date = $5)) AS "nextTicket",
+               (SELECT s.name FROM "Staff" s WHERE s.id = $6 AND s."businessId" = $3) AS "staffName",
+               (SELECT b.name FROM "Business" b WHERE b.id = $3) AS "businessName",
+               (SELECT b."ownerId" FROM "Business" b WHERE b.id = $3) AS "ownerId",
+               (SELECT u."noShowCount" FROM "User" u WHERE u.id = $1) AS "noShowCount"
+           ),
+           inserted AS (
+             INSERT INTO "Appointment" (
+               "clientId", "businessId", "serviceId", "staffId", "staffName", "date",
+               "startTime", "endTime", "status", "confirmToken", "queueTicketNumber", "ticketDayKey",
+               "isWalkIn", "isUnpaid", "isDeleted", "reminder24hSent", "reminder2hSent", "clientConfirmed", "updatedAt"
+             )
+             SELECT $1, $3, $9, $6, limits."staffName", $5, $8, $7, 'CONFIRMED'::"AppointmentStatus", $10, limits."nextTicket", $4,
+                    false, false, false, false, false, false, NOW()
+             FROM limits
+             WHERE limits."futureCount" < 3
+               AND limits."sameDay" = 0
+               AND limits.overlap = 0
+               AND limits."staffName" IS NOT NULL
+             RETURNING id, status::text AS status, "startTime", "endTime", "staffName", "queueTicketNumber"
+           )
+           SELECT inserted.id, inserted.status, inserted."startTime", inserted."endTime", inserted."staffName",
+                  inserted."queueTicketNumber", limits."futureCount", limits."sameDay", limits.overlap,
+                  limits."businessName", limits."ownerId", limits."noShowCount"
+           FROM limits
+           LEFT JOIN inserted ON true`,
+          input.userId,
+          startOfToday,
+          input.businessId,
+          ticketDayKey,
+          input.date,
+          input.staffId,
+          input.endTime,
+          input.startTime,
+          input.serviceId,
+          crypto.randomUUID(),
+        );
+        return rows[0];
+      }, { timeout: 15000 })
     );
-    const row = rows[0];
     if (!row?.id) {
       if (Number(row?.futureCount || 0) >= 3) throw new Error('FUTURE_LIMIT');
       if (Number(row?.sameDay || 0) > 0) throw new Error('SAME_DAY');
@@ -1164,26 +1237,51 @@ export class QueueService {
     const startMin = QueueService.clockToMinutes(startTime);
     const endMin = QueueService.clockToMinutes(endTime, true);
 
-    return QueueService.withDailyTicketAttempts(() => prisma.$transaction(async (tx) => {
-      const allStaff = await tx.staff.findMany({
-        where: { businessId: params.businessId },
-        include: { services: { select: { id: true } } },
-      });
+    const booked = await QueueService.withDailyTicketAttempts(() => prisma.$transaction(async (tx) => {
+      // נעילה אטומית של העסק והיום לפני בדיקת זמינות — מונע כפילות גם בשני קיוסקים מקבילים
+      const claimedTicket = await QueueService.claimNextDailyTicket(tx, params.businessId, year, month, day);
+      const dayOfWeek = QueueService.weekdayIndex(year, month, day);
+      const [allStaff, businessHours, rawDayBlocks] = await Promise.all([
+        tx.staff.findMany({
+          where: { businessId: params.businessId },
+          include: { services: { select: { id: true } }, workingHours: true, breaks: true },
+        }),
+        tx.workingHours.findFirst({ where: { businessId: params.businessId, day: dayOfWeek } }),
+        tx.blockedTime.findMany({
+          where: { businessId: params.businessId, date: QueueService.jerusalemQueryWindow(year, month, day) },
+        }),
+      ]);
+      const dayBlockedTimes = QueueService.onJerusalemDay(rawDayBlocks, year, month, day);
+      if (!businessHours || !businessHours.isOpen || dayBlockedTimes.some((block) => QueueService.isFullDayClosure(block))) {
+        throw new Error('BUSINESS_CLOSED_TODAY');
+      }
+
+      const overlaps = (s: string, e: string) => {
+        const aStart = QueueService.clockToMinutes(s);
+        const aEnd = QueueService.clockToMinutes(e, true);
+        if (Number.isNaN(aStart) || Number.isNaN(aEnd)) return false;
+        return startMin < aEnd && endMin > aStart;
+      };
+
       let assignedStaffId: number | null = null;
       let assignedStaffName: string | null = null;
 
       if (allStaff.length > 0) {
         for (const member of allStaff) {
-          const memberSlots = await QueueService.getAvailableSlots(params.businessId, [service.id], today, member.id);
-          if (!memberSlots.includes(startTime)) continue;
+          if (!this.canMemberPerformServices(member, [service.id])) continue;
+          const schedule = member.workingHours.length === 0
+            ? businessHours
+            : member.workingHours.find((h) => h.day === dayOfWeek) || null;
+          if (!schedule || !schedule.isOpen) continue;
+          const openM = QueueService.clockToMinutes(schedule.openTime);
+          const closeM = QueueService.clockToMinutes(schedule.closeTime, true);
+          if (Number.isNaN(openM) || Number.isNaN(closeM) || startMin < openM || endMin > closeM) continue;
+          if (member.breaks.some((brk) => brk.day === dayOfWeek && overlaps(brk.startTime, brk.endTime))) continue;
+          const memberBlocks = dayBlockedTimes.filter((b) => b.staffId == null || b.staffId === member.id);
+          if (memberBlocks.some((b) => overlaps(b.startTime, b.endTime))) continue;
+
           const memberApps = await QueueService.appointmentsForCalendarDay(tx, params.businessId, year, month, day, member.id);
-          const clash = memberApps.some((app) => {
-            const aStart = QueueService.clockToMinutes(app.startTime);
-            const aEnd = QueueService.clockToMinutes(app.endTime, true);
-            if (Number.isNaN(aStart) || Number.isNaN(aEnd)) return false;
-            return startMin < aEnd && endMin > aStart;
-          });
-          if (clash) continue;
+          if (memberApps.some((app) => overlaps(app.startTime, app.endTime))) continue;
           assignedStaffId = member.id;
           assignedStaffName = member.name;
           break;
@@ -1191,16 +1289,9 @@ export class QueueService {
         if (!assignedStaffId) throw new Error('NO_SLOT');
       } else {
         const businessApps = await QueueService.appointmentsForCalendarDay(tx, params.businessId, year, month, day);
-        const clash = businessApps.some((app) => {
-          const aStart = QueueService.clockToMinutes(app.startTime);
-          const aEnd = QueueService.clockToMinutes(app.endTime, true);
-          if (Number.isNaN(aStart) || Number.isNaN(aEnd)) return false;
-          return startMin < aEnd && endMin > aStart;
-        });
-        if (clash) throw new Error('NO_SLOT');
+        if (businessApps.some((app) => overlaps(app.startTime, app.endTime))) throw new Error('NO_SLOT');
       }
 
-      const claimedTicket = await QueueService.claimNextDailyTicket(tx, params.businessId, year, month, day);
       const created = await tx.appointment.create({
         data: {
           clientId: params.clientId,
@@ -1231,6 +1322,8 @@ export class QueueService {
         firstName: params.firstName,
       };
     }, { timeout: 15000 }));
+    QueueService.bustOpenings(params.businessId, today);
+    return booked;
   }
 
 }

@@ -23,6 +23,7 @@ async function request(method: string, path: string, body?: unknown, attempt = 0
   try {
     const response = await fetch(url, {
       method,
+      credentials: 'include',
       headers: {
         Accept: 'application/json',
         'x-device-id': getOrCreateDeviceId(),

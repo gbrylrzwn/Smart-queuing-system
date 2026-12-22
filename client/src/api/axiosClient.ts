@@ -9,6 +9,7 @@ interface RetryAxiosRequestConfig extends InternalAxiosRequestConfig {
 const axiosClient: AxiosInstance = axios.create({
   baseURL: process.env.REACT_APP_API_URL || 'http://localhost:5000/api',
   timeout: 20000,
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },

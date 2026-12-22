@@ -6,9 +6,13 @@ import prisma from '../Config/db';
 const CALENDAR_EVENTS_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 
 const getOAuth2Client = () => {
-  const clientId = (process.env.GOOGLE_CLIENT_ID || '://googleusercontent.com').trim();
-  const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || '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').trim();
+  const clientId = String(process.env.GOOGLE_CLIENT_ID || '').trim();
+  const clientSecret = String(process.env.GOOGLE_CLIENT_SECRET || '').trim();
   const redirectUri = (process.env.GOOGLE_REDIRECT_URI || 'http://localhost:5000/api/google-calendar/callback').trim();
+
+  if (!clientId || !clientSecret) {
+    throw new Error('חיבור יומן Google אינו מוגדר בשרת.');
+  }
 
   return new google.auth.OAuth2(clientId, clientSecret, redirectUri);
 };

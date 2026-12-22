@@ -174,7 +174,10 @@ const BusinessCheckout: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [paymentState?.id, paymentState?.status]);
 
-  const hasOwn = Boolean(String(business?.clearingApiKey || '').trim() && String(business?.clearingPageCode || '').trim());
+  const hasOwn = Boolean(
+    business?.hasOwnClearing ??
+      (String(business?.clearingApiKey || '').trim() && String(business?.clearingPageCode || '').trim())
+  );
   const baseRate = Number(billingConfig?.quote?.baseRate ?? (hasOwn ? 99 : 149));
   const waitingPrice = 0;
   const kioskPrice = 0;

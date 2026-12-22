@@ -22,16 +22,18 @@ const StatusPage: React.FC = () => {
   const runHealthCheck = async () => {
     const start = performance.now();
     try {
-      const res = await axiosClient.get('/status');
-      const latency = Math.max(12, Math.round(performance.now() - start));
+      const res = await axiosClient.get('/health');
+      const latency = Math.max(1, Math.round(performance.now() - start));
       const isOk = res.status === 200 && res.data?.status === 'OK';
+      const dbConnected = res.data?.db === 'connected';
+      const dbLatency = typeof res.data?.dbLatencyMs === 'number' ? res.data.dbLatencyMs : undefined;
 
       setOverallLatency(latency);
       setChecks([
         { name: 'שרת ליבה ומנוע תורים (API)', description: 'עיבוד תורים, זמינות ומניעת התנגשויות בזמן אמת', status: isOk ? 'OPERATIONAL' : 'DEGRADED', latencyMs: latency },
-        { name: 'מסד נתונים מאובטח (PostgreSQL)', description: 'שמירת נתוני עסקים, לקוחות וחשבוניות חתומות', status: isOk ? 'OPERATIONAL' : 'DEGRADED' },
-        { name: 'מנוע תזכורות והתראות SMS', description: 'מתזמן תזכורות אוטומטיות 24 שעות ושעתיים לפני תור', status: isOk ? 'OPERATIONAL' : 'DEGRADED' },
-        { name: 'סנכרון יומן Google ואימות ביומטרי', description: 'חיבור OAuth ליומן עסקי ואימות WebAuthn במובייל', status: isOk ? 'OPERATIONAL' : 'DEGRADED' },
+        { name: 'מסד נתונים מאובטח (PostgreSQL)', description: 'בדיקת חיבור חי (SELECT 1) לשמירת נתוני עסקים, לקוחות וחשבוניות', status: dbConnected ? 'OPERATIONAL' : 'DEGRADED', latencyMs: dbLatency },
+        { name: 'מנוע תזכורות והתראות SMS', description: 'מתזמן תזכורות אוטומטיות 24 שעות ושעתיים לפני תור', status: isOk && dbConnected ? 'OPERATIONAL' : 'DEGRADED' },
+        { name: 'סנכרון יומן Google ואימות ביומטרי', description: 'חיבור OAuth ליומן עסקי ואימות WebAuthn במובייל', status: isOk && dbConnected ? 'OPERATIONAL' : 'DEGRADED' },
       ]);
     } catch {
       setOverallLatency(null);

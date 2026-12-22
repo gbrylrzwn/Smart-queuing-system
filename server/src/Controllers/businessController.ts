@@ -154,6 +154,15 @@ export class BusinessController {
       const publicBusiness = { ...businessProfile, contactPhone: contactPhone || null } as any;
       delete publicBusiness.clearingApiKey;
       delete publicBusiness.clearingPageCode;
+      delete publicBusiness.googleRefreshToken;
+      delete publicBusiness.kioskDisplayPin;
+      if (Array.isArray(publicBusiness.staff)) {
+        publicBusiness.staff = publicBusiness.staff.map((member: any) => {
+          const { googleRefreshToken: _hiddenToken, ...safeMember } = member;
+          void _hiddenToken;
+          return safeMember;
+        });
+      }
       res.status(200).json({ business: publicBusiness });
     } catch (error) {
       next(error); // העברה בטוחה ל-Middleware המרכזי
@@ -217,8 +226,24 @@ export class BusinessController {
         const settled = await settleExpiredPaidCycle(businessProfile.id);
         if (settled) businessProfile = { ...businessProfile, ...settled };
       }
+      const safeOwnerBusiness: any = {
+        ...businessProfile,
+        googleConnected: Boolean(businessProfile.googleRefreshToken),
+        hasOwnClearing: Boolean(
+          String(businessProfile.clearingApiKey || '').trim() &&
+          String(businessProfile.clearingPageCode || '').trim()
+        ),
+      };
+      delete safeOwnerBusiness.googleRefreshToken;
+      delete safeOwnerBusiness.clearingApiKey;
+      if (Array.isArray(safeOwnerBusiness.staff)) {
+        safeOwnerBusiness.staff = safeOwnerBusiness.staff.map((member: any) => {
+          const { googleRefreshToken: staffToken, ...safeMember } = member;
+          return { ...safeMember, googleConnected: Boolean(staffToken) };
+        });
+      }
       res.status(200).json({
-        business: businessProfile,
+        business: safeOwnerBusiness,
         hasBusiness: true,
         addonPrices: {
           waitingRoomAddonPrice: 0,
@@ -585,15 +610,31 @@ export class BusinessController {
       }
       const uploadedStaffImage = await CloudinaryService.uploadImageIfNeeded(imageUrl, 'smart-queue/staff');
 
+      let verifiedServiceIds: number[] = [];
+      if (Array.isArray(serviceIds) && serviceIds.length > 0) {
+        const requestedIds = Array.from(new Set(serviceIds.map(Number).filter((id) => Number.isFinite(id) && id > 0)));
+        if (requestedIds.length > 0) {
+          const ownedServices = await prisma.service.findMany({
+            where: { id: { in: requestedIds }, businessId },
+            select: { id: true },
+          });
+          if (ownedServices.length !== requestedIds.length) {
+            res.status(403).json({ error: 'אחד או יותר מהשירותים שנבחרו אינם שייכים לעסק זה.' });
+            return;
+          }
+          verifiedServiceIds = ownedServices.map((s) => s.id);
+        }
+      }
+
       const newStaff = await prisma.staff.create({
         data: {
           name: name.trim(),
           imageUrl: uploadedStaffImage,
 
           businessId: businessId,
-          ...(Array.isArray(serviceIds) && serviceIds.length > 0 && {
+          ...(verifiedServiceIds.length > 0 && {
             services: {
-              connect: serviceIds.map((id: number) => ({ id: Number(id) }))
+              connect: verifiedServiceIds.map((id) => ({ id }))
             }
           })
         },
@@ -872,7 +913,41 @@ export class BusinessController {
   public static async updateStaff(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const staffId = Number(req.params.staffId);
+      const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
       const { name, imageUrl, serviceIds } = req.body;
+
+      if (!staffId || Number.isNaN(staffId)) {
+        res.status(400).json({ error: 'מזהה עובד לא תקין.' });
+        return;
+      }
+
+      const existingStaff = await prisma.staff.findUnique({
+        where: { id: staffId },
+        include: { business: { select: { id: true, ownerId: true } } },
+      });
+      if (!existingStaff || existingStaff.business.ownerId !== ownerId) {
+        res.status(403).json({ error: 'אינך בעל העסק המורשה לעדכן עובד זה.' });
+        return;
+      }
+
+      let verifiedServiceIds: number[] | undefined;
+      if (Array.isArray(serviceIds)) {
+        const requestedIds = Array.from(new Set(serviceIds.map(Number).filter((id) => Number.isFinite(id) && id > 0)));
+        if (requestedIds.length > 0) {
+          const ownedServices = await prisma.service.findMany({
+            where: { id: { in: requestedIds }, businessId: existingStaff.businessId },
+            select: { id: true },
+          });
+          if (ownedServices.length !== requestedIds.length) {
+            res.status(403).json({ error: 'אחד או יותר מהשירותים שנבחרו אינם שייכים לעסק זה.' });
+            return;
+          }
+          verifiedServiceIds = ownedServices.map((s) => s.id);
+        } else {
+          verifiedServiceIds = [];
+        }
+      }
+
       const uploadedStaffImage = await CloudinaryService.uploadImageIfNeeded(imageUrl, 'smart-queue/staff');
 
       const updatedStaff = await prisma.staff.update({
@@ -881,16 +956,18 @@ export class BusinessController {
           name,
           imageUrl: uploadedStaffImage,
 
-          ...(Array.isArray(serviceIds) && {
+          ...(verifiedServiceIds !== undefined && {
             services: {
-              set: serviceIds.map((id: number) => ({ id: Number(id) }))
+              set: verifiedServiceIds.map((id) => ({ id }))
             }
           })
         },
         include: { services: true }
       });
 
-      res.status(200).json({ message: 'Staff member updated successfully', staff: updatedStaff });
+      const { googleRefreshToken: _hiddenStaffToken, ...safeStaff } = updatedStaff as any;
+      void _hiddenStaffToken;
+      res.status(200).json({ message: 'Staff member updated successfully', staff: safeStaff });
     } catch (error) {
       next(error);
     }
@@ -904,6 +981,21 @@ export class BusinessController {
   public static async deleteStaff(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const staffId = Number(req.params.staffId);
+      const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
+
+      if (!staffId || Number.isNaN(staffId)) {
+        res.status(400).json({ error: 'מזהה עובד לא תקין.' });
+        return;
+      }
+
+      const existingStaff = await prisma.staff.findUnique({
+        where: { id: staffId },
+        include: { business: { select: { ownerId: true } } },
+      });
+      if (!existingStaff || existingStaff.business.ownerId !== ownerId) {
+        res.status(403).json({ error: 'אינך בעל העסק המורשה למחוק עובד זה.' });
+        return;
+      }
 
       await prisma.staff.delete({
         where: { id: staffId }
@@ -1396,10 +1488,23 @@ export class BusinessController {
         return;
       }
 
+      let verifiedStaffId: number | null = null;
+      if (staffId) {
+        const ownedStaff = await prisma.staff.findFirst({
+          where: { id: Number(staffId), businessId },
+          select: { id: true },
+        });
+        if (!ownedStaff) {
+          res.status(403).json({ error: 'איש הצוות שנבחר אינו שייך לעסק זה.' });
+          return;
+        }
+        verifiedStaffId = ownedStaff.id;
+      }
+
       const created = await prisma.blockedTime.create({
         data: {
           businessId,
-          staffId: staffId ? Number(staffId) : null,
+          staffId: verifiedStaffId,
           date: rangeStart,
           startTime: finalStart,
           endTime: finalEnd,
@@ -2364,23 +2469,33 @@ export class BusinessController {
         return;
       }
 
-      const appointments = await prisma.appointment.findMany({
-        where: {
-          businessId: business.id,
-          isDeleted: trash,
-          OR: [
-            { status: { in: ['PAID', 'CANCELED', 'NO_SHOW'] } },
-            { isUnpaid: true },
-          ],
-        },
-        include: {
-          client: { select: { id: true, name: true, phone: true } },
-          service: { select: { id: true, name: true, price: true } },
-          staff: { select: { id: true, name: true } },
-        },
-        orderBy: [{ date: 'desc' }, { startTime: 'desc' }],
-        take: 2000,
-      });
+      const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
+      const limit = Math.min(2000, Math.max(1, Math.floor(Number(req.query.limit) || 500)));
+      const skip = (page - 1) * limit;
+
+      const historyWhere = {
+        businessId: business.id,
+        isDeleted: trash,
+        OR: [
+          { status: { in: ['PAID', 'CANCELED', 'NO_SHOW'] as any } },
+          { isUnpaid: true },
+        ],
+      };
+
+      const [appointments, totalHistory] = await Promise.all([
+        prisma.appointment.findMany({
+          where: historyWhere,
+          include: {
+            client: { select: { id: true, name: true, phone: true } },
+            service: { select: { id: true, name: true, price: true } },
+            staff: { select: { id: true, name: true } },
+          },
+          orderBy: [{ date: 'desc' }, { startTime: 'desc' }],
+          skip,
+          take: limit,
+        }),
+        prisma.appointment.count({ where: historyWhere }),
+      ]);
 
       const q = String(req.query.q || '').trim().toLowerCase();
       const status = String(req.query.status || 'ALL').toUpperCase();
@@ -2449,6 +2564,12 @@ export class BusinessController {
         clients: Array.from(clientsMap.values()).sort((a, b) => b.visits - a.visits || b.spend - a.spend),
         staffOptions,
         serviceOptions,
+        pagination: {
+          page,
+          limit,
+          total: totalHistory,
+          hasMore: skip + appointments.length < totalHistory,
+        },
       });
     } catch (error) {
       next(error);

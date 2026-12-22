@@ -64,6 +64,22 @@ export class SmartBiController {
         return;
       }
 
+      if (!clientId || Number.isNaN(clientId)) {
+        res.status(400).json({ error: 'מזהה לקוח לא תקין.' });
+        return;
+      }
+
+      const [hasAppointment, hasNote, hasForm, hasPkg] = await Promise.all([
+        prisma.appointment.findFirst({ where: { businessId: business.id, clientId }, select: { id: true } }),
+        prisma.clientNote.findFirst({ where: { businessId: business.id, clientId }, select: { id: true } }),
+        prisma.signedForm.findFirst({ where: { businessId: business.id, clientId }, select: { id: true } }),
+        prisma.clientPackage.findFirst({ where: { businessId: business.id, clientId }, select: { id: true } }),
+      ]);
+      if (!hasAppointment && !hasNote && !hasForm && !hasPkg) {
+        res.status(403).json({ error: 'אין הרשאה לאפס אמינות עבור לקוח שאינו שייך לעסק זה.' });
+        return;
+      }
+
       await prisma.user.update({
         where: { id: clientId },
         data: { noShowCount: 0, reliabilityScore: 100 },
@@ -95,8 +111,15 @@ export class SmartBiController {
       const targetEnd = new Date(dateStr);
       targetEnd.setHours(23, 59, 59, 999);
 
+      const lookbackStart = new Date(targetStart);
+      lookbackStart.setDate(lookbackStart.getDate() - 180);
+
       const allAppointments = await prisma.appointment.findMany({
-        where: { businessId: business.id },
+        where: {
+          businessId: business.id,
+          isDeleted: false,
+          date: { gte: lookbackStart },
+        },
 
         include: {
           client: {
@@ -105,6 +128,7 @@ export class SmartBiController {
           service: { select: { name: true } },
         },
         orderBy: { date: 'desc' },
+        take: 1000,
       });
 
       const bookedOnTargetDate = new Set<number>(

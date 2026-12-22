@@ -125,7 +125,8 @@ async function runAllTests() {
         });
         testAppointmentId = appointment.id;
 
-        const secret = process.env.JWT_SECRET || 'super_secret_jwt_key_123';
+        const secret = process.env.JWT_SECRET;
+        if (!secret) throw new Error('JWT_SECRET is required to run automated tests.');
         const ownerToken = jwt.sign({ id: owner.id, userId: owner.id, role: 'BUSINESS_OWNER' }, secret, { expiresIn: '1h' });
         const clientToken = jwt.sign({ id: client.id, userId: client.id, role: 'CLIENT' }, secret, { expiresIn: '1h' });
     

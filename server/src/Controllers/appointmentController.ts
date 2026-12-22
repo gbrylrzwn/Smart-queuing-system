@@ -147,13 +147,35 @@ export class AppointmentController {
         }
       }
 
-      const canceled = await prisma.appointment.update({
-        where: { id: appointment.id },
-        data: {
-          status: 'CANCELED',
-          clientConfirmed: false
+      const canceled = await prisma.$transaction(async (tx) => {
+        await QueueService.lockBusinessDay(tx, appointment.businessId, new Date(appointment.date));
+        const fresh = await tx.appointment.findUnique({ where: { id: appointment.id } });
+        if (!fresh || fresh.status === 'CANCELED' || fresh.status === 'NO_SHOW' || fresh.status === 'PAID') {
+          throw new Error('ALREADY_CLOSED');
         }
+        const updated = await tx.appointment.update({
+          where: { id: appointment.id },
+          data: {
+            status: 'CANCELED',
+            clientConfirmed: false
+          }
+        });
+        if (fresh.clientPackageId) {
+          await tx.clientPackage.update({
+            where: { id: fresh.clientPackageId },
+            data: { remainingSessions: { increment: 1 } },
+          });
+        }
+        return updated;
+      }).catch((err: any) => {
+        if (err?.message === 'ALREADY_CLOSED') return null;
+        throw err;
       });
+      if (!canceled) {
+        res.status(400).json({ error: 'תור זה כבר בוטל או הושלם בעבר.' });
+        return;
+      }
+      QueueService.bustOpenings(appointment.businessId);
 
       const ownerUser = await prisma.user.findUnique({ where: { id: appointment.business.ownerId } });
       if (ownerUser) {
@@ -719,8 +741,13 @@ export class AppointmentController {
   public static async cancelAppointment(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const appointmentId = Number(req.params.id);
-      const userId = (req as any).user?.id;
-      const userRole = (req as any).user?.role;
+      const userId = Number((req as any).user?.userId || (req as any).user?.id);
+      const userRole = String((req as any).user?.role || '');
+
+      if (!appointmentId || Number.isNaN(appointmentId)) {
+        res.status(400).json({ error: 'מזהה תור לא תקין.' });
+        return;
+      }
 
       const appointment = await prisma.appointment.findUnique({
         where: { id: appointmentId },
@@ -732,7 +759,12 @@ export class AppointmentController {
         return;
       }
 
-      if (userRole !== 'BUSINESS_OWNER' && appointment.clientId !== userId) {
+      if (userRole === 'BUSINESS_OWNER') {
+        if (appointment.business.ownerId !== userId) {
+          res.status(403).json({ error: 'Access denied. You do not have permission to cancel this appointment.' });
+          return;
+        }
+      } else if (appointment.clientId !== userId) {
         res.status(403).json({ error: 'Access denied. You do not have permission to cancel this appointment.' });
         return;
       }
@@ -756,21 +788,36 @@ export class AppointmentController {
       }
 
       const updatedAppointment = await prisma.$transaction(async (tx) => {
+        await QueueService.lockBusinessDay(tx, appointment.businessId, new Date(appointment.date));
+        const fresh = await tx.appointment.findUnique({ where: { id: appointmentId } });
+        if (!fresh || fresh.status === 'CANCELED' || fresh.status === 'NO_SHOW') {
+          throw new Error('ALREADY_CANCELED');
+        }
+
         const canceled = await tx.appointment.update({
           where: { id: appointmentId },
           data: { status: 'CANCELED' },
         });
 
-        // החזרת ניקוב אוטומטית לכרטיסיית הלקוח אם התור מומש מתוך כרטיסייה
-        if (appointment.clientPackageId) {
+        // החזרת ניקוב אוטומטית לכרטיסיית הלקוח אם התור מומש מתוך כרטיסייה (מוגן מביטול כפול מקבילי)
+        if (fresh.clientPackageId) {
           await tx.clientPackage.update({
-            where: { id: appointment.clientPackageId },
+            where: { id: fresh.clientPackageId },
             data: { remainingSessions: { increment: 1 } },
           });
         }
 
         return canceled;
+      }).catch((err: any) => {
+        if (err?.message === 'ALREADY_CANCELED') return null;
+        throw err;
       });
+
+      if (!updatedAppointment) {
+        res.status(400).json({ error: 'תור זה כבר בוטל בעבר.' });
+        return;
+      }
+      QueueService.bustOpenings(appointment.businessId);
 
 
       const ownerUser = await prisma.user.findUnique({ where: { id: appointment.business.ownerId } });
@@ -974,32 +1021,71 @@ export class AppointmentController {
 
       await AppointmentController.autoCompletePastAppointments({ clientId });
 
-      const appointments = await prisma.appointment.findMany({
-        where: {
-          clientId: clientId,
-          status: { in: ['CONFIRMED', 'PENDING', 'PAID', 'CANCELED', 'NO_SHOW'] }
-        },
-        include: {
-          business: {
-            select: {
-              name: true,
-              address: true,
-              imageUrl: true,
-              hasWaitingRoomAddon: true,
-            }
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
+
+      const [activeCandidates, historyCandidates] = await Promise.all([
+        prisma.appointment.findMany({
+          where: {
+            clientId: clientId,
+            status: { in: ['CONFIRMED', 'PENDING'] },
+            date: { gte: todayStart },
           },
-          service: {
-            select: {
-              name: true,
-              price: true,
-              durationMinutes: true
-            }
-          }
-        },
-        orderBy: {
-          date: 'asc'
-        }
-      });
+          include: {
+            business: {
+              select: {
+                name: true,
+                address: true,
+                imageUrl: true,
+                hasWaitingRoomAddon: true,
+              },
+            },
+            service: {
+              select: {
+                name: true,
+                price: true,
+                durationMinutes: true,
+              },
+            },
+          },
+          orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
+          take: 100,
+        }),
+        prisma.appointment.findMany({
+          where: {
+            clientId: clientId,
+            OR: [
+              { status: { in: ['PAID', 'CANCELED', 'NO_SHOW'] } },
+              { date: { lt: todayStart } },
+            ],
+          },
+          include: {
+            business: {
+              select: {
+                name: true,
+                address: true,
+                imageUrl: true,
+                hasWaitingRoomAddon: true,
+              },
+            },
+            service: {
+              select: {
+                name: true,
+                price: true,
+                durationMinutes: true,
+              },
+            },
+          },
+          orderBy: [{ date: 'desc' }, { startTime: 'desc' }],
+          take: 200,
+        }),
+      ]);
+
+      const mergedById = new Map<number, (typeof activeCandidates)[number]>();
+      for (const app of [...activeCandidates, ...historyCandidates]) {
+        if (!mergedById.has(app.id)) mergedById.set(app.id, app);
+      }
+      const appointments = Array.from(mergedById.values());
 
       const enrichedAppointments = await AppointmentController.enrichMultiServiceAppointments(appointments);
       let waitlist: any[] = [];
@@ -1169,10 +1255,23 @@ export class AppointmentController {
         return;
       }
 
-      const updated = await prisma.appointment.update({
-        where: { id: appointmentId },
-        data: { status: 'CANCELED' }
+      const updated = await prisma.$transaction(async (tx) => {
+        await QueueService.lockBusinessDay(tx, appointment.businessId, new Date(appointment.date));
+        const fresh = await tx.appointment.findUnique({ where: { id: appointmentId } });
+        if (!fresh) return null;
+        const canceled = await tx.appointment.update({
+          where: { id: appointmentId },
+          data: { status: 'CANCELED' },
+        });
+        if (fresh.status !== 'CANCELED' && fresh.status !== 'NO_SHOW' && fresh.clientPackageId) {
+          await tx.clientPackage.update({
+            where: { id: fresh.clientPackageId },
+            data: { remainingSessions: { increment: 1 } },
+          });
+        }
+        return canceled;
       });
+      QueueService.bustOpenings(appointment.businessId);
 
       if (appointment.client) {
         const dateStr = QueueService.formatJerusalemDotted(new Date(appointment.date));
@@ -1293,16 +1392,39 @@ export class AppointmentController {
       const monthlyTrends: { [key: string]: number } = {};
       const serviceStats: { [key: string]: { name: string, count: number, totalEarned: number } } = {};
 
+      const fromParam = typeof req.query.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.from) ? new Date(`${req.query.from}T00:00:00.000Z`) : null;
+      const toParam = typeof req.query.to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.to) ? new Date(`${req.query.to}T23:59:59.999Z`) : null;
+      const dateRangeFilter = fromParam || toParam
+        ? { date: { ...(fromParam ? { gte: fromParam } : {}), ...(toParam ? { lte: toParam } : {}) } }
+        : {};
+      const invoiceRangeFilter = fromParam || toParam
+        ? { issuedAt: { ...(fromParam ? { gte: fromParam } : {}), ...(toParam ? { lte: toParam } : {}) } }
+        : {};
+
       const allApps = await prisma.appointment.findMany({
-        where: { businessId: currentBusiness.id },
-        include: { service: true }
+        where: { businessId: currentBusiness.id, ...dateRangeFilter },
+        select: {
+          id: true,
+          businessId: true,
+          serviceId: true,
+          date: true,
+          startTime: true,
+          endTime: true,
+          status: true,
+          isUnpaid: true,
+          service: { select: { id: true, name: true, price: true, durationMinutes: true } },
+        },
+        orderBy: { date: 'desc' },
+        take: 10000,
       });
 
       const enrichedApps = await AppointmentController.enrichMultiServiceAppointments(allApps);
       const revenueMode = currentBusiness.revenueCalculationMode === 'INVOICES_ONLY' ? 'INVOICES_ONLY' : 'TIME_PASSED';
       const invoices = await prisma.invoice.findMany({
-        where: { businessId: currentBusiness.id },
+        where: { businessId: currentBusiness.id, ...invoiceRangeFilter },
         select: { appointmentId: true, amount: true, issuedAt: true, paymentStatus: true, serviceName: true },
+        orderBy: { issuedAt: 'desc' },
+        take: 10000,
       });
       const invoiceAmountByAppointment = new Map<number, number>();
       for (const invoice of invoices) {
@@ -1536,15 +1658,35 @@ export class AppointmentController {
   public static async deleteAppointment(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const appointmentId = parseInt(String(req.params.id), 10);
+      const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
 
       if (isNaN(appointmentId)) {
         res.status(400).json({ error: 'מזהה תור לא תקין.' });
         return;
       }
 
-      await prisma.appointment.delete({
-        where: { id: appointmentId }
+      const appointment = await prisma.appointment.findUnique({
+        where: { id: appointmentId },
+        include: { business: { select: { id: true, ownerId: true } } },
       });
+
+      if (!appointment) {
+        res.status(404).json({ error: 'התור לא נמצא.' });
+        return;
+      }
+
+      if (appointment.business.ownerId !== ownerId) {
+        res.status(403).json({ error: 'אין לך הרשאה למחוק תור של עסק אחר.' });
+        return;
+      }
+
+      await prisma.$transaction(async (tx) => {
+        await QueueService.lockBusinessDay(tx, appointment.businessId, new Date(appointment.date));
+        await tx.appointment.delete({
+          where: { id: appointmentId }
+        });
+      });
+      QueueService.bustOpenings(appointment.businessId);
 
       try {
         await WaitlistService.processAll();
@@ -1727,9 +1869,9 @@ export class AppointmentController {
         return;
       }
 
-      const targetDateStr = targetDate.toISOString().split('T');
+      const targetDateStr = targetDate.toISOString().split('T')[0];
       const hasSameDayBusinessApp = activeUpcomingApps.some((app) => {
-        const appDateStr = new Date(app.date).toISOString().split('T');
+        const appDateStr = new Date(app.date).toISOString().split('T')[0];
         return appDateStr === targetDateStr && app.businessId === Number(businessId);
       });
 
@@ -1826,7 +1968,10 @@ export class AppointmentController {
 
       // אבטחה: מחזירים טוקן התחברות אך ורק למשתמש חדש שנוצר הרגע, לעולם לא לחשבון קיים!
       if (!isExistingUser) {
-        const jwtSecret = process.env.JWT_SECRET || 'your-secret-key';
+        const jwtSecret = process.env.JWT_SECRET;
+        if (!jwtSecret) {
+          throw new Error('JWT_SECRET is missing from the environment variables.');
+        }
         const token = jwt.sign(
           { id: clientUser.id, userId: clientUser.id, role: clientUser.role, email: clientUser.email },
           jwtSecret,

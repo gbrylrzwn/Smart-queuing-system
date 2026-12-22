@@ -12,7 +12,7 @@ import { BoundedCache } from '../Utils/boundedCache';
 import { isLaunchFreezeActive, LAUNCH_FREEZE_CLIENT_MESSAGE } from '../Services/launchFreeze';
 import { BLOCKED_ACCOUNT_RESPONSE, invalidateUserAccess } from '../Services/userAccessCache';
 import { purgeUserAccount } from '../Services/accountPurge';
-import { sendAuthSession } from '../Utils/authSession';
+import { clearAuthCookie, sendAuthSession, setAuthCookie } from '../Utils/authSession';
 import {
   clearSuperAdminAllowlist,
   evaluateSuperAdminLoginDevice,
@@ -445,6 +445,11 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
   }
 };
 
+export const logout = (_req: Request, res: Response): void => {
+  clearAuthCookie(res);
+  res.status(200).json({ message: 'התנתקת בהצלחה.' });
+};
+
 export const sendAdminDeviceOtp = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const result = await sendSuperAdminDeviceOtp({
@@ -774,6 +779,8 @@ export const updateProfile = async (req: Request, res: Response, next: NextFunct
       jwtSecret,
       { expiresIn: sessionExpiresIn(updatedUser.role) }
     );
+
+    setAuthCookie(res, token, updatedUser.role);
 
     res.status(200).json({
       message: 'הפרופיל עודכן בהצלחה',

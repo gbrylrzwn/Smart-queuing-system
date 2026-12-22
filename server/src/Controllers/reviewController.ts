@@ -64,25 +64,40 @@ export class ReviewController {
   public static async getBusinessReviews(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const businessId = Number(req.params.id);
+      const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
+      const limit = Math.min(200, Math.max(1, Math.floor(Number(req.query.limit) || 100)));
+      const skip = (page - 1) * limit;
 
-      const reviews = await prisma.review.findMany({
-        where: { businessId },
-        include: {
-          client: { select: { id: true, name: true } }
-        },
-        orderBy: { createdAt: 'desc' }
-      });
+      const [aggregate, reviews] = await Promise.all([
+        prisma.review.aggregate({
+          where: { businessId },
+          _avg: { rating: true },
+          _count: { id: true },
+        }),
+        prisma.review.findMany({
+          where: { businessId },
+          include: {
+            client: { select: { id: true, name: true } }
+          },
+          orderBy: { createdAt: 'desc' },
+          skip,
+          take: limit,
+        }),
+      ]);
 
-      const totalReviews = reviews.length;
-      const averageRating =
-        totalReviews > 0
-          ? Number((reviews.reduce((sum, r) => sum + r.rating, 0) / totalReviews).toFixed(1))
-          : 0;
+      const totalReviews = aggregate._count.id;
+      const averageRating = totalReviews > 0 ? Number((aggregate._avg.rating || 0).toFixed(1)) : 0;
 
       res.status(200).json({
         averageRating,
         totalReviews,
-        reviews
+        reviews,
+        pagination: {
+          page,
+          limit,
+          total: totalReviews,
+          hasMore: skip + reviews.length < totalReviews,
+        },
       });
     } catch (error) {
       next(error);

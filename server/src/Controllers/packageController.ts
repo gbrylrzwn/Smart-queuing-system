@@ -40,10 +40,23 @@ export class PackageController {
         return;
       }
 
+      let verifiedServiceId: number | null = null;
+      if (serviceId) {
+        const ownedService = await prisma.service.findFirst({
+          where: { id: Number(serviceId), businessId: business.id },
+          select: { id: true },
+        });
+        if (!ownedService) {
+          res.status(403).json({ error: 'השירות שנבחר אינו שייך לעסק זה.' });
+          return;
+        }
+        verifiedServiceId = ownedService.id;
+      }
+
       const created = await prisma.servicePackage.create({
         data: {
           businessId: business.id,
-          serviceId: serviceId ? Number(serviceId) : null,
+          serviceId: verifiedServiceId,
           name: String(name).trim(),
           totalSessions: Number(totalSessions),
           price: Number(price),
@@ -127,6 +140,17 @@ export class PackageController {
       if (!finalTitle || finalSessions < 1) {
         res.status(400).json({ error: 'נתוני הכרטיסייה אינם תקינים.' });
         return;
+      }
+
+      if (finalServiceId && !servicePackageId) {
+        const ownedService = await prisma.service.findFirst({
+          where: { id: finalServiceId, businessId: business.id },
+          select: { id: true },
+        });
+        if (!ownedService) {
+          res.status(403).json({ error: 'השירות שנבחר אינו שייך לעסק זה.' });
+          return;
+        }
       }
 
       const expiresAt = finalValidity

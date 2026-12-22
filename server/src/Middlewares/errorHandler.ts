@@ -3,20 +3,57 @@ import { Request, Response, NextFunction } from 'express';
 
 /**
  * Middleware מרכזי לטיפול ותפיסת שגיאות באפליקציה (Global Error Handler)
+ * מתעד שגיאות בצורה מסודרת בשרת ומחזיר JSON נקי ללא חשיפת Stack Trace או פרטי מסד נתונים.
  */
 export const errorHandler = (err: any, req: Request, res: Response, next: NextFunction): void => {
-  // 1. הדפסת השגיאה ומסלול הקריסה שלה (Stack Trace) ללוג של השרת לצורכי דיבאג של המפתח
-  console.error(`[Global Error Handler]: ${err.message}`);
-  if (err.stack) {
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+
+  let statusCode = Number(err?.statusCode || err?.status || 500);
+  let clientMessage = 'אירעה שגיאה פנימית בשרת. אנא נסה שוב בעוד מספר רגעים.';
+
+  if (err?.message === 'Not allowed by CORS') {
+    statusCode = 403;
+    clientMessage = 'הבקשה נחסמה על ידי מדיניות האבטחה (CORS).';
+  } else if (err?.type === 'entity.too.large') {
+    statusCode = 413;
+    clientMessage = 'גודל הבקשה חורג מהמגבלה המותרת.';
+  } else if (err instanceof SyntaxError && statusCode === 400) {
+    statusCode = 400;
+    clientMessage = 'מבנה הנתונים שנשלח (JSON) אינו תקין.';
+  } else if (err?.code === 'P2002') {
+    statusCode = 409;
+    clientMessage = 'הרשומה כבר קיימת במערכת (התנגשות ייחודיות).';
+  } else if (err?.code === 'P2025') {
+    statusCode = 404;
+    clientMessage = 'המשאב המבוקש לא נמצא.';
+  } else if (statusCode >= 400 && statusCode < 500 && typeof err?.message === 'string' && err.message.trim()) {
+    clientMessage = err.message.trim();
+  }
+
+  if (!Number.isInteger(statusCode) || statusCode < 400 || statusCode > 599) {
+    statusCode = 500;
+  }
+
+  const logEntry = {
+    level: statusCode >= 500 ? 'error' : 'warn',
+    timestamp: new Date().toISOString(),
+    method: req.method,
+    path: req.originalUrl || req.url,
+    statusCode,
+    code: err?.code || undefined,
+    message: err?.message || 'Unknown error',
+  };
+
+  console.error('[Global Error Handler]', JSON.stringify(logEntry));
+  if (statusCode >= 500 && err?.stack) {
     console.error(err.stack);
   }
 
-  // 2. קביעת קוד סטטוס: אם השגיאה כבר מכילה קוד סטטוס נשתמש בו, אחרת ברירת המחדל היא 500 (שגיאת שרת פנימית)
-  const statusCode = err.statusCode || 500;
-  
-  // 3. החזרת תשובת JSON אחידה ומסודרת ל-Frontend (React) כדי שהאפליקציה לא תיתקע במסך לבן
   res.status(statusCode).json({
-    error: err.name || 'InternalServerError',
-    message: err.message || 'An unexpected error occurred on the server.'
+    error: clientMessage,
+    message: clientMessage,
   });
 };

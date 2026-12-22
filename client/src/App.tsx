@@ -3,6 +3,7 @@ import AppRouter from './router/appRouter';
 import { GlobalAlertModal } from './components/common/GlobalAlertModal';
 import { InstallPromptBanner } from './components/common/InstallPromptBanner';
 import { SmartQueueAssistant } from './components/common/SmartQueueAssistant';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { trackSiteVisit } from './utils/siteVisit';
 
 
@@ -55,36 +56,40 @@ const App: React.FC = () => {
     trackSiteVisit();
   }, []);
   return (
-    <div className="min-h-screen bg-gray-50 text-right font-sans antialiased text-gray-900 flex flex-col" dir="rtl">
-      <div className="flex-1 flex flex-col">
-        <AppRouter shellAssistant={false} />
-      </div>
-
-      <footer className="bg-white border-t border-slate-200/80 py-5 px-4 text-center text-xs text-slate-500">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
-          <span className="font-bold text-slate-700">
-            SmartQueue | תור חכם — ניהול וקביעת תורים מתקדמת
-          </span>
-          <div className="flex items-center gap-5 font-bold">
-            <a href="/about" className="text-slate-600 hover:text-blue-600 transition-colors">
-              היכרות עם המערכת
-            </a>
-            <a href="/privacy" className="text-slate-600 hover:text-blue-600 transition-colors">
-              מדיניות פרטיות ותנאי שימוש
-            </a>
-            <a href="/status" className="text-emerald-600 hover:text-emerald-700 transition-colors flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
-              סטטוס מערכת חי
-            </a>
-
-          </div>
+    <ErrorBoundary scopeName="האפליקציה" fullScreen>
+      <div className="min-h-screen bg-gray-50 text-right font-sans antialiased text-gray-900 flex flex-col" dir="rtl">
+        <div className="flex-1 flex flex-col">
+          <AppRouter shellAssistant={false} />
         </div>
-      </footer>
 
-      <GlobalAlertModal />
-      <InstallPromptBanner />
-      <SmartQueueAssistant />
-    </div>
+        <footer className="bg-white border-t border-slate-200/80 py-5 px-4 text-center text-xs text-slate-500">
+          <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
+            <span className="font-bold text-slate-700">
+              SmartQueue | תור חכם — ניהול וקביעת תורים מתקדמת
+            </span>
+            <div className="flex items-center gap-5 font-bold">
+              <a href="/about" className="text-slate-600 hover:text-blue-600 transition-colors">
+                היכרות עם המערכת
+              </a>
+              <a href="/privacy" className="text-slate-600 hover:text-blue-600 transition-colors">
+                מדיניות פרטיות ותנאי שימוש
+              </a>
+              <a href="/status" className="text-emerald-600 hover:text-emerald-700 transition-colors flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
+                סטטוס מערכת חי
+              </a>
+
+            </div>
+          </div>
+        </footer>
+
+        <GlobalAlertModal />
+        <InstallPromptBanner />
+        <ErrorBoundary scopeName="העוזר החכם" compact>
+          <SmartQueueAssistant />
+        </ErrorBoundary>
+      </div>
+    </ErrorBoundary>
   );
 };
 

@@ -3,12 +3,13 @@ import { AppointmentController } from '../Controllers/appointmentController';
 import { authMiddleware } from '../Middlewares/authMiddleware';
 import { roleMiddleware } from '../Middlewares/roleMiddleware';
 import { checkActiveSubscription } from '../Middlewares/subscriptionMiddleware';
+import { bookingLimiter } from '../Middlewares/rateLimiters';
 
 const router = Router();
 
 // נתיבי אישור הגעה מהיר באמצעות טוקן חד-פעמי
 router.get('/quick-confirm/:token', AppointmentController.getAppointmentByConfirmToken);
-router.post('/quick-confirm/:token', AppointmentController.processQuickConfirm);
+router.post('/quick-confirm/:token', bookingLimiter, AppointmentController.processQuickConfirm);
 
 // צפייה בשעות פנויות בעסק
 router.get('/available', checkActiveSubscription, AppointmentController.getAvailableSlots);
@@ -37,6 +38,7 @@ router.delete(
 
 router.post(
   '/book',
+  bookingLimiter,
   authMiddleware,
   roleMiddleware(['CLIENT']),
   checkActiveSubscription,
@@ -45,6 +47,7 @@ router.post(
 
 router.post(
   '/waitlist',
+  bookingLimiter,
   authMiddleware,
   roleMiddleware(['CLIENT']),
   checkActiveSubscription,

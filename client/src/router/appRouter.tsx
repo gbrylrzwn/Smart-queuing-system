@@ -8,6 +8,7 @@ import Home from '../pages/Home';
 import ProtectedRoute from '../components/auth/ProtectedRoute';
 import { AI_OPEN_EVENT } from '../components/common/assistantEvents';
 import { SmartQueueLogo } from '../components/common/SmartQueueLogo';
+import { ErrorBoundary } from '../components/common/ErrorBoundary';
 
 const SmartQueueAssistant = lazy(() =>
   import('../components/common/SmartQueueAssistant').then((module) => ({
@@ -216,42 +217,42 @@ const AppRouterContent: React.FC<{ shellAssistant: boolean }> = ({ shellAssistan
             <Route path="/about" element={<SystemGuide />} />
             <Route path="/status" element={<StatusPage />} />
 
-            <Route path="/confirm-appointment/:token" element={<QuickConfirmAppointment />} />
-            <Route path="/display-login" element={<DisplayLogin />} />
-            <Route path="/waiting-room/:businessId" element={<WaitingRoomDisplay />} />
-            <Route path="/kiosk/:businessId" element={<KioskCheckIn />} />
+            <Route path="/confirm-appointment/:token" element={<ErrorBoundary scopeName="אישור הגעה" resetKey={pathname}><QuickConfirmAppointment /></ErrorBoundary>} />
+            <Route path="/display-login" element={<ErrorBoundary scopeName="כניסת מסכים" resetKey={pathname} fullScreen><DisplayLogin /></ErrorBoundary>} />
+            <Route path="/waiting-room/:businessId" element={<ErrorBoundary scopeName="מסך ההמתנה" resetKey={pathname} fullScreen><WaitingRoomDisplay /></ErrorBoundary>} />
+            <Route path="/kiosk/:businessId" element={<ErrorBoundary scopeName="עמדת הקיוסק" resetKey={pathname} fullScreen><KioskCheckIn /></ErrorBoundary>} />
 
             <Route element={<ProtectedRoute allowedRoles={['CLIENT', 'BUSINESS_OWNER', 'SUPER_ADMIN']} />}>
-              <Route path="/profile" element={<UserProfile />} />
+              <Route path="/profile" element={<ErrorBoundary scopeName="הפרופיל האישי" resetKey={pathname}><UserProfile /></ErrorBoundary>} />
             </Route>
 
             <Route element={<ProtectedRoute allowedRoles={['CLIENT']} enforceClientOnly />}>
-              <Route path="/business/:id" element={<BusinessProfile />} />
-              <Route path="/my-appointments" element={<MyAppointments />} />
-              <Route path="/favorites" element={<Favorites />} />
-              <Route path="/health-form/:businessId" element={<HealthDeclarationPage />} />
+              <Route path="/business/:id" element={<ErrorBoundary scopeName="הזמנת תור" resetKey={pathname}><BusinessProfile /></ErrorBoundary>} />
+              <Route path="/my-appointments" element={<ErrorBoundary scopeName="התורים שלי" resetKey={pathname}><MyAppointments /></ErrorBoundary>} />
+              <Route path="/favorites" element={<ErrorBoundary scopeName="המועדפים שלי" resetKey={pathname}><Favorites /></ErrorBoundary>} />
+              <Route path="/health-form/:businessId" element={<ErrorBoundary scopeName="הצהרת בריאות" resetKey={pathname}><HealthDeclarationPage /></ErrorBoundary>} />
             </Route>
 
             <Route element={<ProtectedRoute allowedRoles={['BUSINESS_OWNER']} />}>
-              <Route path="/business-invoices" element={<BusinessInvoices />} />
-              <Route path="/dashboard" element={<Dashboard />} />
-              <Route path="/business-subscription" element={<BusinessSubscription />} />
-              <Route path="/business-support" element={<BusinessSupport />} />
-              <Route path="/business-checkout" element={<BusinessCheckout />} />
-              <Route path="/create-business" element={<CreateBusiness />} />
-              <Route path="/business-home" element={<BusinessHome />} />
-              <Route path="/business-history" element={<BusinessHistory />} />
-              <Route path="/financial-analytics" element={<FinancialDashboard />} />
+              <Route path="/business-invoices" element={<ErrorBoundary scopeName="חשבוניות וקבלות" resetKey={pathname}><BusinessInvoices /></ErrorBoundary>} />
+              <Route path="/dashboard" element={<ErrorBoundary scopeName="יומן התורים" resetKey={pathname}><Dashboard /></ErrorBoundary>} />
+              <Route path="/business-subscription" element={<ErrorBoundary scopeName="ניהול מנוי" resetKey={pathname}><BusinessSubscription /></ErrorBoundary>} />
+              <Route path="/business-support" element={<ErrorBoundary scopeName="תמיכה טכנית" resetKey={pathname}><BusinessSupport /></ErrorBoundary>} />
+              <Route path="/business-checkout" element={<ErrorBoundary scopeName="קופת תשלום" resetKey={pathname}><BusinessCheckout /></ErrorBoundary>} />
+              <Route path="/create-business" element={<ErrorBoundary scopeName="הקמת עסק" resetKey={pathname}><CreateBusiness /></ErrorBoundary>} />
+              <Route path="/business-home" element={<ErrorBoundary scopeName="לוח הבקרה העסקי" resetKey={pathname}><BusinessHome /></ErrorBoundary>} />
+              <Route path="/business-history" element={<ErrorBoundary scopeName="היסטוריית תורים" resetKey={pathname}><BusinessHistory /></ErrorBoundary>} />
+              <Route path="/financial-analytics" element={<ErrorBoundary scopeName="דוחות פיננסיים" resetKey={pathname}><FinancialDashboard /></ErrorBoundary>} />
             </Route>
             <Route element={<ProtectedRoute allowedRoles={['STAFF']} />}>
-              <Route path="/staff-dashboard" element={<StaffDashboard />} />
-              <Route path="/staff-history" element={<StaffHistory />} />
-              <Route path="/staff-profile" element={<StaffProfile />} />
+              <Route path="/staff-dashboard" element={<ErrorBoundary scopeName="יומן איש הצוות" resetKey={pathname}><StaffDashboard /></ErrorBoundary>} />
+              <Route path="/staff-history" element={<ErrorBoundary scopeName="היסטוריית איש הצוות" resetKey={pathname}><StaffHistory /></ErrorBoundary>} />
+              <Route path="/staff-profile" element={<ErrorBoundary scopeName="פרופיל איש הצוות" resetKey={pathname}><StaffProfile /></ErrorBoundary>} />
             </Route>
 
             <Route element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']} />}>
-              <Route path="/admin" element={<AdminDashboard />} />
-              <Route path="/admin/billing" element={<AdminBilling />} />
+              <Route path="/admin" element={<ErrorBoundary scopeName="לוח מנהל המערכת" resetKey={pathname}><AdminDashboard /></ErrorBoundary>} />
+              <Route path="/admin/billing" element={<ErrorBoundary scopeName="גבייה ומנויים" resetKey={pathname}><AdminBilling /></ErrorBoundary>} />
             </Route>
 
             <Route path="*" element={<Home />} />

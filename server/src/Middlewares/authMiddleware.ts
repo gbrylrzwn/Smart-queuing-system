@@ -3,6 +3,7 @@ import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { loadUserAccess, BLOCKED_ACCOUNT_RESPONSE } from '../Services/userAccessCache';
 import { enforceSuperAdminSessionDevice, normalizeDeviceId } from '../Services/adminDeviceGuard';
+import { readAuthCookie } from '../Utils/authSession';
 
 interface DecodedToken {
   userId?: number;
@@ -17,14 +18,15 @@ interface DecodedToken {
 export const authMiddleware = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const authHeader = req.headers.authorization;
+    const bearerToken = authHeader && authHeader.startsWith('Bearer ')
+      ? authHeader.slice(7).trim()
+      : '';
+    const token = bearerToken || readAuthCookie(req) || '';
 
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    if (!token) {
        res.status(401).json({ error: 'Access denied. No token provided.' });
        return;
     }
-
-    // התיקון המוחלט: חיתוך המחרוזת ושליפת אסימון הסטרינג המדויק מאינדקס 1
-    const token = authHeader.split(' ')[1];
 
     const jwtSecret = process.env.JWT_SECRET;
     if (!jwtSecret) {

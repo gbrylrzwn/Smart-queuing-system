@@ -36,14 +36,24 @@ if (!process.env.DATABASE_URL) {
   process.exit(0);
 }
 
-const result = spawnSync('npx', ['prisma', 'db', 'push'], {
-  stdio: 'inherit',
-  cwd: serverRoot,
-  shell: true,
-  env: process.env,
-});
-
-if (result.status !== 0) {
-  console.error('[db] prisma db push failed.');
-  process.exit(result.status || 1);
+const MAX_ATTEMPTS = 2;
+let lastStatus = 1;
+for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+  const result = spawnSync('npx', ['prisma', 'db', 'push'], {
+    stdio: 'inherit',
+    cwd: serverRoot,
+    shell: true,
+    env: process.env,
+  });
+  if (result.status === 0) {
+    process.exit(0);
+  }
+  lastStatus = result.status || 1;
+  if (attempt < MAX_ATTEMPTS) {
+    console.warn(`[db] prisma db push attempt ${attempt} failed (status ${lastStatus}), retrying in 3s...`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
+  }
 }
+
+console.error('[db] prisma db push failed after retries.');
+process.exit(lastStatus);

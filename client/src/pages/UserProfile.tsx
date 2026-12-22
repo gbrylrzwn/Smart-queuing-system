@@ -387,7 +387,7 @@ const UserProfile: React.FC = () => {
 
   const waitingOn = Boolean(myBusiness?.hasWaitingRoomAddon);
   const kioskOn = Boolean(myBusiness?.hasKioskAddon);
-  const googleConnected = Boolean(myBusiness?.googleRefreshToken);
+  const googleConnected = Boolean(myBusiness?.googleConnected ?? myBusiness?.googleRefreshToken);
   const ownerSection: OwnerSettingsSection = isOwner ? ownerSettingsSection(searchParams) : 'personal';
   const activeOwnerGroup = OWNER_SETTINGS_GROUPS.find((group) => group.id === ownerSection);
   const showOwnerMenu = isOwner && ownerSection === 'menu';
