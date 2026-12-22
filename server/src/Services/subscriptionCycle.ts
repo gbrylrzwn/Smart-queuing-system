@@ -97,12 +97,6 @@ export const paidCycleViolation = (business: any, body: any): string | null => {
   if (typeof body?.smsQuota === 'number' && Number.isFinite(body.smsQuota) && body.smsQuota < floor) {
     return `${lockText}. לא ניתן להקטין את מכסת ה-SMS מתחת ל-${floor}.`;
   }
-  if (body?.hasWaitingRoomAddon === false && business.paidWaitingRoomAddon) {
-    return `${lockText}. לא ניתן לבטל תוסף מסך המתנה ששולם.`;
-  }
-  if (body?.hasKioskAddon === false && business.paidKioskAddon) {
-    return `${lockText}. לא ניתן לבטל תוסף עמדת כניסה ששולם.`;
-  }
   if (body?.subscriptionPaidUntil) {
     const next = new Date(body.subscriptionPaidUntil);
     const current = new Date(business.subscriptionPaidUntil);

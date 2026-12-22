@@ -65,6 +65,7 @@ export function ensureRuntimeColumns(): Promise<void> {
         )`,
         `CREATE UNIQUE INDEX IF NOT EXISTS "AdminAuthorizedPhone_phoneLocal_key" ON "AdminAuthorizedPhone" ("phoneLocal")`,
         `CREATE UNIQUE INDEX IF NOT EXISTS "AdminAuthorizedPhone_phoneIntl_key" ON "AdminAuthorizedPhone" ("phoneIntl")`,
+        `ALTER TABLE "Business" ADD COLUMN IF NOT EXISTS "smsEnabled" BOOLEAN NOT NULL DEFAULT true`,
       ];
       for (const statement of statements) {
         await prisma.$executeRawUnsafe(statement);

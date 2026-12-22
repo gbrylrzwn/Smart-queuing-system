@@ -32,44 +32,46 @@ const FinancialDashboard: React.FC = () => {
     <div className="min-h-screen bg-gray-50 flex flex-col font-sans" dir="rtl">
       <Navbar />
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-4 py-10" dir="rtl">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8" dir="rtl">
         
         {/* 📊 כותרת עמוד מינימליסטית - ללא כפתורי ניווט כפולים שכבר קיימים בהדר הראשי */}
-        <div className="mb-8 bg-white p-6 rounded-2xl border border-gray-100 shadow-2xs w-full text-right" dir="rtl">
-          <h1 className="text-xl font-black text-gray-900">📊 בינה עסקית ואנליטיקה כספית</h1>
-          <p className="text-[11px] text-gray-400 mt-0.5">ניתוח מקיף של ההכנסות, פילוח טיפולים רווחיים, מעקב הפסדים ומגמות צמיחה חודשיות</p>
+        <div className="mb-6 bg-white p-6 rounded-2xl border border-slate-100 shadow-xs w-full text-right" dir="rtl">
+          <h1 className="text-xl sm:text-2xl font-black text-slate-900">📊 בינה עסקית ואנליטיקה כספית</h1>
+          <p className="text-xs text-slate-500 mt-1">ניתוח מקיף של ההכנסות, פילוח טיפולים רווחיים, מעקב הפסדים ומגמות צמיחה חודשיות</p>
         </div>
 
         {error && <div className="mb-6 p-4 bg-red-50 text-red-700 border border-red-200 rounded-xl text-xs text-right">{error}</div>}
 
         {/* 💵 קוביות מדדי ביצוע (KPI Cards) ממוקדות */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8 items-stretch">
           
-          <div className="bg-gradient-to-br from-emerald-500 to-teal-600 p-5 rounded-2xl text-white shadow-md relative overflow-hidden">
-            <span className="text-[10px] uppercase font-black tracking-wide text-emerald-100 block">💵 הכנסה בפועל (סולק)</span>
-            <span className="text-2xl font-black block mt-2">₪{financialData?.confirmedCash || 0}</span>
-            <span className="text-[9px] text-emerald-50 block mt-1">מתוך {financialData?.paidAppointmentsCount || 0} תורים</span>
-            <span className="text-[9px] text-emerald-50 block mt-1">{financialData?.revenueCalculationMode === 'INVOICES_ONLY' ? 'לפי חשבוניות וקבלות שהופקו' : 'לפי תורים שעבר זמנם, למעט ביטול, אי-הגעה ולא שילם'}</span>
+          <div className="h-full flex flex-col justify-between bg-gradient-to-br from-emerald-500 to-teal-600 p-5 rounded-2xl text-white shadow-md relative overflow-hidden">
+            <span className="text-[11px] font-black tracking-wide text-emerald-100 block">💵 הכנסה בפועל (סולק)</span>
+            <span className="text-2xl font-black block my-2 tabular-nums">₪{(financialData?.confirmedCash || 0).toLocaleString('he-IL')}</span>
+            <div className="space-y-0.5">
+              <span className="text-[10px] text-emerald-50 block">מתוך {financialData?.paidAppointmentsCount || 0} תורים</span>
+              <span className="text-[10px] text-emerald-100/90 block leading-snug">{financialData?.revenueCalculationMode === 'INVOICES_ONLY' ? 'לפי חשבוניות וקבלות שהופקו' : 'לפי תורים שעבר זמנם, למעט ביטול, אי-הגעה ולא שילם'}</span>
+            </div>
           </div>
 
-          <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-2xs relative text-right">
-            <span className="text-[10px] uppercase font-black tracking-wide text-gray-400 block">📊 צפי הכנסות משוער</span>
-            <span className="text-2xl font-black block mt-2 text-gray-800">₪{financialData?.estimatedRevenue || 0}</span>
-            <span className="text-[9px] text-gray-400 block mt-1">פוטנציאל מכלל היומן</span>
+          <div className="h-full flex flex-col justify-between bg-white p-5 rounded-2xl border border-slate-100 shadow-xs relative text-right">
+            <span className="text-[11px] font-black tracking-wide text-slate-400 block">📊 צפי הכנסות משוער</span>
+            <span className="text-2xl font-black block my-2 text-slate-800 tabular-nums">₪{(financialData?.estimatedRevenue || 0).toLocaleString('he-IL')}</span>
+            <span className="text-[10px] text-slate-400 block">פוטנציאל מכלל היומן</span>
           </div>
 
-          <div className="bg-white p-5 rounded-2xl border border-red-100 shadow-2xs relative text-right bg-red-50/10">
-            <span className="text-[10px] uppercase font-black tracking-wide text-red-500 block">📉 הפסד מביטולים</span>
-            <span className="text-2xl font-black block mt-2 text-red-600">₪{financialData?.leakedRevenue || 0}</span>
-            <span className="text-[9px] text-red-400 block mt-1">נזק כספי מתורים שבוטלו</span>
+          <div className="h-full flex flex-col justify-between bg-white p-5 rounded-2xl border border-red-100 shadow-xs relative text-right bg-red-50/10">
+            <span className="text-[11px] font-black tracking-wide text-red-500 block">📉 הפסד מביטולים</span>
+            <span className="text-2xl font-black block my-2 text-red-600 tabular-nums">₪{(financialData?.leakedRevenue || 0).toLocaleString('he-IL')}</span>
+            <span className="text-[10px] text-red-400 block">נזק כספי מתורים שבוטלו</span>
           </div>
 
-          <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-2xs relative text-right">
-            <span className="text-[10px] uppercase font-black tracking-wide text-gray-400 block">📈 אחוז ניצול (Fill Rate)</span>
-            <span className="text-2xl font-black block mt-2 text-blue-600">
+          <div className="h-full flex flex-col justify-between bg-white p-5 rounded-2xl border border-slate-100 shadow-xs relative text-right">
+            <span className="text-[11px] font-black tracking-wide text-slate-400 block">📈 אחוז ניצול (Fill Rate)</span>
+            <span className="text-2xl font-black block my-2 text-blue-600 tabular-nums">
               {financialData?.totalAppointments ? Math.round(((financialData.paidAppointmentsCount || 0) / financialData.totalAppointments) * 100) : 0}%
             </span>
-            <span className="text-[9px] text-gray-400 block mt-1">יחס תורים משולמים</span>
+            <span className="text-[10px] text-slate-400 block">יחס תורים משולמים</span>
           </div>
 
         </div>

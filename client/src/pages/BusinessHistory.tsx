@@ -180,36 +180,44 @@ const BusinessHistory: React.FC = () => {
                             {businessName ? `${businessName} · ` : ''}חיפוש לפי לקוח, טלפון, איש צוות ושירות, וסינון לפי סטטוס וטווח תאריכים.
                         </p>
                         <form
-                            className="mt-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-6 gap-2"
+                            className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end"
                             onSubmit={(event) => {
                                 event.preventDefault();
                                 loadHistory();
                             }}
                         >
-                            <input
-                                value={query}
-                                onChange={(event) => setQuery(event.target.value)}
-                                placeholder="שם לקוח או טלפון"
-                                className="xl:col-span-2 px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-bold"
-                            />
-                            <select value={status} onChange={(event) => setStatus(event.target.value)} className="px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-bold bg-white">
-                                {STATUS_OPTIONS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-                            </select>
-                            <select value={staff} onChange={(event) => setStaff(event.target.value)} className="px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-bold bg-white">
-                                <option value="">כל אנשי הצוות</option>
-                                {staffOptions.map((name) => <option key={name} value={name}>{name}</option>)}
-                            </select>
-                            <select value={service} onChange={(event) => setService(event.target.value)} className="px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-bold bg-white">
-                                <option value="">כל השירותים</option>
-                                {serviceOptions.map((name) => <option key={name} value={name}>{name}</option>)}
-                            </select>
-                            <button type="submit" className="px-4 py-2.5 bg-slate-900 text-white text-xs font-black rounded-xl cursor-pointer">הצג היסטוריה</button>
+                            <label className="text-[11px] font-black text-gray-600 sm:col-span-2">חיפוש לקוח או טלפון
+                                <input
+                                    value={query}
+                                    onChange={(event) => setQuery(event.target.value)}
+                                    placeholder="שם לקוח או טלפון"
+                                    className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-bold bg-gray-50 focus:bg-white focus:outline-none focus:border-blue-500"
+                                />
+                            </label>
+                            <label className="text-[11px] font-black text-gray-600">סטטוס
+                                <select value={status} onChange={(event) => setStatus(event.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-bold bg-white">
+                                    {STATUS_OPTIONS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+                                </select>
+                            </label>
+                            <label className="text-[11px] font-black text-gray-600">איש צוות
+                                <select value={staff} onChange={(event) => setStaff(event.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-bold bg-white">
+                                    <option value="">כל אנשי הצוות</option>
+                                    {staffOptions.map((name) => <option key={name} value={name}>{name}</option>)}
+                                </select>
+                            </label>
+                            <label className="text-[11px] font-black text-gray-600">שירות
+                                <select value={service} onChange={(event) => setService(event.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-bold bg-white">
+                                    <option value="">כל השירותים</option>
+                                    {serviceOptions.map((name) => <option key={name} value={name}>{name}</option>)}
+                                </select>
+                            </label>
                             <label className="text-[11px] font-black text-gray-600">מתאריך
-                                <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} className="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold" dir="ltr" />
+                                <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-bold bg-white" dir="ltr" />
                             </label>
                             <label className="text-[11px] font-black text-gray-600">עד תאריך
-                                <input type="date" value={to} onChange={(event) => setTo(event.target.value)} className="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold" dir="ltr" />
+                                <input type="date" value={to} onChange={(event) => setTo(event.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-bold bg-white" dir="ltr" />
                             </label>
+                            <button type="submit" className="w-full min-h-[38px] px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-black rounded-xl cursor-pointer transition-colors">הצג היסטוריה</button>
                         </form>
                     </div>
 

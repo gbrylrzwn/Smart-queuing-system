@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { CalendarDays, ChevronLeft, ChevronRight, Clock, Phone, Scissors, User } from 'lucide-react';
 import axiosClient from '../api/axiosClient';
 import Navbar from '../components/layout/Navbar';
 import { hebrewDayInfo, hebrewMonthHeading, loadCalendarSystem, saveCalendarSystem, CalendarSystem } from '../utils/hebrewCalendar';
@@ -370,51 +371,117 @@ const StaffDashboard: React.FC = () => {
           </div>
         ) : (
           <>
-            <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-xs">
-              <span className="inline-block px-3 py-1 bg-indigo-50 text-indigo-700 text-[11px] font-black rounded-full">
-                אזור איש צוות • {staff.business?.name}
-              </span>
-              <h1 className="text-xl sm:text-2xl font-black text-slate-900 mt-2">שלום, {staff.name}</h1>
-              <p className="text-xs text-slate-500 mt-0.5">
-                היומן מציג רק את התורים, פרטי הלקוחות והמשמרות שלך.
-              </p>
-              {(staff.business?.hasWaitingRoomAddon || staff.business?.hasKioskAddon) && (
-                <div className="flex flex-wrap gap-2 mt-3">
-                  {staff.business?.hasWaitingRoomAddon && (
-                    <a href={`/waiting-room/${staff.business.id}`} target="_blank" rel="noreferrer" className="px-3 py-2 bg-emerald-600 text-white text-[11px] font-black rounded-xl">מסך המתנה</a>
-                  )}
-                  {staff.business?.hasKioskAddon && (
-                    <a href={`/kiosk/${staff.business.id}`} target="_blank" rel="noreferrer" className="px-3 py-2 bg-slate-900 text-white text-[11px] font-black rounded-xl">עמדת כניסה</a>
-                  )}
+            <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-xs flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+              <div className="flex items-start sm:items-center gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white font-black text-lg flex items-center justify-center shadow-sm shrink-0">
+                  {staff.name ? staff.name.charAt(0).toUpperCase() : 'צ'}
                 </div>
-              )}
+                <div>
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-blue-50 text-blue-700 border border-blue-100 text-[11px] font-black rounded-full">
+                    אזור איש צוות • {staff.business?.name}
+                  </span>
+                  <h1 className="text-xl sm:text-2xl font-black text-slate-900 mt-1.5">שלום, {staff.name}</h1>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    היומן מציג רק את התורים, פרטי הלקוחות והמשמרות שלך.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5 sm:gap-3 shrink-0">
+                <div className="rounded-2xl bg-blue-50/70 border border-blue-100 px-3.5 py-2.5 text-center">
+                  <span className="block text-[10px] font-bold text-blue-600">תורים היום</span>
+                  <span className="block text-lg font-black text-blue-900 tabular-nums mt-0.5">
+                    {countsByDate.get(todayKey()) || 0}
+                  </span>
+                </div>
+                <div className="rounded-2xl bg-slate-50 border border-slate-200/70 px-3.5 py-2.5 text-center">
+                  <span className="block text-[10px] font-bold text-slate-500">ליום שנבחר</span>
+                  <span className="block text-lg font-black text-slate-900 tabular-nums mt-0.5">
+                    {dayAppointments.length}
+                  </span>
+                </div>
+                <div className="rounded-2xl bg-emerald-50/70 border border-emerald-100 px-3.5 py-2.5 text-center">
+                  <span className="block text-[10px] font-bold text-emerald-700">ימי משמרת</span>
+                  <span className="block text-lg font-black text-emerald-900 tabular-nums mt-0.5">
+                    {staffHours.filter((h) => h.isOpen).length}
+                  </span>
+                </div>
+              </div>
             </div>
 
             <section className="bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-base font-black text-slate-900">היומן שלי</h2>
-                <div className="flex flex-wrap items-center gap-2 text-xs font-black">
-                  <div className="bg-slate-100 p-0.5 rounded-lg flex items-center text-[10px]">
-                    <button type="button" onClick={() => chooseCalendarSystem('gregorian')} className={`px-2 py-1 rounded-md cursor-pointer ${calendarSystem === 'gregorian' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'}`}>לוח לועזי</button>
-                    <button type="button" onClick={() => chooseCalendarSystem('hebrew')} className={`px-2 py-1 rounded-md cursor-pointer ${calendarSystem === 'hebrew' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-500'}`}>לוח עברי</button>
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+                    <CalendarDays className="w-4 h-4" aria-hidden="true" />
                   </div>
-                  <button type="button" onClick={() => shiftMonth(-1)} className="px-3 py-1.5 rounded-xl bg-slate-100 cursor-pointer">הקודם</button>
-                  <span>{monthLabel}</span>
-                  <button type="button" onClick={() => shiftMonth(1)} className="px-3 py-1.5 rounded-xl bg-slate-100 cursor-pointer">הבא</button>
+                  <h2 className="text-base font-black text-slate-900">היומן שלי</h2>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs font-black">
+                  <div className="bg-slate-100 p-1 rounded-xl flex items-center gap-1 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => chooseCalendarSystem('gregorian')}
+                      className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${calendarSystem === 'gregorian' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-200/70'}`}
+                    >
+                      לוח לועזי
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => chooseCalendarSystem('hebrew')}
+                      className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${calendarSystem === 'hebrew' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-200/70'}`}
+                    >
+                      לוח עברי
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const today = todayKey();
+                      setSelectedDate(today);
+                      setVisibleMonth(today.slice(0, 7));
+                      setSelectedAppointment(null);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-100 cursor-pointer transition-colors"
+                  >
+                    היום
+                  </button>
+                  <div className="inline-flex items-center gap-1 bg-slate-50 border border-slate-200/80 rounded-xl p-1">
+                    <button
+                      type="button"
+                      onClick={() => shiftMonth(-1)}
+                      aria-label="חודש קודם"
+                      className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg hover:bg-white text-slate-700 cursor-pointer transition-colors"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                      הקודם
+                    </button>
+                    <span className="px-2 text-slate-900 min-w-[7rem] text-center">{monthLabel}</span>
+                    <button
+                      type="button"
+                      onClick={() => shiftMonth(1)}
+                      aria-label="חודש הבא"
+                      className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg hover:bg-white text-slate-700 cursor-pointer transition-colors"
+                    >
+                      הבא
+                      <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
               </div>
-              <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-black text-slate-400">
-                {['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'].map((label) => <div key={label}>{label}</div>)}
+              <div className="grid grid-cols-7 gap-2 text-center text-[11px] font-black text-slate-400">
+                {['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'].map((label) => <div key={label} className="py-1">{label}</div>)}
               </div>
-              <div className="grid grid-cols-7 gap-1.5">
+              <div className="grid grid-cols-7 gap-2">
                 {Array.from({ length: firstDayIndex }).map((_, index) => (
-                  <div key={`empty-${index}`} className="h-14 rounded-xl bg-slate-50/60" />
+                  <div key={`empty-${index}`} className="h-16 rounded-xl bg-slate-50/60" />
                 ))}
                 {Array.from({ length: daysInMonth }).map((_, index) => {
                   const day = index + 1;
                   const key = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
                   const count = countsByDate.get(key) || 0;
                   const selected = key === selectedDate;
+                  const isToday = key === todayKey();
                   const heb = calendarSystem === 'hebrew' ? hebrewDayInfo(key) : null;
                   return (
                     <button
@@ -425,157 +492,236 @@ const StaffDashboard: React.FC = () => {
                         setSelectedDate(key);
                         setSelectedAppointment(null);
                       }}
-                      className={`${heb ? 'min-h-16' : 'h-14'} p-1.5 rounded-xl border text-right flex flex-col justify-between cursor-pointer ${selected ? 'border-indigo-600 bg-indigo-50' : heb?.holiday ? 'border-red-100 bg-red-50/50' : count > 0 ? 'border-indigo-100 bg-indigo-50/40' : 'border-slate-100 bg-white'}`}
+                      className={`${heb ? 'min-h-[4.4rem]' : 'h-16'} p-2 rounded-xl border text-right flex flex-col justify-between cursor-pointer transition-all ${selected
+                        ? 'border-blue-600 bg-blue-50/90 shadow-xs ring-2 ring-blue-500/20'
+                        : heb?.holiday
+                          ? 'border-red-100 bg-red-50/40 hover:border-red-200'
+                          : count > 0
+                            ? 'border-indigo-100 bg-indigo-50/30 hover:border-blue-300'
+                            : 'border-slate-100 bg-white hover:bg-slate-50 hover:border-slate-200'
+                        } ${isToday && !selected ? 'ring-1 ring-blue-400/60' : ''}`}
                     >
-                      <span className={`${heb ? 'text-[10px] leading-tight' : 'text-xs'} font-black text-slate-800`}>{heb ? heb.dateLabel : day}</span>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className={`${heb ? 'text-[10px] leading-tight' : 'text-xs'} font-black ${selected ? 'text-blue-700' : 'text-slate-800'}`}>{heb ? heb.dateLabel : day}</span>
+                        {isToday && <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0" aria-hidden="true" />}
+                      </div>
                       {heb?.holiday && <span className="text-[8px] font-black text-red-600 leading-tight">{heb.holiday}</span>}
-                      {count > 0 && <span className="text-[9px] font-black text-indigo-700">{count} תורים</span>}
+                      {count > 0 && (
+                        <span className={`self-end px-1.5 py-0.5 rounded-md text-[9px] font-black ${selected ? 'bg-blue-600 text-white' : 'bg-blue-100/80 text-blue-700'}`}>
+                          {count} תורים
+                        </span>
+                      )}
                     </button>
                   );
                 })}
               </div>
             </section>
 
-            <section className="grid grid-cols-1 lg:grid-cols-5 gap-4">
-              <div className="lg:col-span-3 bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-3">
-                <h2 className="text-base font-black text-slate-900">
-                  תורים ל-{calendarSystem === 'hebrew' ? `${hebrewDayInfo(selectedDate).dateLabel}${hebrewDayInfo(selectedDate).holiday ? ` · ${hebrewDayInfo(selectedDate).holiday}` : ''}` : selectedDate.split('-').reverse().join('/')} ({dayAppointments.length})
-                </h2>
+            <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className="lg:col-span-7 bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-4">
+                <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                  <h2 className="text-base font-black text-slate-900">
+                    תורים ל-{calendarSystem === 'hebrew' ? `${hebrewDayInfo(selectedDate).dateLabel}${hebrewDayInfo(selectedDate).holiday ? ` · ${hebrewDayInfo(selectedDate).holiday}` : ''}` : selectedDate.split('-').reverse().join('/')}
+                  </h2>
+                  <span className="px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 text-[11px] font-black tabular-nums">
+                    {dayAppointments.length} תורים
+                  </span>
+                </div>
                 {dayAppointments.length === 0 ? (
-                  <div className="py-10 text-center text-xs font-bold text-slate-400">אין תורים משויכים אליך בתאריך שנבחר.</div>
-                ) : dayAppointments.map((app) => {
-                  const isCanceled = app.status === 'CANCELED';
-                  const isNoShow = app.status === 'NO_SHOW';
-                  const isCompleted = app.status === 'COMPLETED' || app.status === 'PAID';
-                  const isLiveNow = isLiveEntryWindow(app, slotNow);
-                  const showTicket = Boolean((staff?.business?.hasWaitingRoomAddon || staff?.business?.hasKioskAddon) && app.queueTicketNumber);
-                  return (
-                    <div
-                      key={app.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => setSelectedAppointment(app)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter') setSelectedAppointment(app);
-                      }}
-                      className={`w-full text-right p-4 rounded-2xl border cursor-pointer ${isLiveNow ? 'border-emerald-400 bg-emerald-50 ring-2 ring-emerald-300 shadow-lg shadow-emerald-200' : selectedAppointment?.id === app.id ? 'border-indigo-400 bg-indigo-50/60' : isCanceled ? 'border-red-100 bg-red-50/40' : 'border-slate-200 bg-slate-50/70'}`}
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="px-2.5 py-1 bg-indigo-600 text-white text-xs font-black rounded-lg">{displayClock(app.startTime)} - {displayClock(app.endTime)}</span>
-                        <span className="text-sm font-black text-slate-900">{app.client?.name || app.walkInName || 'לקוח/ה'}</span>
-                        {isLiveNow && <span className="px-2 py-0.5 text-[10px] font-black rounded-full bg-emerald-500 text-white animate-pulse">הגיע זמן התור כעת!</span>}
-                        {app.calledAt && !isCompleted && !isNoShow && !isCanceled && <span className="text-[11px] font-black text-emerald-700">בטיפול כעת</span>}
-                        {showTicket && <span className="px-2 py-0.5 text-[10px] font-black rounded-full bg-slate-900 text-white">מס׳ {app.queueTicketNumber}</span>}
-                      </div>
-                      <p className="text-xs text-slate-600 font-bold mt-1">{app.service?.name} • {app.client?.phone || (app.isWalkIn ? 'אורח מהעמדה' : 'ללא טלפון')}</p>
-                      {isCompleted && !app.isUnpaid && <span className="text-[11px] font-black text-emerald-700">הטיפול הושלם</span>}
-                      {app.isUnpaid && <span className="text-[11px] font-black text-amber-700">לא שילם</span>}
-                      {isCanceled && <span className="text-[11px] font-black text-red-600">בוטל</span>}
-                      {isNoShow && <span className="text-[11px] font-black text-red-600">לא הגיע</span>}
-                      {!isCanceled && !isNoShow && (
-                        <button
-                          type="button"
-                          aria-pressed={Boolean(app.isUnpaid)}
-                          onClick={async (event) => {
-                            event.stopPropagation();
-                            try {
-                              const res = await axiosClient.patch(`/staff/appointments/${app.id}/unpaid`, { isUnpaid: !app.isUnpaid });
-                              const nextUnpaid = Boolean(res.data?.appointment?.isUnpaid);
-                              setAppointments((prev) => prev.map((item) => item.id === app.id ? { ...item, ...(res.data?.appointment || {}), isUnpaid: nextUnpaid } : item));
-                              setSelectedAppointment((current: any) => current?.id === app.id ? { ...current, ...(res.data?.appointment || {}), isUnpaid: nextUnpaid } : current);
-                              showToast(nextUnpaid ? 'התור סומן כלא שולם.' : 'סימון לא שילם הוסר.');
-                            } catch (err: any) {
-                              showToast(err.response?.data?.error || 'אין הרשאה לעדכן את התור.');
-                            }
+                  <div className="py-12 px-4 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/50 space-y-2">
+                    <CalendarDays className="w-7 h-7 text-slate-300 mx-auto" aria-hidden="true" />
+                    <p className="text-xs font-bold text-slate-400">אין תורים משויכים אליך בתאריך שנבחר.</p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {dayAppointments.map((app) => {
+                      const isCanceled = app.status === 'CANCELED';
+                      const isNoShow = app.status === 'NO_SHOW';
+                      const isCompleted = app.status === 'COMPLETED' || app.status === 'PAID';
+                      const isLiveNow = isLiveEntryWindow(app, slotNow);
+                      const showTicket = Boolean((staff?.business?.hasWaitingRoomAddon || staff?.business?.hasKioskAddon) && app.queueTicketNumber);
+                      return (
+                        <div
+                          key={app.id}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => setSelectedAppointment(app)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter') setSelectedAppointment(app);
                           }}
-                          className={`mt-2 mr-2 px-3 py-1.5 text-[11px] font-black rounded-xl cursor-pointer border ${app.isUnpaid ? 'bg-amber-500 text-white border-amber-500' : 'bg-amber-50 text-amber-800 border-amber-200'}`}
+                          className={`w-full text-right p-4 rounded-2xl border cursor-pointer transition-all ${isLiveNow ? 'border-emerald-400 bg-emerald-50 ring-2 ring-emerald-300 shadow-md shadow-emerald-100' : selectedAppointment?.id === app.id ? 'border-blue-500 bg-blue-50/60 shadow-xs' : isCanceled ? 'border-red-100 bg-red-50/40' : 'border-slate-200/80 bg-white hover:border-blue-200 hover:bg-slate-50/60'}`}
                         >
-                          לא שילם
-                        </button>
-                      )}
-                      {staff?.business?.hasWaitingRoomAddon && !isCanceled && !isCompleted && (() => {
-                        const canCall = hasAppointmentStartArrived(app, slotNow);
-                        return (
-                        <button
-                          type="button"
-                          disabled={!canCall || callingId === app.id}
-                          title={canCall ? undefined : 'הקריאה מתבצעת אוטומטית בשעת התור'}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            if (!canCall) return;
-                            callStaffClient(app);
-                          }}
-                          className={`mt-2 px-3 py-1.5 text-white text-[11px] font-black rounded-xl disabled:opacity-60 ${canCall ? 'bg-emerald-600 cursor-pointer' : 'bg-slate-300 cursor-not-allowed'}`}
-                        >
-                          {callingId === app.id ? 'קורא...' : !canCall ? 'ממתין לשעת התור' : app.calledAt ? 'קרא שוב' : 'קרא ללקוח'}
-                        </button>
-                        );
-                      })()}
-                    </div>
-                  );
-                })}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="px-2.5 py-1 bg-blue-600 text-white text-xs font-black rounded-lg tabular-nums">{displayClock(app.startTime)} - {displayClock(app.endTime)}</span>
+                            <span className="text-sm font-black text-slate-900">{app.client?.name || app.walkInName || 'לקוח/ה'}</span>
+                            {isLiveNow && <span className="px-2 py-0.5 text-[10px] font-black rounded-full bg-emerald-500 text-white animate-pulse">הגיע זמן התור כעת!</span>}
+                            {app.calledAt && !isCompleted && !isNoShow && !isCanceled && <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-[10px] font-black text-emerald-700">בטיפול כעת</span>}
+                            {showTicket && <span className="px-2 py-0.5 text-[10px] font-black rounded-full bg-slate-900 text-white">מס׳ {app.queueTicketNumber}</span>}
+                          </div>
+                          <p className="text-xs text-slate-600 font-bold mt-2">{app.service?.name} • {app.client?.phone || (app.isWalkIn ? 'אורח מהעמדה' : 'ללא טלפון')}</p>
+                          <div className="flex flex-wrap items-center gap-2 mt-2">
+                            {isCompleted && !app.isUnpaid && <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-[11px] font-black text-emerald-700">הטיפול הושלם</span>}
+                            {app.isUnpaid && <span className="px-2 py-0.5 rounded-md bg-amber-50 text-[11px] font-black text-amber-700">לא שילם</span>}
+                            {isCanceled && <span className="px-2 py-0.5 rounded-md bg-red-50 text-[11px] font-black text-red-600">בוטל</span>}
+                            {isNoShow && <span className="px-2 py-0.5 rounded-md bg-red-50 text-[11px] font-black text-red-600">לא הגיע</span>}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 mt-3">
+                            {!isCanceled && !isNoShow && (
+                              <button
+                                type="button"
+                                aria-pressed={Boolean(app.isUnpaid)}
+                                onClick={async (event) => {
+                                  event.stopPropagation();
+                                  try {
+                                    const res = await axiosClient.patch(`/staff/appointments/${app.id}/unpaid`, { isUnpaid: !app.isUnpaid });
+                                    const nextUnpaid = Boolean(res.data?.appointment?.isUnpaid);
+                                    setAppointments((prev) => prev.map((item) => item.id === app.id ? { ...item, ...(res.data?.appointment || {}), isUnpaid: nextUnpaid } : item));
+                                    setSelectedAppointment((current: any) => current?.id === app.id ? { ...current, ...(res.data?.appointment || {}), isUnpaid: nextUnpaid } : current);
+                                    showToast(nextUnpaid ? 'התור סומן כלא שולם.' : 'סימון לא שילם הוסר.');
+                                  } catch (err: any) {
+                                    showToast(err.response?.data?.error || 'אין הרשאה לעדכן את התור.');
+                                  }
+                                }}
+                                className={`px-3 py-1.5 text-[11px] font-black rounded-xl cursor-pointer border transition-colors ${app.isUnpaid ? 'bg-amber-500 text-white border-amber-500' : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'}`}
+                              >
+                                לא שילם
+                              </button>
+                            )}
+                            {staff?.business?.hasWaitingRoomAddon && !isCanceled && !isCompleted && (() => {
+                              const canCall = hasAppointmentStartArrived(app, slotNow);
+                              return (
+                              <button
+                                type="button"
+                                disabled={!canCall || callingId === app.id}
+                                title={canCall ? undefined : 'הקריאה מתבצעת אוטומטית בשעת התור'}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  if (!canCall) return;
+                                  callStaffClient(app);
+                                }}
+                                className={`px-3 py-1.5 text-white text-[11px] font-black rounded-xl disabled:opacity-60 transition-colors ${canCall ? 'bg-emerald-600 hover:bg-emerald-700 cursor-pointer' : 'bg-slate-300 cursor-not-allowed'}`}
+                              >
+                                {callingId === app.id ? 'קורא...' : !canCall ? 'ממתין לשעת התור' : app.calledAt ? 'קרא שוב' : 'קרא ללקוח'}
+                              </button>
+                              );
+                            })()}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
-              <div className="lg:col-span-2 bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-3">
-                <h2 className="text-base font-black text-slate-900">פרטי לקוח</h2>
+              <div className="lg:col-span-5 lg:sticky lg:top-20 bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-4">
+                <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
+                  <div className="w-8 h-8 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center">
+                    <User className="w-4 h-4" aria-hidden="true" />
+                  </div>
+                  <h2 className="text-base font-black text-slate-900">פרטי לקוח</h2>
+                </div>
                 {!selectedAppointment ? (
-                  <p className="text-xs font-bold text-slate-400">בחרו תור מהיומן כדי לראות את פרטי הלקוח.</p>
+                  <div className="py-10 px-4 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/50 space-y-2">
+                    <User className="w-7 h-7 text-slate-300 mx-auto" aria-hidden="true" />
+                    <p className="text-xs font-bold text-slate-400">בחרו תור מהרשימה כדי לצפות בפרטי הלקוח ולעדכן סטטוס.</p>
+                  </div>
                 ) : (
-                  <>
-                    <p className="text-sm font-black text-slate-900">{selectedAppointment.client?.name || 'לקוח/ה'}</p>
-                    <p className="text-xs font-bold text-slate-600">טלפון: {selectedAppointment.client?.phone || 'לא הוזן'}</p>
-                    <p className="text-xs font-bold text-slate-600">טיפול: {selectedAppointment.service?.name} ({selectedAppointment.service?.durationMinutes} דק׳)</p>
-                    <p className="text-xs font-bold text-slate-600">שעה: {displayClock(selectedAppointment.startTime)} - {displayClock(selectedAppointment.endTime)}</p>
-                    {selectedAppointment.clientPackage && (
-                      <p className="text-xs font-black text-indigo-700">כרטיסייה: {selectedAppointment.clientPackage.title}</p>
-                    )}
+                  <div className="space-y-4">
+                    <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-100">
+                      <div className="w-10 h-10 rounded-xl bg-blue-100 text-blue-700 font-black text-sm flex items-center justify-center shrink-0">
+                        {(selectedAppointment.client?.name || selectedAppointment.walkInName || 'ל').charAt(0)}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-black text-slate-900 truncate">{selectedAppointment.client?.name || selectedAppointment.walkInName || 'לקוח/ה'}</p>
+                        <p className="text-[11px] font-bold text-slate-500">פרטי התור שנבחר</p>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2.5 text-xs">
+                      <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50/70 border border-slate-100">
+                        <span className="inline-flex items-center gap-1.5 font-bold text-slate-500">
+                          <Phone className="w-3.5 h-3.5" aria-hidden="true" />
+                          טלפון
+                        </span>
+                        {selectedAppointment.client?.phone ? (
+                          <a href={`tel:${selectedAppointment.client.phone}`} className="font-black text-blue-700 hover:underline" dir="ltr">
+                            {selectedAppointment.client.phone}
+                          </a>
+                        ) : (
+                          <span className="font-bold text-slate-400">לא הוזן</span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50/70 border border-slate-100">
+                        <span className="inline-flex items-center gap-1.5 font-bold text-slate-500">
+                          <Scissors className="w-3.5 h-3.5" aria-hidden="true" />
+                          טיפול
+                        </span>
+                        <span className="font-black text-slate-800">{selectedAppointment.service?.name} ({selectedAppointment.service?.durationMinutes} דק׳)</span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50/70 border border-slate-100">
+                        <span className="inline-flex items-center gap-1.5 font-bold text-slate-500">
+                          <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                          שעה
+                        </span>
+                        <span className="font-black text-slate-800 tabular-nums">{displayClock(selectedAppointment.startTime)} - {displayClock(selectedAppointment.endTime)}</span>
+                      </div>
+
+                      {selectedAppointment.clientPackage && (
+                        <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-100 text-xs font-black text-indigo-700">
+                          כרטיסייה: {selectedAppointment.clientPackage.title}
+                        </div>
+                      )}
+                    </div>
+
                     {selectedAppointment.status !== 'CANCELED' && selectedAppointment.status !== 'COMPLETED' && selectedAppointment.status !== 'PAID' && selectedAppointment.status !== 'NO_SHOW' && (
-                      <div className="flex flex-wrap gap-2">
+                      <div className="pt-3 border-t border-slate-100 grid grid-cols-3 gap-2">
                         <button
                           type="button"
                           onClick={() => changeAppointmentStatus(selectedAppointment, 'IN_PROGRESS')}
-                          className="px-3 py-2 bg-emerald-600 text-white text-[11px] font-black rounded-xl cursor-pointer"
+                          className="px-2.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black rounded-xl cursor-pointer transition-colors"
                         >
                           בטיפול
                         </button>
                         <button
                           type="button"
                           onClick={() => changeAppointmentStatus(selectedAppointment, 'COMPLETED')}
-                          className="px-3 py-2 bg-slate-900 text-white text-[11px] font-black rounded-xl cursor-pointer"
+                          className="px-2.5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-black rounded-xl cursor-pointer transition-colors"
                         >
                           סיום טיפול
                         </button>
                         <button
                           type="button"
                           onClick={() => changeAppointmentStatus(selectedAppointment, 'NO_SHOW')}
-                          className="px-3 py-2 bg-red-600 text-white text-[11px] font-black rounded-xl cursor-pointer"
+                          className="px-2.5 py-2.5 bg-red-600 hover:bg-red-700 text-white text-[11px] font-black rounded-xl cursor-pointer transition-colors"
                         >
-                          סמן אי-הגעה
+                          אי-הגעה
                         </button>
                       </div>
                     )}
-                  </>
+                  </div>
                 )}
               </div>
             </section>
 
-            <section className="bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-3">
-              <div>
+            <section className="bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-4">
+              <div className="pb-3 border-b border-slate-100">
                 <h2 className="text-base font-black text-slate-900">המשמרות וההפסקות שלי</h2>
-                <p className="text-[11px] text-slate-400">השעות מוגבלות לשעות הפתיחה של העסק. שמירה מעדכנת מיד את המשבצות ללקוחות.</p>
+                <p className="text-xs text-slate-500 mt-0.5">השעות מוגבלות לשעות הפתיחה של העסק. שמירה מעדכנת מיד את המשבצות ללקוחות.</p>
               </div>
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {DAY_LABELS.map((label, dayIdx) => {
                   const bizDay = staff?.business?.workingHours?.find((hours: any) => hours.day === dayIdx);
                   const currentDay = staffHours.find((hours) => hours.day === dayIdx) || { day: dayIdx, isOpen: false, openTime: '09:00', closeTime: '17:00' };
                   const dayBreaks = staffBreaks.map((brk, index) => ({ ...brk, originalIdx: index })).filter((brk) => Number(brk.day) === dayIdx);
                   const businessOpen = Boolean(bizDay?.isOpen);
                   return (
-                    <div key={label} className={`p-3 rounded-2xl border text-xs ${businessOpen ? 'bg-slate-50' : 'bg-slate-100/80 opacity-70'}`}>
+                    <div key={label} className={`p-3.5 rounded-2xl border text-xs ${businessOpen ? 'bg-slate-50/70 border-slate-200/80' : 'bg-slate-100/80 border-slate-200/60 opacity-70'}`}>
                       <div className="flex items-center justify-between">
                         <span className="font-black text-slate-800">{label}</span>
                         {!businessOpen ? (
-                          <span className="text-[10px] font-bold text-red-500">העסק סגור</span>
+                          <span className="px-2.5 py-0.5 rounded-full bg-red-50 text-[10px] font-bold text-red-500">העסק סגור</span>
                         ) : (
                           <button
                             type="button"
@@ -585,29 +731,29 @@ const StaffDashboard: React.FC = () => {
                                 setStaffBreaks((prev) => prev.filter((brk) => Number(brk.day) !== dayIdx));
                               }
                             }}
-                            className={`px-3 py-1 rounded-full text-[10px] font-black cursor-pointer ${currentDay.isOpen ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-500'}`}
+                            className={`px-3 py-1 rounded-full text-[10px] font-black cursor-pointer transition-colors ${currentDay.isOpen ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-600'}`}
                           >
                             {currentDay.isOpen ? 'במשמרת' : 'חופש'}
                           </button>
                         )}
                       </div>
                       {businessOpen && currentDay.isOpen && (
-                        <div className="mt-2 space-y-2">
+                        <div className="mt-2.5 pt-2.5 border-t border-slate-200/60 space-y-2">
                           <p className="text-[10px] text-slate-400">טווח מותר: {displayClock(bizDay.openTime)} - {displayClock(bizDay.closeTime)}</p>
                           <div className="grid grid-cols-2 gap-2">
-                            <input type="time" value={timeInputValue(currentDay.openTime)} min={bizDay.openTime} max={timeInputMax(bizDay.closeTime)} onChange={(e) => setStaffHours((prev) => prev.map((hours) => hours.day === dayIdx ? { ...hours, openTime: e.target.value } : hours))} className="border rounded-lg px-2 py-1 text-center bg-white font-bold" />
-                            <input type="time" value={timeInputValue(currentDay.closeTime)} min={isMidnightEnd(bizDay.closeTime) ? undefined : bizDay.openTime} max={timeInputMax(bizDay.closeTime)} onChange={(e) => setStaffHours((prev) => prev.map((hours) => hours.day === dayIdx ? { ...hours, closeTime: e.target.value } : hours))} className="border rounded-lg px-2 py-1 text-center bg-white font-bold" />
+                            <input type="time" value={timeInputValue(currentDay.openTime)} min={bizDay.openTime} max={timeInputMax(bizDay.closeTime)} onChange={(e) => setStaffHours((prev) => prev.map((hours) => hours.day === dayIdx ? { ...hours, openTime: e.target.value } : hours))} className="border border-slate-200 rounded-xl px-2 py-1.5 text-center bg-white font-bold" />
+                            <input type="time" value={timeInputValue(currentDay.closeTime)} min={isMidnightEnd(bizDay.closeTime) ? undefined : bizDay.openTime} max={timeInputMax(bizDay.closeTime)} onChange={(e) => setStaffHours((prev) => prev.map((hours) => hours.day === dayIdx ? { ...hours, closeTime: e.target.value } : hours))} className="border border-slate-200 rounded-xl px-2 py-1.5 text-center bg-white font-bold" />
                           </div>
-                          <div className="flex items-center justify-between">
+                          <div className="flex items-center justify-between pt-1">
                             <span className="text-[10px] font-bold text-slate-500">הפסקות ({dayBreaks.length})</span>
-                            <button type="button" onClick={() => setStaffBreaks((prev) => [...prev, { day: dayIdx, startTime: '13:00', endTime: '13:30' }])} className="text-[10px] font-black text-indigo-600 cursor-pointer">+ הוסף הפסקה</button>
+                            <button type="button" onClick={() => setStaffBreaks((prev) => [...prev, { day: dayIdx, startTime: '13:00', endTime: '13:30' }])} className="text-[10px] font-black text-blue-600 hover:underline cursor-pointer">+ הוסף הפסקה</button>
                           </div>
                           {dayBreaks.map((brk) => (
-                            <div key={brk.originalIdx} className="flex items-center gap-2 bg-white p-1.5 rounded-xl border">
-                              <input type="time" value={timeInputValue(brk.startTime)} min={currentDay.openTime} max={timeInputMax(currentDay.closeTime)} onChange={(e) => setStaffBreaks((prev) => prev.map((item, index) => index === brk.originalIdx ? { ...item, startTime: e.target.value } : item))} className="border rounded px-1.5 py-0.5 text-center text-[11px] font-bold" />
+                            <div key={brk.originalIdx} className="flex items-center gap-2 bg-white p-1.5 rounded-xl border border-slate-200">
+                              <input type="time" value={timeInputValue(brk.startTime)} min={currentDay.openTime} max={timeInputMax(currentDay.closeTime)} onChange={(e) => setStaffBreaks((prev) => prev.map((item, index) => index === brk.originalIdx ? { ...item, startTime: e.target.value } : item))} className="border border-slate-200 rounded-lg px-1.5 py-0.5 text-center text-[11px] font-bold" />
                               <span className="text-[10px] text-slate-400">עד</span>
-                              <input type="time" value={timeInputValue(brk.endTime)} min={isMidnightEnd(currentDay.closeTime) ? undefined : currentDay.openTime} max={timeInputMax(currentDay.closeTime)} onChange={(e) => setStaffBreaks((prev) => prev.map((item, index) => index === brk.originalIdx ? { ...item, endTime: e.target.value } : item))} className="border rounded px-1.5 py-0.5 text-center text-[11px] font-bold" />
-                              <button type="button" onClick={() => setStaffBreaks((prev) => prev.filter((_, index) => index !== brk.originalIdx))} className="mr-auto text-red-500 font-black cursor-pointer">✕</button>
+                              <input type="time" value={timeInputValue(brk.endTime)} min={isMidnightEnd(currentDay.closeTime) ? undefined : currentDay.openTime} max={timeInputMax(currentDay.closeTime)} onChange={(e) => setStaffBreaks((prev) => prev.map((item, index) => index === brk.originalIdx ? { ...item, endTime: e.target.value } : item))} className="border border-slate-200 rounded-lg px-1.5 py-0.5 text-center text-[11px] font-bold" />
+                              <button type="button" onClick={() => setStaffBreaks((prev) => prev.filter((_, index) => index !== brk.originalIdx))} className="mr-auto text-red-500 hover:text-red-700 font-black cursor-pointer px-1">✕</button>
                             </div>
                           ))}
                         </div>
@@ -616,9 +762,11 @@ const StaffDashboard: React.FC = () => {
                   );
                 })}
               </div>
-              <button type="button" disabled={savingSchedule} onClick={handleSaveSchedule} className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl cursor-pointer">
-                {savingSchedule ? 'שומר...' : 'שמור משמרות והפסקות'}
-              </button>
+              <div className="pt-2 flex justify-end">
+                <button type="button" disabled={savingSchedule} onClick={handleSaveSchedule} className="w-full sm:w-auto px-8 py-3 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-xs font-black rounded-xl shadow-xs cursor-pointer transition-colors">
+                  {savingSchedule ? 'שומר...' : 'שמור משמרות והפסקות'}
+                </button>
+              </div>
             </section>
           </>
         )}

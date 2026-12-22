@@ -183,6 +183,7 @@ router.delete('/:id/favorite', authMiddleware, roleMiddleware(['CLIENT']), Busin
 router.get('/notifications/my', authMiddleware, BusinessController.getMyNotifications);
 router.put('/notifications/read-all', authMiddleware, BusinessController.markNotificationsRead);
 router.put('/:id/toggle-mute', authMiddleware, roleMiddleware(['BUSINESS_OWNER']), BusinessController.toggleMuteNotifications);
+router.put('/:id/toggle-sms', authMiddleware, roleMiddleware(['BUSINESS_OWNER']), BusinessController.toggleSmsEnabled);
 router.get('/:id/reviews', authMiddleware, ReviewController.getBusinessReviews);
 router.post('/:id/reviews', authMiddleware, roleMiddleware(['CLIENT']), ReviewController.createReview);
 

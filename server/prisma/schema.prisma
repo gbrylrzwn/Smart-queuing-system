@@ -92,6 +92,7 @@ model Business {
   latitude             Float? // קו רוחב לחישוב מרחק מהלקוח
   longitude            Float? // קו אורך לחישוב מרחק מהלקוח
   muteNotifications    Boolean           @default(false) // השתקה זמנית של התראות לבעל העסק
+  smsEnabled           Boolean           @default(true) // הפעלה/כיבוי שליחת מסרוני SMS אוטומטיים מהעסק ללקוחות
   subscriptionStatus   String            @default("TRIAL") // TRIAL, ACTIVE, SUSPENDED
   trialEndsAt          DateTime? // תאריך סיום תקופת הניסיון
   smsQuota             Int               @default(150) // מכסת הודעות SMS/WhatsApp חודשית

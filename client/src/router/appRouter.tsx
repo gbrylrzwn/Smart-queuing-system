@@ -7,6 +7,7 @@ import Home from '../pages/Home';
 
 import ProtectedRoute from '../components/auth/ProtectedRoute';
 import { AI_OPEN_EVENT } from '../components/common/assistantEvents';
+import { SmartQueueLogo } from '../components/common/SmartQueueLogo';
 
 const SmartQueueAssistant = lazy(() =>
   import('../components/common/SmartQueueAssistant').then((module) => ({
@@ -58,19 +59,28 @@ const RouteFallback: React.FC = () => (
 
 
 const MaintenanceBanner: React.FC = () => (
-  <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-6 text-center" dir="rtl">
-    <div className="max-w-md bg-slate-800/90 border border-slate-700 p-8 rounded-3xl shadow-2xl space-y-4">
-      <div className="text-5xl">🛠️</div>
-      <h1 className="text-2xl font-black">המערכת נמצאת בתחזוקה יזומה</h1>
-      <p className="text-sm text-slate-300 leading-relaxed">
-        אנו מבצעים כעת שדרוג ותחזוקה לשיפור חוויית השירות. המערכת תשוב לפעילות מלאה בעוד זמן קצר. תודה על הסבלנות!
-      </p>
-      <a
-        href="/login"
-        className="inline-block mt-4 text-xs text-slate-400 hover:text-white underline"
-      >
-        כניסת מנהל מערכת
-      </a>
+  <div className="min-h-screen bg-slate-900 text-white flex flex-col" dir="rtl">
+    <header className="w-full border-b border-slate-800 bg-slate-900/95">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 h-16 flex items-center justify-between">
+        <div className="bg-white/95 px-3 py-1 rounded-xl shadow-xs">
+          <SmartQueueLogo size="sm" />
+        </div>
+      </div>
+    </header>
+    <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
+      <div className="max-w-md bg-slate-800/90 border border-slate-700 p-8 rounded-3xl shadow-2xl space-y-4">
+        <div className="text-5xl">🛠️</div>
+        <h1 className="text-2xl font-black">המערכת נמצאת בתחזוקה יזומה</h1>
+        <p className="text-sm text-slate-300 leading-relaxed">
+          אנו מבצעים כעת שדרוג ותחזוקה לשיפור חוויית השירות. המערכת תשוב לפעילות מלאה בעוד זמן קצר. תודה על הסבלנות!
+        </p>
+        <a
+          href="/login"
+          className="inline-block mt-4 text-xs text-slate-400 hover:text-white underline"
+        >
+          כניסת מנהל מערכת
+        </a>
+      </div>
     </div>
   </div>
 );
@@ -218,7 +228,7 @@ const AppRouter: React.FC<{ shellAssistant?: boolean }> = ({ shellAssistant = tr
       </Suspense>
     </BrowserRouter>
     )}
-    {shellAssistant && assistantRequested ? (
+    {shellAssistant && assistantRequested && !showMaintenance && !showLaunchFreeze && currentPath !== '/login' && currentPath !== '/register' ? (
       <Suspense fallback={null}>
         <SmartQueueAssistant />
       </Suspense>

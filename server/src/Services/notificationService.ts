@@ -115,6 +115,11 @@ export class NotificationService {
           return;
         }
 
+        if (biz.smsEnabled === false) {
+          console.log(`🔕 [SMS מושבת]: שליחת מסרונים כובתה על ידי עסק #${businessId}.`);
+          return;
+        }
+
         if (biz.smsUsedThisMonth >= biz.smsQuota) {
           console.log(`⚠️ [מכסת SMS מוצתה]: עסק #${businessId} ניצל ${biz.smsUsedThisMonth}/${biz.smsQuota} הודעות החודש.`);
           return;

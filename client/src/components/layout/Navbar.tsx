@@ -11,10 +11,16 @@ const loadNavbarDrawer = () => import('./NavbarDrawer');
 const NavbarDrawer = lazy(loadNavbarDrawer);
 const NavbarNotifications = lazy(() => import('./NavbarNotifications'));
 
-const Navbar: React.FC = () => {
+interface NavbarProps {
+    minimal?: boolean;
+}
+
+const Navbar: React.FC<NavbarProps> = ({ minimal = false }) => {
     const { user, logout } = useAuth();
     const navigate = useNavigate();
     const { pathname } = useLocation();
+    const isAuthPage = pathname === '/login' || pathname === '/register' || pathname === '/display-login';
+    const isMinimalHeader = minimal || isAuthPage;
     const ownerShellPaths = [
         '/business-home',
         '/dashboard',
@@ -72,6 +78,31 @@ const Navbar: React.FC = () => {
         logout();
         navigate('/login');
     };
+
+    if (isMinimalHeader) {
+        return (
+            <nav className="relative z-40 w-full border-b bg-white/95 backdrop-blur-sm shadow-2xs border-gray-100" dir="rtl">
+                <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+                    <div className="flex items-center justify-between h-16">
+                        <Link
+                            to="/"
+                            className="flex items-center hover:opacity-95 transition-opacity"
+                        >
+                            <SmartQueueLogo size="sm" />
+                        </Link>
+                        {pathname !== '/display-login' && (
+                            <Link
+                                to="/"
+                                className="text-xs font-bold text-slate-500 hover:text-blue-600 transition-colors px-3 py-1.5 rounded-lg hover:bg-slate-50"
+                            >
+                                חזרה לדף הבית
+                            </Link>
+                        )}
+                    </div>
+                </div>
+            </nav>
+        );
+    }
 
     return (
         <>

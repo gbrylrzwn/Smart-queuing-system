@@ -97,70 +97,87 @@ const BusinessHome: React.FC = () => {
         <div className="min-h-screen bg-gray-50 flex flex-col font-sans" dir="rtl">
             <Navbar />
 
-            <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-10" dir="rtl">
+            <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 space-y-6" dir="rtl">
 
                 {/* כותרת ברוכים הבאים יוקרתית */}
-                <div className="mb-8 text-right bg-white p-6 rounded-2xl border border-gray-100 shadow-2xs">
-                    <h1 className="text-2xl font-black text-gray-900">מרכז ניהול עסקי פרימיום</h1>
-                    <p className="text-xs text-gray-400 mt-1">שלום <span className="font-bold text-gray-700">{user?.name}</span> | עסק אקטיבי: <span className="font-bold text-blue-600">{businessInfo.name}</span></p>
+                <div className="text-right bg-white p-6 rounded-2xl border border-slate-100 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div>
+                        <h1 className="text-2xl font-black text-slate-900">מרכז ניהול עסקי פרימיום</h1>
+                        <p className="text-xs text-slate-500 mt-1">
+                            שלום <span className="font-bold text-slate-800">{user?.name}</span> | עסק אקטיבי:{' '}
+                            <span className="font-black text-blue-600">{businessInfo.name}</span>
+                        </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 self-start sm:self-auto px-3 py-1.5 rounded-xl bg-blue-50 text-blue-700 border border-blue-100 text-xs font-black">
+                        תורים להיום: {todayAppointments.length}
+                    </span>
                 </div>
 
-                {error && <div className="mb-6 p-4 bg-red-50 text-red-700 border border-red-200 rounded-xl text-xs text-right">{error}</div>}
+                {error && <div className="p-4 bg-red-50 text-red-700 border border-red-200 rounded-xl text-xs text-right">{error}</div>}
 
-                {/* 💵 כרטיסי KPI פיננסיים ותפעוליים */}
-                <div className="grid grid-cols-1 sm:grid-cols-1 sm:grid-cols-3 gap-4 mt-8">
+                {/* 💵 כרטיסי KPI פיננסיים ותפעוליים — שורה אחת מאוזנת של 4 עמודות */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
 
-                    <div className="bg-gradient-to-br from-emerald-500 to-teal-600 p-5 rounded-2xl text-white shadow-md relative overflow-hidden">
-                        <span className="text-[10px] uppercase font-black tracking-wide text-emerald-100 block">💵 הכנסה בפועל (סולק)</span>
-                        <span className="text-2xl font-black block mt-2">₪{financialData?.confirmedCash || 0}</span>
-                        <span className="text-[9px] text-emerald-50 block mt-1">מתוך {financialData?.paidAppointmentsCount || 0} תורים</span>
-                        <span className="text-[9px] text-emerald-50 block">{financialData?.revenueCalculationMode === 'INVOICES_ONLY' ? 'לפי חשבוניות וקבלות שהופקו' : 'לפי תורים שעבר זמנם, למעט ביטול, אי-הגעה ולא שילם'}</span>
+                    <div className="h-full flex flex-col justify-between bg-gradient-to-br from-emerald-500 to-teal-600 p-5 rounded-2xl text-white shadow-md relative overflow-hidden text-right">
+                        <span className="text-[11px] font-black tracking-wide text-emerald-100 block">💵 הכנסה בפועל (סולק)</span>
+                        <span className="text-3xl font-black block my-2.5 tabular-nums">₪{(financialData?.confirmedCash || 0).toLocaleString('he-IL')}</span>
+                        <div className="space-y-0.5">
+                            <span className="text-[11px] text-emerald-50 font-semibold block">מתוך {financialData?.paidAppointmentsCount || 0} תורים</span>
+                            <span className="text-[10px] text-emerald-100/90 block leading-snug">{financialData?.revenueCalculationMode === 'INVOICES_ONLY' ? 'לפי חשבוניות וקבלות שהופקו' : 'לפי תורים שעבר זמנם, למעט ביטול, אי-הגעה ולא שילם'}</span>
+                        </div>
                     </div>
 
-                    <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-xs relative text-right">
-                        <span className="text-[10px] uppercase font-black tracking-wide text-gray-400 block">📈 צפי הכנסות משוער</span>
-                        <span className="text-2xl font-black block mt-2 text-gray-800">₪{financialData?.estimatedRevenue || 0}</span>
-                        <span className="text-[9px] text-gray-400 block mt-1">פוטנציאל מכלל התורים ביומן</span>
+                    <div className="h-full flex flex-col justify-between bg-white p-5 rounded-2xl border border-slate-100 shadow-xs relative text-right">
+                        <span className="text-[11px] font-black tracking-wide text-slate-400 block">📈 צפי הכנסות משוער</span>
+                        <span className="text-3xl font-black block my-2.5 text-slate-800 tabular-nums">₪{(financialData?.estimatedRevenue || 0).toLocaleString('he-IL')}</span>
+                        <span className="text-[11px] text-slate-400 font-medium block">פוטנציאל מכלל התורים ביומן</span>
                     </div>
 
-                    <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-xs relative text-right">
-                        <span className="text-[10px] uppercase font-black tracking-wide text-gray-400 block">📅 סך הכל תורים</span>
-                        <span className="text-2xl font-black block mt-2 text-blue-600">{financialData?.totalAppointments || 0}</span>
-                        <span className="text-[9px] text-gray-400 block mt-1">תורים משוריינים במערכת</span>
+                    <div className="h-full flex flex-col justify-between bg-white p-5 rounded-2xl border border-slate-100 shadow-xs relative text-right">
+                        <span className="text-[11px] font-black tracking-wide text-slate-400 block">📅 סך הכל תורים</span>
+                        <span className="text-3xl font-black block my-2.5 text-blue-600 tabular-nums">{financialData?.totalAppointments || 0}</span>
+                        <span className="text-[11px] text-slate-400 font-medium block">תורים משוריינים במערכת</span>
                     </div>
 
-                    <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-xs relative text-right">
-                        <span className="text-[10px] uppercase font-black tracking-wide text-gray-400 block">👥 אנשי צוות פעילים</span>
-                        <span className="text-2xl font-black block mt-2 text-purple-600">{businessInfo.staff?.length || 0}</span>
-                        <span className="text-[9px] text-gray-400 block mt-1">עובדים מסונכרנים ביומן</span>
+                    <div className="h-full flex flex-col justify-between bg-white p-5 rounded-2xl border border-slate-100 shadow-xs relative text-right">
+                        <span className="text-[11px] font-black tracking-wide text-slate-400 block">👥 אנשי צוות פעילים</span>
+                        <span className="text-3xl font-black block my-2.5 text-purple-600 tabular-nums">{businessInfo.staff?.length || 0}</span>
+                        <span className="text-[11px] text-slate-400 font-medium block">עובדים מסונכרנים ביומן</span>
                     </div>
 
                 </div>
 
                 {/* 📈 פילוח כספי נוכחי - בפועל מול פוטנציאל */}
-                <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-xs mb-8 text-right">
-                    <h3 className="text-sm font-black text-gray-800 mb-6">📈 פילוח כספי נוכחי - בפועל מול פוטנציאל</h3>
+                <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-xs text-right">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-6">
+                        <h3 className="text-sm font-black text-slate-800">📈 פילוח כספי נוכחי - בפועל מול פוטנציאל</h3>
+                        <span className="text-xs font-black text-emerald-700 bg-emerald-50 border border-emerald-100 px-2.5 py-1 rounded-lg tabular-nums">
+                            {financialData?.estimatedRevenue
+                                ? `${Math.min(100, Math.round((financialData.confirmedCash / financialData.estimatedRevenue) * 100))}% מימוש`
+                                : '0% מימוש'}
+                        </span>
+                    </div>
 
-                    <div className="space-y-4 max-w-xl" dir="rtl">
+                    <div className="space-y-5 max-w-2xl" dir="rtl">
                         <div>
-                            <div className="flex justify-between text-xs font-bold mb-1">
+                            <div className="flex justify-between text-xs font-bold mb-1.5">
                                 <span className="text-emerald-600">💵 מזומן אקטיבי שנכנס</span>
-                                <span className="text-gray-700">₪{financialData?.confirmedCash || 0}</span>
+                                <span className="text-slate-800 tabular-nums">₪{(financialData?.confirmedCash || 0).toLocaleString('he-IL')}</span>
                             </div>
-                            <div className="w-full bg-gray-100 h-4 rounded-full overflow-hidden">
+                            <div className="w-full bg-slate-100 h-3.5 rounded-full overflow-hidden">
                                 <div
                                     className="bg-emerald-500 h-full rounded-full transition-all duration-1000"
-                                    style={{ width: `${financialData?.estimatedRevenue ? (financialData.confirmedCash / financialData.estimatedRevenue) * 100 : 0}%` }}
+                                    style={{ width: `${financialData?.estimatedRevenue ? Math.min(100, (financialData.confirmedCash / financialData.estimatedRevenue) * 100) : 0}%` }}
                                 />
                             </div>
                         </div>
 
                         <div>
-                            <div className="flex justify-between text-xs font-bold mb-1">
-                                <span className="text-gray-400">📊 פוטנציאל תורים פתוח ביומן</span>
-                                <span className="text-gray-700">₪{financialData?.estimatedRevenue || 0}</span>
+                            <div className="flex justify-between text-xs font-bold mb-1.5">
+                                <span className="text-slate-500">📊 פוטנציאל תורים פתוח ביומן</span>
+                                <span className="text-slate-800 tabular-nums">₪{(financialData?.estimatedRevenue || 0).toLocaleString('he-IL')}</span>
                             </div>
-                            <div className="w-full bg-gray-100 h-4 rounded-full overflow-hidden">
+                            <div className="w-full bg-slate-100 h-3.5 rounded-full overflow-hidden">
                                 <div className="bg-blue-500 h-full rounded-full w-full" />
                             </div>
                         </div>

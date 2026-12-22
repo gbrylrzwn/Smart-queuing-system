@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { MessageSquare, MessageSquareOff } from 'lucide-react';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
@@ -228,6 +229,8 @@ const Dashboard: React.FC = () => {
     const ordersRequestRef = useRef(0);
 
     const [showInviteMenu, setShowInviteMenu] = useState<boolean>(false);
+    const [togglingSms, setTogglingSms] = useState<boolean>(false);
+    const [togglingMute, setTogglingMute] = useState<boolean>(false);
     const [nowTick, setNowTick] = useState<number>(() => Date.now());
     const slotNow = useJerusalemClock(15000);
     const [callingId, setCallingId] = useState<number | null>(null);
@@ -811,7 +814,7 @@ const Dashboard: React.FC = () => {
                 {myBusiness && (
                     <div hidden={activeSection !== 'calendar' || loading} className="mb-6">
                     <div
-                        className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-gray-100 flex flex-wrap items-center gap-2 justify-start text-right"
+                        className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-gray-100 flex flex-wrap items-center gap-2.5 justify-between text-right"
                         dir="rtl"
                     >
                             <div className="flex flex-col gap-2 w-full sm:w-auto sm:flex-row sm:items-center bg-gray-50 px-3 py-2 rounded-xl border border-gray-200">
@@ -831,7 +834,7 @@ const Dashboard: React.FC = () => {
                             </div>
 
                             {myBusiness && (
-                                <>
+                                <div className="flex flex-wrap items-center gap-2">
                                     <div className="relative">
                                         <button
                                             type="button"
@@ -849,7 +852,7 @@ const Dashboard: React.FC = () => {
                                         {showInviteMenu && (
                                             <div className="absolute left-0 top-full mt-2 z-40 w-44 bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 space-y-1 text-right">
                                                 <button type="button" onClick={shareInviteByWhatsApp} className="w-full min-h-9 px-3 py-2 rounded-xl text-xs font-black text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 transition-all duration-200 cursor-pointer">וואטסאפ</button>
-                                                <button type="button" onClick={shareInviteBySms} className="w-full min-h-9 px-3 py-2 rounded-xl text-xs font-black text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 transition-all duration-200 cursor-pointer">מסרון</button>
+                                                <button type="button" onClick={shareInviteBySms} className="w-full min-h-9 px-3 py-2 rounded-xl text-xs font-black text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 transition-all duration-200 cursor-pointer">שיתוף במסרון</button>
                                                 <button type="button" onClick={shareInviteByEmail} className="w-full min-h-9 px-3 py-2 rounded-xl text-xs font-black text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 transition-all duration-200 cursor-pointer">דואר אלקטרוני</button>
                                             </div>
                                         )}
@@ -857,15 +860,61 @@ const Dashboard: React.FC = () => {
 
                                     <button
                                         type="button"
+                                        role="switch"
+                                        aria-checked={myBusiness.smsEnabled !== false}
+                                        disabled={togglingSms}
                                         onClick={async () => {
+                                            const nextEnabled = myBusiness.smsEnabled === false;
                                             try {
-                                                const res = await axiosClient.put(`/business/${myBusiness.id}/toggle-mute`);
-                                                setMyBusiness({ ...myBusiness, muteNotifications: res.data.muteNotifications });
-                                            } catch {
-                                                showToast('נכשלנו בעדכון מצב ההתראות.');
+                                                setTogglingSms(true);
+                                                const res = await axiosClient.put(`/business/${myBusiness.id}/toggle-sms`, {
+                                                    smsEnabled: nextEnabled,
+                                                });
+                                                const savedValue = Boolean(res.data?.smsEnabled);
+                                                setMyBusiness((prev: any) => (prev ? { ...prev, smsEnabled: savedValue } : prev));
+                                                showToast(res.data?.message || (savedValue ? 'שליחת מסרונים (SMS) הופעלה.' : 'שליחת מסרונים (SMS) כובתה.'));
+                                            } catch (err: any) {
+                                                showToast(err.response?.data?.error || 'נכשלנו בעדכון מצב המסרונים.');
+                                            } finally {
+                                                setTogglingSms(false);
                                             }
                                         }}
-                                        className={`inline-flex items-center justify-center gap-1.5 min-h-9 px-3.5 py-2 rounded-xl text-xs font-black border transition-all duration-200 cursor-pointer ${myBusiness.muteNotifications
+                                        className={`inline-flex items-center justify-center gap-1.5 min-h-9 px-3.5 py-2 rounded-xl text-xs font-black border transition-all duration-200 cursor-pointer disabled:opacity-60 ${myBusiness.smsEnabled !== false
+                                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                                            : 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200/70'
+                                            }`}
+                                    >
+                                        {myBusiness.smsEnabled !== false ? (
+                                            <MessageSquare className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                                        ) : (
+                                            <MessageSquareOff className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                                        )}
+                                        <span>{myBusiness.smsEnabled !== false ? 'מסרון: פעיל' : 'מסרון: כבוי'}</span>
+                                        <span
+                                            className={`w-2 h-2 rounded-full ${myBusiness.smsEnabled !== false ? 'bg-emerald-500' : 'bg-slate-400'}`}
+                                            aria-hidden="true"
+                                        />
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        role="switch"
+                                        aria-checked={!myBusiness.muteNotifications}
+                                        disabled={togglingMute}
+                                        onClick={async () => {
+                                            try {
+                                                setTogglingMute(true);
+                                                const res = await axiosClient.put(`/business/${myBusiness.id}/toggle-mute`);
+                                                const muted = Boolean(res.data?.muteNotifications);
+                                                setMyBusiness((prev: any) => (prev ? { ...prev, muteNotifications: muted } : prev));
+                                                showToast(muted ? 'התראות היומן הושתקו.' : 'התראות היומן הופעלו.');
+                                            } catch {
+                                                showToast('נכשלנו בעדכון מצב ההתראות.');
+                                            } finally {
+                                                setTogglingMute(false);
+                                            }
+                                        }}
+                                        className={`inline-flex items-center justify-center gap-1.5 min-h-9 px-3.5 py-2 rounded-xl text-xs font-black border transition-all duration-200 cursor-pointer disabled:opacity-60 ${myBusiness.muteNotifications
                                             ? 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200/70'
                                             : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
                                             }`}
@@ -877,7 +926,7 @@ const Dashboard: React.FC = () => {
                                         </svg>
                                         {myBusiness.muteNotifications ? 'התראות מושתקות' : 'התראות'}
                                     </button>
-                                </>
+                                </div>
                             )}
                     </div>
                     </div>
@@ -900,7 +949,7 @@ const Dashboard: React.FC = () => {
                             dir="rtl"
                         >
                             <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden text-right" dir="rtl">
-                                <div className="px-6 py-4 border-b border-gray-100 bg-gray-50/50 flex flex-wrap items-center gap-4 w-full" dir="rtl">
+                                <div className="px-6 py-4 border-b border-gray-100 bg-gray-50/50 flex flex-wrap items-center justify-between gap-3 w-full" dir="rtl">
                                     <div className="flex flex-wrap items-center gap-3">
                                         <h2 className="text-sm font-black text-gray-800 text-right">
                                             {calendarView === 'DAY'
@@ -934,7 +983,7 @@ const Dashboard: React.FC = () => {
                                         </div>
                                     </div>
 
-                                    <div className="flex items-center gap-2.5">
+                                    <div className="flex flex-wrap items-center gap-2">
                                         <button
                                             type="button"
                                             onClick={() => setShowSmartBiModal(true)}
@@ -953,7 +1002,7 @@ const Dashboard: React.FC = () => {
                                                 if (myBusiness?.id) fetchBlockedTimes(myBusiness.id);
                                                 setShowBlockModal(true);
                                             }}
-                                            className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-black rounded-xl transition-all cursor-pointer"
+                                            className="inline-flex items-center min-h-9 px-3.5 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-black rounded-xl transition-all cursor-pointer"
                                         >
                                             חופשות וסגירת עסק
                                         </button>
@@ -964,11 +1013,11 @@ const Dashboard: React.FC = () => {
                                                 setManualDate(selectedDate);
                                                 setShowManualModal(true);
                                             }}
-                                            className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-black rounded-xl shadow-xs transition-all cursor-pointer"
+                                            className="inline-flex items-center min-h-9 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-black rounded-xl shadow-xs transition-all cursor-pointer"
                                         >
                                             + הוסף תור ידני
                                         </button>
-                                        <span className="text-[10px] bg-blue-50 text-blue-700 px-2.5 py-0.5 rounded-full font-bold">סה"כ: {countedAppointmentTotal} תורים</span>
+                                        <span className="inline-flex items-center min-h-8 text-[11px] bg-blue-50 text-blue-700 border border-blue-100 px-3 py-1 rounded-xl font-black tabular-nums">סה"כ: {countedAppointmentTotal} תורים</span>
                                     </div>
 
                                 </div>
@@ -1300,7 +1349,7 @@ const Dashboard: React.FC = () => {
                         </div>
                         <div
                             hidden={activeSection !== 'staff'}
-                            className="max-w-3xl space-y-8 text-right"
+                            className="max-w-4xl mx-auto space-y-6 text-right"
                             dir="rtl"
                         >
                             <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 text-right animate-fade-in" dir="rtl">
@@ -1468,7 +1517,7 @@ const Dashboard: React.FC = () => {
                         </div>
                         <div
                             hidden={activeSection !== 'services'}
-                            className="max-w-3xl text-right"
+                            className="max-w-4xl mx-auto text-right"
                             dir="rtl"
                         >
                             <ServicesPanel myBusiness={myBusiness} setMyBusiness={setMyBusiness} />

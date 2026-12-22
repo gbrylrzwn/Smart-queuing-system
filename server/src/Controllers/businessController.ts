@@ -353,7 +353,7 @@ export class BusinessController {
   public static async updateBusiness(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
-      const { name, category, address, imageUrl, cancellationHours, reminderLeadHours, smartBiEnabled, maxNoShowsAllowed, flashDiscountPercent, minAdvanceMinutes, maxAdvanceDays, bookingOpenUntil, waitlistCutoffMinutes, contactPhone } = req.body;
+      const { name, category, address, imageUrl, cancellationHours, reminderLeadHours, smartBiEnabled, smsEnabled, maxNoShowsAllowed, flashDiscountPercent, minAdvanceMinutes, maxAdvanceDays, bookingOpenUntil, waitlistCutoffMinutes, contactPhone } = req.body;
 
       if (!ownerId || isNaN(ownerId)) {
         res.status(401).json({ error: 'Unauthorized. Missing authentication token.' });
@@ -393,6 +393,10 @@ export class BusinessController {
 
       if (typeof smartBiEnabled === 'boolean') {
         dataToUpdate.smartBiEnabled = smartBiEnabled;
+      }
+
+      if (typeof smsEnabled === 'boolean') {
+        dataToUpdate.smsEnabled = smsEnabled;
       }
 
       const noShowLimit = Number(maxNoShowsAllowed);
@@ -1502,6 +1506,35 @@ export class BusinessController {
       });
 
       res.status(200).json({ muteNotifications: updated.muteNotifications });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async toggleSmsEnabled(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const businessId = Number(req.params.id);
+      const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
+
+      const business = await prisma.business.findUnique({ where: { id: businessId } });
+      if (!business || business.ownerId !== ownerId) {
+        res.status(403).json({ error: 'אינך בעל העסק המורשה.' });
+        return;
+      }
+
+      const nextSmsEnabled = typeof req.body?.smsEnabled === 'boolean'
+        ? req.body.smsEnabled
+        : !business.smsEnabled;
+
+      const updated = await prisma.business.update({
+        where: { id: businessId },
+        data: { smsEnabled: nextSmsEnabled },
+      });
+
+      res.status(200).json({
+        smsEnabled: updated.smsEnabled,
+        message: updated.smsEnabled ? 'שליחת מסרונים (SMS) ללקוחות הופעלה.' : 'שליחת מסרונים (SMS) ללקוחות כובתה.',
+      });
     } catch (error) {
       next(error);
     }

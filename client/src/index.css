@@ -23,6 +23,15 @@ button, input, select, textarea {
   font-family: inherit;
 }
 
+/* ביטול סמן כתיבה (caret) על אלמנטי תצוגה רגילים מחוץ לשדות קלט */
+html, body, div, span, p, h1, h2, h3, h4, h5, h6, label, button, a, td, th, li, nav, header, footer, main, section, article, aside, ul, ol {
+  caret-color: transparent;
+}
+
+input, textarea, select, [contenteditable="true"] {
+  caret-color: auto;
+}
+
 /* יישור מספרים חד בטבלאות, מחירים ונתוני מנהל מערכת */
 table, th, td, .tabular-nums {
   font-variant-numeric: tabular-nums;
