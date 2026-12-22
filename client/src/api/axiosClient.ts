@@ -39,8 +39,9 @@ axiosClient.interceptors.response.use(
     const status = error.response?.status;
     const requestUrl = config?.url || '';
 
-    // ניסיון חוזר אוטומטי במקרה של התעוררות שרת בענן (שגיאת רשת, Timeout או 502/503/504)
-    const isWakeUpError = !error.response || status === 502 || status === 503 || status === 504;
+    // ניסיון חוזר אוטומטי במקרה של התעוררות שרת בענן (שגיאת רשת, Timeout או 502/503/504), למעט 503 של מצב תחזוקה
+    const isMaintenance503 = status === 503 && Boolean((error.response?.data as { maintenanceMode?: boolean; isMaintenanceMode?: boolean } | undefined)?.maintenanceMode || (error.response?.data as { isMaintenanceMode?: boolean } | undefined)?.isMaintenanceMode);
+    const isWakeUpError = !isMaintenance503 && (!error.response || status === 502 || status === 503 || status === 504);
     if (config && isWakeUpError && (config._retryCount || 0) < 4) {
       config._retryCount = (config._retryCount || 0) + 1;
       await new Promise((resolve) => setTimeout(resolve, 3500));

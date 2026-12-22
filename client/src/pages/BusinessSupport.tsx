@@ -123,12 +123,12 @@ const BusinessSupport: React.FC = () => {
           <button
             type="button"
             onClick={() => navigate('/business-subscription?tab=support')}
-            className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-blue-600 cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-600 hover:text-blue-600 cursor-pointer transition-colors"
           >
-            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+            <ArrowRight className="w-4 h-4" aria-hidden="true" />
             חזרה למנוי ולתמיכה
           </button>
-          <span className={`px-3 py-1 rounded-full border text-[11px] font-black ${statusBadgeClass(supportStatus)}`}>
+          <span className={`px-3.5 py-1 rounded-full border text-xs sm:text-sm font-black ${statusBadgeClass(supportStatus)}`}>
             {statusLabel(supportStatus)}
           </span>
         </div>
@@ -142,19 +142,19 @@ const BusinessSupport: React.FC = () => {
                   <Headphones className="w-5 h-5" aria-hidden="true" />
                 </div>
                 <div className="min-w-0">
-                  <h1 className="text-base font-black text-slate-900">תמיכת SmartQueue</h1>
-                  <p className="text-xs text-slate-500 truncate">
+                  <h1 className="text-lg font-black text-slate-900">תמיכת SmartQueue</h1>
+                  <p className="text-sm text-slate-500 truncate">
                     {supportContact?.name || 'מנהל המערכת'}
                   </p>
                 </div>
               </div>
 
-              <div className="space-y-2.5 text-xs">
-                <p className="text-[11px] font-black text-slate-400">פרטי התקשרות ישירים</p>
+              <div className="space-y-2.5 text-sm">
+                <p className="text-sm font-black text-slate-500">פרטי התקשרות ישירים</p>
                 {(supportContact?.phones || []).map((item) => (
-                  <div key={item.label} className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                    <span className="inline-flex items-center gap-1.5 font-bold text-slate-600">
-                      <Phone className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+                  <div key={item.label} className="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 border border-slate-100">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-slate-700">
+                      <Phone className="w-4 h-4 text-blue-600" aria-hidden="true" />
                       {item.label}
                     </span>
                     <a href={`tel:+${item.international}`} className="font-black text-slate-900 hover:text-blue-600" dir="ltr">
@@ -163,9 +163,9 @@ const BusinessSupport: React.FC = () => {
                   </div>
                 ))}
                 {supportEmail && (
-                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                    <span className="inline-flex items-center gap-1.5 font-bold text-slate-600 shrink-0">
-                      <Mail className="w-3.5 h-3.5 text-sky-600" aria-hidden="true" />
+                  <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 border border-slate-100">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-slate-700 shrink-0">
+                      <Mail className="w-4 h-4 text-sky-600" aria-hidden="true" />
                       אימייל
                     </span>
                     <a href={`mailto:${supportEmail}`} className="font-black text-slate-900 hover:text-sky-600 truncate" dir="ltr">
@@ -176,25 +176,25 @@ const BusinessSupport: React.FC = () => {
               </div>
 
               <div className="pt-2 space-y-2">
-                <p className="text-[11px] font-black text-slate-400">ערוצים נוספים</p>
+                <p className="text-sm font-black text-slate-500">ערוצים נוספים</p>
                 <div className="flex flex-wrap gap-2">
                   {supportContact?.phone && (
                     <a
                       href={`https://wa.me/${supportContact.phone}?text=${encodeURIComponent(outbound)}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors"
+                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold transition-colors"
                     >
-                      <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                      <MessageCircle className="w-4 h-4" aria-hidden="true" />
                       וואטסאפ
                     </a>
                   )}
                   {supportEmail && (
                     <a
                       href={`mailto:${supportEmail}?subject=${encodeURIComponent(`פנייה לתמיכה - ${businessName}`)}&body=${encodeURIComponent(outbound)}`}
-                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold transition-colors"
+                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-sm font-bold transition-colors"
                     >
-                      <Mail className="w-3.5 h-3.5 text-sky-600" aria-hidden="true" />
+                      <Mail className="w-4 h-4 text-sky-600" aria-hidden="true" />
                       אימייל
                     </a>
                   )}
@@ -202,7 +202,7 @@ const BusinessSupport: React.FC = () => {
               </div>
             </div>
 
-            <div className="rounded-2xl bg-blue-50/70 border border-blue-100 p-3.5 text-[11px] text-slate-600 leading-relaxed">
+            <div className="rounded-2xl bg-blue-50/70 border border-blue-100 p-4 text-sm text-slate-700 leading-relaxed">
               כל ההתכתבות נשמרת בשרשור אחד מסודר, כולל צילומי מסך ותשובות מנהל המערכת.
             </div>
           </aside>
@@ -211,12 +211,12 @@ const BusinessSupport: React.FC = () => {
           <section className="lg:col-span-8 xl:col-span-9 bg-white rounded-3xl border border-slate-200/80 shadow-xs flex flex-col min-h-[70vh] lg:h-[calc(100vh-11rem)] overflow-hidden">
             <header className="px-6 py-4 border-b border-slate-100 bg-white flex items-center justify-between gap-3 shrink-0">
               <div className="min-w-0 text-right">
-                <h2 className="text-base font-black text-slate-900">התכתבות באפליקציה</h2>
-                <p className="text-xs text-slate-500 mt-0.5 truncate">
+                <h2 className="text-lg font-black text-slate-900">התכתבות באפליקציה</h2>
+                <p className="text-sm text-slate-500 mt-0.5 truncate">
                   {businessName ? `עסק: ${businessName} • ` : ''}שיחה ישירה עם {supportContact?.name || 'מנהל המערכת'}
                 </p>
               </div>
-              <span className="text-[11px] font-bold text-slate-400 tabular-nums shrink-0">
+              <span className="text-sm font-bold text-slate-500 tabular-nums shrink-0">
                 {supportMessages.length} הודעות
               </span>
             </header>

@@ -11,6 +11,8 @@ export function ensureRuntimeColumns(): Promise<void> {
         `ALTER TABLE "Appointment" ADD COLUMN IF NOT EXISTS "deletedAt" TIMESTAMP(3)`,
         `ALTER TABLE "PlatformActivityLog" ADD COLUMN IF NOT EXISTS "isDeleted" BOOLEAN NOT NULL DEFAULT false`,
         `ALTER TABLE "PlatformActivityLog" ADD COLUMN IF NOT EXISTS "deletedAt" TIMESTAMP(3)`,
+        `ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "maintenanceMode" BOOLEAN NOT NULL DEFAULT false`,
+        `ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "launchFreezeMode" BOOLEAN NOT NULL DEFAULT false`,
         `ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "smsUnitPrice" DOUBLE PRECISION NOT NULL DEFAULT 0.29`,
         `ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "smsProviderExhausted" BOOLEAN NOT NULL DEFAULT false`,
         `ALTER TABLE "SystemSettings" ADD COLUMN IF NOT EXISTS "smsProviderExhaustedAt" TIMESTAMP(3)`,

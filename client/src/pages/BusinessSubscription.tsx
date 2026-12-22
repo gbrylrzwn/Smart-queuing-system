@@ -433,21 +433,21 @@ const BusinessSubscription: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate('/dashboard')}
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-blue-600 cursor-pointer transition-colors mb-2"
+              className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-600 hover:text-blue-600 cursor-pointer transition-colors mb-2"
             >
-              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
               חזרה ללוח הבקרה
             </button>
-            <h1 className="text-2xl font-black text-slate-900">מנוי, מכסות ותמיכה</h1>
-            <p className="text-xs text-slate-500 mt-1">ניהול חבילת המנוי, מכסת הודעות SMS, ממשקי תורים, סליקה ותמיכה ישירה.</p>
+            <h1 className="text-2xl sm:text-3xl font-black text-slate-900">מנוי, מכסות ותמיכה</h1>
+            <p className="text-base text-slate-600 mt-1.5">ניהול חבילת המנוי, מכסת הודעות SMS, ממשקי תורים, סליקה ותמיכה ישירה.</p>
           </div>
           {business && (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="px-3 py-1.5 rounded-full bg-slate-900 text-white text-xs font-black">
+              <span className="px-3.5 py-1.5 rounded-full bg-slate-900 text-white text-sm font-black">
                 {statusLabel(business.subscriptionStatus)}
               </span>
               {cycleLocked && (
-                <span className="px-3 py-1.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-black">
+                <span className="px-3.5 py-1.5 rounded-full bg-emerald-100 text-emerald-800 text-sm font-black">
                   מוגן עד {formatPaidUntil(business.subscriptionPaidUntil)}
                 </span>
               )}
@@ -500,13 +500,13 @@ const BusinessSubscription: React.FC = () => {
                 <section className="bg-white rounded-3xl border border-slate-100 shadow-xs p-6 space-y-5">
                   <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
                     <div>
-                      <p className="text-[11px] font-bold text-slate-400">עסק פעיל</p>
-                      <h2 className="text-lg font-black text-slate-900">{business.name}</h2>
+                      <p className="text-sm font-bold text-slate-500">עסק פעיל</p>
+                      <h2 className="text-xl font-black text-slate-900">{business.name}</h2>
                     </div>
                     <div className="rounded-2xl bg-slate-900 text-white px-5 py-3 flex items-center gap-4">
                       <div className="text-right">
-                        <p className="text-[10px] font-bold text-slate-300">סה״כ מנוי חודשי</p>
-                        <p className="text-[10px] text-slate-400">מסך המתנה וקיוסק כלולים (₪0)</p>
+                        <p className="text-sm font-bold text-slate-200">סה״כ מנוי חודשי</p>
+                        <p className="text-xs text-slate-300">מסך המתנה וקיוסק כלולים (₪0)</p>
                       </div>
                       <p className="text-2xl font-black tabular-nums">₪{livePrice}</p>
                     </div>
@@ -520,9 +520,9 @@ const BusinessSubscription: React.FC = () => {
                       }`}
                     >
                       <div>
-                        <p className="text-xs font-bold text-slate-500">תעריף מנוי חודשי</p>
+                        <p className="text-sm font-bold text-slate-600">תעריף מנוי חודשי</p>
                         <p className="text-3xl font-black text-slate-900 mt-2 tabular-nums">₪{livePrice}</p>
-                        <p className="text-xs font-bold text-slate-600 mt-1">
+                        <p className="text-sm font-bold text-slate-600 mt-1">
                           {hasOwnDraft ? 'סליקה עצמית לחודש' : 'סליקה מנוהלת לחודש'}
                         </p>
                       </div>
@@ -530,7 +530,7 @@ const BusinessSubscription: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => selectTab('integrations')}
-                          className="text-xs font-black text-blue-700 hover:underline cursor-pointer"
+                          className="text-sm font-black text-blue-700 hover:underline cursor-pointer"
                         >
                           ניהול הגדרות סליקה וממשקים ←
                         </button>
@@ -540,21 +540,21 @@ const BusinessSubscription: React.FC = () => {
                     {/* כרטיס 2: תוקף המנוי / ניסיון */}
                     <div className="h-full flex flex-col justify-between rounded-2xl bg-slate-50 border border-slate-200/70 p-5">
                       <div>
-                        <p className="text-xs font-bold text-slate-500">
+                        <p className="text-sm font-bold text-slate-600">
                           {business.subscriptionStatus === 'TRIAL' ? 'סיום תקופת הניסיון' : 'תוקף המנוי'}
                         </p>
                         {business.subscriptionStatus === 'TRIAL' ? (
                           <>
-                            <p className="text-lg font-black text-slate-900 mt-2">{trialGregorian}</p>
-                            {trialHebrew && <p className="text-xs font-bold text-slate-600 mt-1">לוח עברי: {trialHebrew}</p>}
-                            <p className="text-xs font-black text-amber-700 mt-1.5">{trialRemainingLabel}</p>
+                            <p className="text-xl font-black text-slate-900 mt-2">{trialGregorian}</p>
+                            {trialHebrew && <p className="text-sm font-bold text-slate-600 mt-1">לוח עברי: {trialHebrew}</p>}
+                            <p className="text-sm font-black text-amber-700 mt-1.5">{trialRemainingLabel}</p>
                           </>
                         ) : (
                           <>
-                            <p className="text-lg font-black text-slate-900 mt-2">
+                            <p className="text-xl font-black text-slate-900 mt-2">
                               {cycleLocked ? `פעיל עד ${formatPaidUntil(business.subscriptionPaidUntil)}` : statusLabel(business.subscriptionStatus)}
                             </p>
-                            <p className="text-xs text-slate-500 mt-1">
+                            <p className="text-sm text-slate-600 mt-1">
                               {business.subscriptionStatus === 'ACTIVE'
                                 ? 'כל השירותים וממשקי התורים פתוחים לשימוש'
                                 : 'לפי התאריך השמור במערכת'}
@@ -567,7 +567,7 @@ const BusinessSubscription: React.FC = () => {
                           type="button"
                           onClick={requestTrialExtension}
                           disabled={requestingTrial}
-                          className="mt-4 w-full px-3 py-2.5 bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 text-white text-xs font-black rounded-xl cursor-pointer transition-colors"
+                          className="mt-4 w-full px-3.5 py-2.5 bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 text-white text-sm font-black rounded-xl cursor-pointer transition-colors"
                         >
                           {requestingTrial ? 'שולח בקשה...' : 'בקש הארכת תקופת ניסיון'}
                         </button>

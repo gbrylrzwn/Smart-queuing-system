@@ -377,32 +377,32 @@ const StaffDashboard: React.FC = () => {
                   {staff.name ? staff.name.charAt(0).toUpperCase() : 'צ'}
                 </div>
                 <div>
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-blue-50 text-blue-700 border border-blue-100 text-[11px] font-black rounded-full">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-blue-50 text-blue-700 border border-blue-100 text-sm font-black rounded-full">
                     אזור איש צוות • {staff.business?.name}
                   </span>
-                  <h1 className="text-xl sm:text-2xl font-black text-slate-900 mt-1.5">שלום, {staff.name}</h1>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <h1 className="text-2xl sm:text-3xl font-black text-slate-900 mt-1.5">שלום, {staff.name}</h1>
+                  <p className="text-base text-slate-600 mt-1">
                     היומן מציג רק את התורים, פרטי הלקוחות והמשמרות שלך.
                   </p>
                 </div>
               </div>
 
               <div className="grid grid-cols-3 gap-2.5 sm:gap-3 shrink-0">
-                <div className="rounded-2xl bg-blue-50/70 border border-blue-100 px-3.5 py-2.5 text-center">
-                  <span className="block text-[10px] font-bold text-blue-600">תורים היום</span>
-                  <span className="block text-lg font-black text-blue-900 tabular-nums mt-0.5">
+                <div className="rounded-2xl bg-blue-50/70 border border-blue-100 px-4 py-3 text-center">
+                  <span className="block text-sm font-bold text-blue-700">תורים היום</span>
+                  <span className="block text-2xl font-black text-blue-900 tabular-nums mt-0.5">
                     {countsByDate.get(todayKey()) || 0}
                   </span>
                 </div>
-                <div className="rounded-2xl bg-slate-50 border border-slate-200/70 px-3.5 py-2.5 text-center">
-                  <span className="block text-[10px] font-bold text-slate-500">ליום שנבחר</span>
-                  <span className="block text-lg font-black text-slate-900 tabular-nums mt-0.5">
+                <div className="rounded-2xl bg-slate-50 border border-slate-200/70 px-4 py-3 text-center">
+                  <span className="block text-sm font-bold text-slate-600">ליום שנבחר</span>
+                  <span className="block text-2xl font-black text-slate-900 tabular-nums mt-0.5">
                     {dayAppointments.length}
                   </span>
                 </div>
-                <div className="rounded-2xl bg-emerald-50/70 border border-emerald-100 px-3.5 py-2.5 text-center">
-                  <span className="block text-[10px] font-bold text-emerald-700">ימי משמרת</span>
-                  <span className="block text-lg font-black text-emerald-900 tabular-nums mt-0.5">
+                <div className="rounded-2xl bg-emerald-50/70 border border-emerald-100 px-4 py-3 text-center">
+                  <span className="block text-sm font-bold text-emerald-700">ימי משמרת</span>
+                  <span className="block text-2xl font-black text-emerald-900 tabular-nums mt-0.5">
                     {staffHours.filter((h) => h.isOpen).length}
                   </span>
                 </div>
@@ -415,10 +415,10 @@ const StaffDashboard: React.FC = () => {
                   <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
                     <CalendarDays className="w-4 h-4" aria-hidden="true" />
                   </div>
-                  <h2 className="text-base font-black text-slate-900">היומן שלי</h2>
+                  <h2 className="text-lg font-black text-slate-900">היומן שלי</h2>
                 </div>
-                <div className="flex flex-wrap items-center gap-2 text-xs font-black">
-                  <div className="bg-slate-100 p-1 rounded-xl flex items-center gap-1 text-[11px]">
+                <div className="flex flex-wrap items-center gap-2 text-sm font-bold">
+                  <div className="bg-slate-100 p-1 rounded-xl flex items-center gap-1 text-sm">
                     <button
                       type="button"
                       onClick={() => chooseCalendarSystem('gregorian')}

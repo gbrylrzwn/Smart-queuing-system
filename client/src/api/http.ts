@@ -36,7 +36,8 @@ async function request(method: string, path: string, body?: unknown, attempt = 0
     const data = await response.json().catch(() => ({}));
 
     if (!response.ok) {
-      const retryable = response.status === 502 || response.status === 503 || response.status === 504;
+      const isMaintenance503 = response.status === 503 && Boolean(data?.maintenanceMode || data?.isMaintenanceMode);
+      const retryable = !isMaintenance503 && (response.status === 502 || response.status === 503 || response.status === 504);
       if (retryable && attempt < 4) {
         await sleep(3500);
         return request(method, path, body, attempt + 1);

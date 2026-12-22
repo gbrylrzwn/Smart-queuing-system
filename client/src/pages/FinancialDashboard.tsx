@@ -36,48 +36,48 @@ const FinancialDashboard: React.FC = () => {
         
         {/* 📊 כותרת עמוד מינימליסטית - ללא כפתורי ניווט כפולים שכבר קיימים בהדר הראשי */}
         <div className="mb-6 bg-white p-6 rounded-2xl border border-slate-100 shadow-xs w-full text-right" dir="rtl">
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900">📊 בינה עסקית ואנליטיקה כספית</h1>
-          <p className="text-xs text-slate-500 mt-1">ניתוח מקיף של ההכנסות, פילוח טיפולים רווחיים, מעקב הפסדים ומגמות צמיחה חודשיות</p>
+          <h1 className="text-2xl sm:text-3xl font-black text-slate-900">📊 בינה עסקית ואנליטיקה כספית</h1>
+          <p className="text-base text-slate-600 mt-1.5">ניתוח מקיף של ההכנסות, פילוח טיפולים רווחיים, מעקב הפסדים ומגמות צמיחה חודשיות</p>
         </div>
 
-        {error && <div className="mb-6 p-4 bg-red-50 text-red-700 border border-red-200 rounded-xl text-xs text-right">{error}</div>}
+        {error && <div className="mb-6 p-4 bg-red-50 text-red-700 border border-red-200 rounded-xl text-sm font-semibold text-right">{error}</div>}
 
         {/* 💵 קוביות מדדי ביצוע (KPI Cards) ממוקדות */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8 items-stretch">
           
           <div className="h-full flex flex-col justify-between bg-gradient-to-br from-emerald-500 to-teal-600 p-5 rounded-2xl text-white shadow-md relative overflow-hidden">
-            <span className="text-[11px] font-black tracking-wide text-emerald-100 block">💵 הכנסה בפועל (סולק)</span>
-            <span className="text-2xl font-black block my-2 tabular-nums">₪{(financialData?.confirmedCash || 0).toLocaleString('he-IL')}</span>
-            <div className="space-y-0.5">
-              <span className="text-[10px] text-emerald-50 block">מתוך {financialData?.paidAppointmentsCount || 0} תורים</span>
-              <span className="text-[10px] text-emerald-100/90 block leading-snug">{financialData?.revenueCalculationMode === 'INVOICES_ONLY' ? 'לפי חשבוניות וקבלות שהופקו' : 'לפי תורים שעבר זמנם, למעט ביטול, אי-הגעה ולא שילם'}</span>
+            <span className="text-sm font-black tracking-wide text-emerald-50 block">💵 הכנסה בפועל (סולק)</span>
+            <span className="text-3xl font-black block my-2.5 tabular-nums">₪{(financialData?.confirmedCash || 0).toLocaleString('he-IL')}</span>
+            <div className="space-y-1">
+              <span className="text-sm text-emerald-50 font-semibold block">מתוך {financialData?.paidAppointmentsCount || 0} תורים</span>
+              <span className="text-xs text-emerald-100 block leading-snug">{financialData?.revenueCalculationMode === 'INVOICES_ONLY' ? 'לפי חשבוניות וקבלות שהופקו' : 'לפי תורים שעבר זמנם, למעט ביטול, אי-הגעה ולא שילם'}</span>
             </div>
           </div>
 
           <div className="h-full flex flex-col justify-between bg-white p-5 rounded-2xl border border-slate-100 shadow-xs relative text-right">
-            <span className="text-[11px] font-black tracking-wide text-slate-400 block">📊 צפי הכנסות משוער</span>
-            <span className="text-2xl font-black block my-2 text-slate-800 tabular-nums">₪{(financialData?.estimatedRevenue || 0).toLocaleString('he-IL')}</span>
-            <span className="text-[10px] text-slate-400 block">פוטנציאל מכלל היומן</span>
+            <span className="text-sm font-black tracking-wide text-slate-500 block">📊 צפי הכנסות משוער</span>
+            <span className="text-3xl font-black block my-2.5 text-slate-800 tabular-nums">₪{(financialData?.estimatedRevenue || 0).toLocaleString('he-IL')}</span>
+            <span className="text-sm text-slate-500 block">פוטנציאל מכלל היומן</span>
           </div>
 
           <div className="h-full flex flex-col justify-between bg-white p-5 rounded-2xl border border-red-100 shadow-xs relative text-right bg-red-50/10">
-            <span className="text-[11px] font-black tracking-wide text-red-500 block">📉 הפסד מביטולים</span>
-            <span className="text-2xl font-black block my-2 text-red-600 tabular-nums">₪{(financialData?.leakedRevenue || 0).toLocaleString('he-IL')}</span>
-            <span className="text-[10px] text-red-400 block">נזק כספי מתורים שבוטלו</span>
+            <span className="text-sm font-black tracking-wide text-red-600 block">📉 הפסד מביטולים</span>
+            <span className="text-3xl font-black block my-2.5 text-red-600 tabular-nums">₪{(financialData?.leakedRevenue || 0).toLocaleString('he-IL')}</span>
+            <span className="text-sm text-red-500 block">נזק כספי מתורים שבוטלו</span>
           </div>
 
           <div className="h-full flex flex-col justify-between bg-white p-5 rounded-2xl border border-slate-100 shadow-xs relative text-right">
-            <span className="text-[11px] font-black tracking-wide text-slate-400 block">📈 אחוז ניצול (Fill Rate)</span>
-            <span className="text-2xl font-black block my-2 text-blue-600 tabular-nums">
+            <span className="text-sm font-black tracking-wide text-slate-500 block">📈 אחוז ניצול (Fill Rate)</span>
+            <span className="text-3xl font-black block my-2.5 text-blue-600 tabular-nums">
               {financialData?.totalAppointments ? Math.round(((financialData.paidAppointmentsCount || 0) / financialData.totalAppointments) * 100) : 0}%
             </span>
-            <span className="text-[10px] text-slate-400 block">יחס תורים משולמים</span>
+            <span className="text-sm text-slate-500 block">יחס תורים משולמים</span>
           </div>
 
         </div>
                     {/* 📈 מרכז אנליטיקה פיננסי - גרף עמודות דינמי מסונכרן עם צירי X ו-Y */}
         <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm mb-8 text-right">
-          <h3 className="text-sm font-black text-gray-800 mb-6">📈 גרף מגמות חודשי (עליות וירידות בהכנסות)</h3>
+          <h3 className="text-lg font-black text-gray-900 mb-6">📈 גרף מגמות חודשי (עליות וירידות בהכנסות)</h3>
           
           
                      {(() => {
@@ -168,26 +168,26 @@ const FinancialDashboard: React.FC = () => {
         {/* 🏆 טבלת דירוג השירותים הכי מכניסים ורווחיים בעסק */}
         <div className="bg-white rounded-2xl border border-gray-100 shadow-2xs overflow-hidden text-right" dir="rtl">
           <div className="px-6 py-4 border-b border-gray-100 bg-gray-50/50 text-right">
-            <h3 className="text-sm font-black text-gray-800">🏆 דירוג השירותים הכי מכניסים בעסק (מזומן בקופה)</h3>
-            <p className="text-[10px] text-gray-400 font-medium mt-0.5">פילוח רווחיות לפי סוגי הטיפולים שבוצעו ושולמו בפועל</p>
+            <h3 className="text-lg font-black text-gray-900">🏆 דירוג השירותים הכי מכניסים בעסק (מזומן בקופה)</h3>
+            <p className="text-sm text-gray-500 font-medium mt-0.5">פילוח רווחיות לפי סוגי הטיפולים שבוצעו ושולמו בפועל</p>
           </div>
           
           <div className="p-6 text-right">
             {!financialData?.topServices || financialData.topServices.length === 0 ? (
-              <p className="text-xs text-gray-400 font-medium italic py-4 text-center">אין עדיין שירותים משולמים לצורך פילוח רווחיות.</p>
+              <p className="text-base text-gray-500 font-medium italic py-4 text-center">אין עדיין שירותים משולמים לצורך פילוח רווחיות.</p>
             ) : (
               <div className="space-y-3" dir="rtl">
                 {financialData.topServices.map((srv: any, index: number) => (
-                  <div key={index} className="flex items-center justify-between p-3 bg-gray-50/60 border border-gray-100 rounded-xl text-right" dir="rtl">
+                  <div key={index} className="flex items-center justify-between p-4 bg-gray-50/60 border border-gray-100 rounded-xl text-right" dir="rtl">
                     <div className="flex items-center gap-3 text-right">
-                      <span className="w-5 h-5 rounded-lg bg-blue-50 border border-blue-100 text-blue-600 font-black text-[10px] flex items-center justify-center shadow-2xs">
+                      <span className="w-7 h-7 rounded-lg bg-blue-50 border border-blue-100 text-blue-600 font-black text-sm flex items-center justify-center shadow-2xs">
                         {index + 1}
                       </span>
-                      <span className="text-xs font-bold text-gray-800 text-right">{srv.name}</span>
+                      <span className="text-base font-bold text-gray-900 text-right">{srv.name}</span>
                     </div>
                     <div className="text-left">
-                      <span className="text-xs font-black text-emerald-600 block">₪{srv.totalEarned}</span>
-                      <span className="text-[9px] text-gray-400 block font-medium mt-0.5">בוצע {srv.count} פעמים</span>
+                      <span className="text-base font-black text-emerald-600 block tabular-nums">₪{srv.totalEarned}</span>
+                      <span className="text-sm text-gray-500 block font-medium mt-0.5">בוצע {srv.count} פעמים</span>
                     </div>
                   </div>
                 ))}

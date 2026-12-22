@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { MessageSquare, MessageSquareOff } from 'lucide-react';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
@@ -229,7 +228,6 @@ const Dashboard: React.FC = () => {
     const ordersRequestRef = useRef(0);
 
     const [showInviteMenu, setShowInviteMenu] = useState<boolean>(false);
-    const [togglingSms, setTogglingSms] = useState<boolean>(false);
     const [togglingMute, setTogglingMute] = useState<boolean>(false);
     const [nowTick, setNowTick] = useState<number>(() => Date.now());
     const slotNow = useJerusalemClock(15000);
@@ -304,33 +302,6 @@ const Dashboard: React.FC = () => {
     const shareInviteByWhatsApp = () => {
         const waLink = ['https:/', 'wa.me', `?text=${encodeURIComponent(bookingInviteText())}`].join('/');
         window.open(waLink, '_blank', 'noopener,noreferrer');
-        setShowInviteMenu(false);
-    };
-
-    const shareInviteBySms = async () => {
-        const msg = bookingInviteText();
-        try {
-            if (navigator.clipboard?.writeText) {
-                await navigator.clipboard.writeText(msg);
-            } else {
-                const area = document.createElement('textarea');
-                area.value = msg;
-                area.setAttribute('readonly', 'true');
-                area.style.position = 'fixed';
-                area.style.left = '-9999px';
-                document.body.appendChild(area);
-                area.select();
-                document.execCommand('copy');
-                document.body.removeChild(area);
-            }
-            showToast('ההזמנה והקישור הועתקו ללוח. אפשר להדביק אותם במסרון.');
-        } catch {
-            showToast('לא הצלחנו להעתיק את ההזמנה. נסו שוב.');
-        }
-        const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
-        if (isMobile) {
-            window.location.href = `sms:?body=${encodeURIComponent(msg)}`;
-        }
         setShowInviteMenu(false);
     };
 
@@ -790,14 +761,14 @@ const Dashboard: React.FC = () => {
 
             <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8" dir="rtl">
                 <div className="mb-6 bg-white p-6 rounded-2xl shadow-sm border border-gray-100 text-right min-w-0" dir="rtl">
-                    <h1 className="text-xl sm:text-2xl font-black text-gray-900 break-words">
+                    <h1 className="text-2xl sm:text-3xl font-black text-gray-900 break-words">
                         {activeSection === 'services'
                             ? 'שירותים ומחירון'
                             : activeSection === 'staff'
                                 ? 'צוות ושעות פעילות'
                                 : 'לוח בקרה וניהול יומן'}
                     </h1>
-                    <p className="text-xs text-gray-500 mt-1 break-words">
+                    <p className="text-base text-gray-600 mt-1.5 break-words">
                         {activeSection === 'services' ? (
                             'עריכת השירותים, משך הטיפול והמחיר שמוצגים ללקוחות.'
                         ) : activeSection === 'staff' ? (
@@ -814,11 +785,11 @@ const Dashboard: React.FC = () => {
                 {myBusiness && (
                     <div hidden={activeSection !== 'calendar' || loading} className="mb-6">
                     <div
-                        className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-gray-100 flex flex-wrap items-center gap-2.5 justify-between text-right"
+                        className="bg-white p-4 sm:p-5 rounded-2xl shadow-sm border border-gray-100 flex flex-wrap items-center gap-3 justify-between text-right"
                         dir="rtl"
                     >
-                            <div className="flex flex-col gap-2 w-full sm:w-auto sm:flex-row sm:items-center bg-gray-50 px-3 py-2 rounded-xl border border-gray-200">
-                                <span className="text-xs font-bold text-gray-600 shrink-0">הצג תאריך:</span>
+                            <div className="flex flex-col gap-2 w-full sm:w-auto sm:flex-row sm:items-center bg-gray-50 px-3.5 py-2 rounded-xl border border-gray-200">
+                                <span className="text-sm font-bold text-gray-700 shrink-0">הצג תאריך:</span>
                                 <div className="w-full sm:w-72">
                                     {calendarSystem === 'hebrew' ? (
                                         <HebrewDatePicker value={selectedDate} onChange={setSelectedDate} className="bg-white" />
@@ -834,14 +805,14 @@ const Dashboard: React.FC = () => {
                             </div>
 
                             {myBusiness && (
-                                <div className="flex flex-wrap items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-2.5">
                                     <div className="relative">
                                         <button
                                             type="button"
                                             onClick={() => setShowInviteMenu((open) => !open)}
-                                            className="inline-flex items-center justify-center gap-1.5 min-h-9 px-3.5 py-2 rounded-xl text-xs font-black bg-white text-slate-700 border border-slate-200 hover:bg-slate-100 transition-all duration-200 cursor-pointer"
+                                            className="inline-flex items-center justify-center gap-1.5 min-h-10 px-4 py-2 rounded-xl text-sm font-black bg-white text-slate-700 border border-slate-200 hover:bg-slate-100 transition-all duration-200 cursor-pointer"
                                         >
-                                            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                                            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                                                 <circle cx="18" cy="5" r="3" />
                                                 <circle cx="6" cy="12" r="3" />
                                                 <circle cx="18" cy="19" r="3" />
@@ -850,51 +821,12 @@ const Dashboard: React.FC = () => {
                                             שיתוף הזמנת תור
                                         </button>
                                         {showInviteMenu && (
-                                            <div className="absolute left-0 top-full mt-2 z-40 w-44 bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 space-y-1 text-right">
-                                                <button type="button" onClick={shareInviteByWhatsApp} className="w-full min-h-9 px-3 py-2 rounded-xl text-xs font-black text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 transition-all duration-200 cursor-pointer">וואטסאפ</button>
-                                                <button type="button" onClick={shareInviteBySms} className="w-full min-h-9 px-3 py-2 rounded-xl text-xs font-black text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 transition-all duration-200 cursor-pointer">שיתוף במסרון</button>
-                                                <button type="button" onClick={shareInviteByEmail} className="w-full min-h-9 px-3 py-2 rounded-xl text-xs font-black text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 transition-all duration-200 cursor-pointer">דואר אלקטרוני</button>
+                                            <div className="absolute left-0 top-full mt-2 z-40 w-48 bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 space-y-1 text-right">
+                                                <button type="button" onClick={shareInviteByWhatsApp} className="w-full min-h-10 px-3 py-2 rounded-xl text-sm font-black text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 transition-all duration-200 cursor-pointer">וואטסאפ</button>
+                                                <button type="button" onClick={shareInviteByEmail} className="w-full min-h-10 px-3 py-2 rounded-xl text-sm font-black text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 transition-all duration-200 cursor-pointer">דואר אלקטרוני</button>
                                             </div>
                                         )}
                                     </div>
-
-                                    <button
-                                        type="button"
-                                        role="switch"
-                                        aria-checked={myBusiness.smsEnabled !== false}
-                                        disabled={togglingSms}
-                                        onClick={async () => {
-                                            const nextEnabled = myBusiness.smsEnabled === false;
-                                            try {
-                                                setTogglingSms(true);
-                                                const res = await axiosClient.put(`/business/${myBusiness.id}/toggle-sms`, {
-                                                    smsEnabled: nextEnabled,
-                                                });
-                                                const savedValue = Boolean(res.data?.smsEnabled);
-                                                setMyBusiness((prev: any) => (prev ? { ...prev, smsEnabled: savedValue } : prev));
-                                                showToast(res.data?.message || (savedValue ? 'שליחת מסרונים (SMS) הופעלה.' : 'שליחת מסרונים (SMS) כובתה.'));
-                                            } catch (err: any) {
-                                                showToast(err.response?.data?.error || 'נכשלנו בעדכון מצב המסרונים.');
-                                            } finally {
-                                                setTogglingSms(false);
-                                            }
-                                        }}
-                                        className={`inline-flex items-center justify-center gap-1.5 min-h-9 px-3.5 py-2 rounded-xl text-xs font-black border transition-all duration-200 cursor-pointer disabled:opacity-60 ${myBusiness.smsEnabled !== false
-                                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                                            : 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200/70'
-                                            }`}
-                                    >
-                                        {myBusiness.smsEnabled !== false ? (
-                                            <MessageSquare className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
-                                        ) : (
-                                            <MessageSquareOff className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
-                                        )}
-                                        <span>{myBusiness.smsEnabled !== false ? 'מסרון: פעיל' : 'מסרון: כבוי'}</span>
-                                        <span
-                                            className={`w-2 h-2 rounded-full ${myBusiness.smsEnabled !== false ? 'bg-emerald-500' : 'bg-slate-400'}`}
-                                            aria-hidden="true"
-                                        />
-                                    </button>
 
                                     <button
                                         type="button"
@@ -914,12 +846,12 @@ const Dashboard: React.FC = () => {
                                                 setTogglingMute(false);
                                             }
                                         }}
-                                        className={`inline-flex items-center justify-center gap-1.5 min-h-9 px-3.5 py-2 rounded-xl text-xs font-black border transition-all duration-200 cursor-pointer disabled:opacity-60 ${myBusiness.muteNotifications
+                                        className={`inline-flex items-center justify-center gap-1.5 min-h-10 px-4 py-2 rounded-xl text-sm font-black border transition-all duration-200 cursor-pointer disabled:opacity-60 ${myBusiness.muteNotifications
                                             ? 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200/70'
                                             : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
                                             }`}
                                     >
-                                        <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                                        <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                                             <path strokeLinecap="round" strokeLinejoin="round" d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
                                             <path strokeLinecap="round" strokeLinejoin="round" d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
                                             {myBusiness.muteNotifications && <path strokeLinecap="round" d="M4 4l16 16" />}
@@ -951,18 +883,18 @@ const Dashboard: React.FC = () => {
                             <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden text-right" dir="rtl">
                                 <div className="px-6 py-4 border-b border-gray-100 bg-gray-50/50 flex flex-wrap items-center justify-between gap-3 w-full" dir="rtl">
                                     <div className="flex flex-wrap items-center gap-3">
-                                        <h2 className="text-sm font-black text-gray-800 text-right">
+                                        <h2 className="text-base sm:text-lg font-black text-gray-800 text-right">
                                             {calendarView === 'DAY'
                                                 ? `📅 סדר יום: ${calendarSystem === 'hebrew' ? `${hebrewDayInfo(selectedDate).dateLabel} ${hebrewDayInfo(selectedDate).yearLabel}` : localNoonFromKey(selectedDate).toLocaleDateString('he-IL')}`
                                                 : calendarView === 'WEEK'
                                                     ? '🗓️ פריסה שבועית (7 ימים)'
                                                     : `📆 מבט חודשי (${calendarSystem === 'hebrew' ? hebrewMonthHeading(parseCalendarKey(selectedDate).year, parseCalendarKey(selectedDate).month) : localNoonFromKey(selectedDate).toLocaleDateString('he-IL', { month: 'long', year: 'numeric' })})`}
                                         </h2>
-                                        <div className="bg-slate-100 p-1 rounded-xl flex items-center text-[11px] font-black">
-                                            <button type="button" onClick={() => chooseCalendarSystem('gregorian')} className={`min-h-8 px-2.5 py-1 rounded-lg transition-all duration-200 cursor-pointer ${calendarSystem === 'gregorian' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-200/70'}`}>לוח לועזי</button>
-                                            <button type="button" onClick={() => chooseCalendarSystem('hebrew')} className={`min-h-8 px-2.5 py-1 rounded-lg transition-all duration-200 cursor-pointer ${calendarSystem === 'hebrew' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-200/70'}`}>לוח עברי</button>
+                                        <div className="bg-slate-100 p-1 rounded-xl flex items-center text-sm font-bold">
+                                            <button type="button" onClick={() => chooseCalendarSystem('gregorian')} className={`min-h-8 px-3 py-1 rounded-lg transition-all duration-200 cursor-pointer ${calendarSystem === 'gregorian' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-200/70'}`}>לוח לועזי</button>
+                                            <button type="button" onClick={() => chooseCalendarSystem('hebrew')} className={`min-h-8 px-3 py-1 rounded-lg transition-all duration-200 cursor-pointer ${calendarSystem === 'hebrew' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-200/70'}`}>לוח עברי</button>
                                         </div>
-                                        <div className="bg-slate-100 p-1 rounded-xl flex items-center gap-1 text-[11px] font-black">
+                                        <div className="bg-slate-100 p-1 rounded-xl flex items-center gap-1 text-sm font-bold">
                                             {[
                                                 { id: 'DAY', label: 'יום' },
                                                 { id: 'WEEK', label: 'שבוע' },
@@ -972,7 +904,7 @@ const Dashboard: React.FC = () => {
                                                     key={v.id}
                                                     type="button"
                                                     onClick={() => setCalendarView(v.id as any)}
-                                                    className={`min-h-8 px-2.5 py-1 rounded-lg transition-all duration-200 cursor-pointer ${calendarView === v.id
+                                                    className={`min-h-8 px-3 py-1 rounded-lg transition-all duration-200 cursor-pointer ${calendarView === v.id
                                                         ? 'bg-blue-600 text-white shadow-sm'
                                                         : 'text-slate-700 hover:bg-slate-200/70'
                                                         }`}
@@ -987,7 +919,7 @@ const Dashboard: React.FC = () => {
                                         <button
                                             type="button"
                                             onClick={() => setShowSmartBiModal(true)}
-                                            className="inline-flex items-center min-h-9 px-3.5 py-2 bg-white hover:bg-violet-50 text-violet-700 border border-violet-200 text-xs font-black rounded-xl transition-all duration-200 cursor-pointer"
+                                            className="inline-flex items-center min-h-10 px-4 py-2 bg-white hover:bg-violet-50 text-violet-700 border border-violet-200 text-sm font-black rounded-xl transition-all duration-200 cursor-pointer"
                                         >
                                             ⚡ בינה עסקית וממלא חורים
                                         </button>
@@ -1002,7 +934,7 @@ const Dashboard: React.FC = () => {
                                                 if (myBusiness?.id) fetchBlockedTimes(myBusiness.id);
                                                 setShowBlockModal(true);
                                             }}
-                                            className="inline-flex items-center min-h-9 px-3.5 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-black rounded-xl transition-all cursor-pointer"
+                                            className="inline-flex items-center min-h-10 px-4 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-sm font-black rounded-xl transition-all cursor-pointer"
                                         >
                                             חופשות וסגירת עסק
                                         </button>
@@ -1013,11 +945,11 @@ const Dashboard: React.FC = () => {
                                                 setManualDate(selectedDate);
                                                 setShowManualModal(true);
                                             }}
-                                            className="inline-flex items-center min-h-9 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-black rounded-xl shadow-xs transition-all cursor-pointer"
+                                            className="inline-flex items-center min-h-10 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-black rounded-xl shadow-xs transition-all cursor-pointer"
                                         >
                                             + הוסף תור ידני
                                         </button>
-                                        <span className="inline-flex items-center min-h-8 text-[11px] bg-blue-50 text-blue-700 border border-blue-100 px-3 py-1 rounded-xl font-black tabular-nums">סה"כ: {countedAppointmentTotal} תורים</span>
+                                        <span className="inline-flex items-center min-h-9 text-sm bg-blue-50 text-blue-700 border border-blue-100 px-3.5 py-1 rounded-xl font-black tabular-nums">סה"כ: {countedAppointmentTotal} תורים</span>
                                     </div>
 
                                 </div>

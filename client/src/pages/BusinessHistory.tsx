@@ -173,61 +173,61 @@ const BusinessHistory: React.FC = () => {
             <Navbar />
             <div className="py-6 sm:py-8 px-3 sm:px-6 lg:px-8">
                 <div className="max-w-7xl mx-auto space-y-5">
-                    <div className="bg-white p-4 sm:p-6 rounded-3xl border border-gray-100 shadow-xs">
-                        <span className="px-3 py-1 bg-blue-50 text-blue-700 text-xs font-black rounded-full">היסטוריית העסק</span>
-                        <h1 className="text-xl sm:text-2xl font-black text-gray-900 mt-2">תורים קודמים ולקוחות חוזרים</h1>
-                        <p className="text-xs text-gray-500 mt-1">
+                    <div className="bg-white p-5 sm:p-6 rounded-3xl border border-gray-100 shadow-xs">
+                        <span className="px-3.5 py-1 bg-blue-50 text-blue-700 text-sm font-black rounded-full">היסטוריית העסק</span>
+                        <h1 className="text-2xl sm:text-3xl font-black text-gray-900 mt-2.5">תורים קודמים ולקוחות חוזרים</h1>
+                        <p className="text-base text-gray-600 mt-1.5">
                             {businessName ? `${businessName} · ` : ''}חיפוש לפי לקוח, טלפון, איש צוות ושירות, וסינון לפי סטטוס וטווח תאריכים.
                         </p>
                         <form
-                            className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end"
+                            className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 items-end"
                             onSubmit={(event) => {
                                 event.preventDefault();
                                 loadHistory();
                             }}
                         >
-                            <label className="text-[11px] font-black text-gray-600 sm:col-span-2">חיפוש לקוח או טלפון
+                            <label className="text-sm font-bold text-gray-700 sm:col-span-2">חיפוש לקוח או טלפון
                                 <input
                                     value={query}
                                     onChange={(event) => setQuery(event.target.value)}
                                     placeholder="שם לקוח או טלפון"
-                                    className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-bold bg-gray-50 focus:bg-white focus:outline-none focus:border-blue-500"
+                                    className="mt-1.5 w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm font-semibold bg-gray-50 focus:bg-white focus:outline-none focus:border-blue-500"
                                 />
                             </label>
-                            <label className="text-[11px] font-black text-gray-600">סטטוס
-                                <select value={status} onChange={(event) => setStatus(event.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-bold bg-white">
+                            <label className="text-sm font-bold text-gray-700">סטטוס
+                                <select value={status} onChange={(event) => setStatus(event.target.value)} className="mt-1.5 w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm font-semibold bg-white">
                                     {STATUS_OPTIONS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
                                 </select>
                             </label>
-                            <label className="text-[11px] font-black text-gray-600">איש צוות
-                                <select value={staff} onChange={(event) => setStaff(event.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-bold bg-white">
+                            <label className="text-sm font-bold text-gray-700">איש צוות
+                                <select value={staff} onChange={(event) => setStaff(event.target.value)} className="mt-1.5 w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm font-semibold bg-white">
                                     <option value="">כל אנשי הצוות</option>
                                     {staffOptions.map((name) => <option key={name} value={name}>{name}</option>)}
                                 </select>
                             </label>
-                            <label className="text-[11px] font-black text-gray-600">שירות
-                                <select value={service} onChange={(event) => setService(event.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-bold bg-white">
+                            <label className="text-sm font-bold text-gray-700">שירות
+                                <select value={service} onChange={(event) => setService(event.target.value)} className="mt-1.5 w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm font-semibold bg-white">
                                     <option value="">כל השירותים</option>
                                     {serviceOptions.map((name) => <option key={name} value={name}>{name}</option>)}
                                 </select>
                             </label>
-                            <label className="text-[11px] font-black text-gray-600">מתאריך
-                                <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-bold bg-white" dir="ltr" />
+                            <label className="text-sm font-bold text-gray-700">מתאריך
+                                <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} className="mt-1.5 w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm font-semibold bg-white" dir="ltr" />
                             </label>
-                            <label className="text-[11px] font-black text-gray-600">עד תאריך
-                                <input type="date" value={to} onChange={(event) => setTo(event.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-bold bg-white" dir="ltr" />
+                            <label className="text-sm font-bold text-gray-700">עד תאריך
+                                <input type="date" value={to} onChange={(event) => setTo(event.target.value)} className="mt-1.5 w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm font-semibold bg-white" dir="ltr" />
                             </label>
-                            <button type="submit" className="w-full min-h-[38px] px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-black rounded-xl cursor-pointer transition-colors">הצג היסטוריה</button>
+                            <button type="submit" className="w-full min-h-[42px] px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-sm font-black rounded-xl cursor-pointer transition-colors">הצג היסטוריה</button>
                         </form>
                     </div>
 
                     <div className="bg-white rounded-3xl border border-gray-100 shadow-xs overflow-hidden">
-                        <div className="p-4 sm:p-5 border-b border-gray-100">
-                            <h2 className="text-sm font-black text-gray-900">לקוחות חוזרים וסיכום ביקורים</h2>
-                            <p className="text-[11px] text-gray-500 mt-1">סך ביקורים והוצאה לפי הסינון הנוכחי. הוצאה נספרת רק בתורים שהושלמו ושולמו.</p>
+                        <div className="p-5 sm:p-6 border-b border-gray-100">
+                            <h2 className="text-lg font-black text-gray-900">לקוחות חוזרים וסיכום ביקורים</h2>
+                            <p className="text-sm text-gray-500 mt-1">סך ביקורים והוצאה לפי הסינון הנוכחי. הוצאה נספרת רק בתורים שהושלמו ושולמו.</p>
                         </div>
                         <div className="overflow-x-auto">
-                            <table className="w-full min-w-[640px] text-right text-xs">
+                            <table className="w-full min-w-[640px] text-right text-sm">
                                 <thead className="bg-gray-50 text-gray-500 font-black">
                                     <tr>
                                         <th className="py-3 px-4">לקוח</th>
@@ -253,17 +253,17 @@ const BusinessHistory: React.FC = () => {
                     </div>
 
                     <div className="bg-white rounded-3xl border border-gray-100 shadow-xs overflow-hidden">
-                        <div className="p-4 sm:p-5 border-b border-gray-100 flex items-center justify-between gap-3">
+                        <div className="p-5 sm:p-6 border-b border-gray-100 flex items-center justify-between gap-3">
                             <div>
-                                <h2 className="text-sm font-black text-gray-900">{`תורים קודמים (${appointments.length})`}</h2>
-                                <p className="text-[11px] text-gray-500 mt-1">מחיקה מעבירה את הרשומה לסל מחזור.</p>
+                                <h2 className="text-lg font-black text-gray-900">{`תורים קודמים (${appointments.length})`}</h2>
+                                <p className="text-sm text-gray-500 mt-1">מחיקה מעבירה את הרשומה לסל מחזור.</p>
                             </div>
                             <div className="flex items-center gap-2">
-                                {loading && <span className="text-[11px] font-bold text-gray-400">טוען...</span>}
+                                {loading && <span className="text-sm font-bold text-gray-400">טוען...</span>}
                                 <button
                                     type="button"
                                     onClick={openTrash}
-                                    className="px-3 py-1.5 rounded-xl text-[11px] font-black cursor-pointer border bg-amber-50 text-amber-800 border-amber-100"
+                                    className="px-3.5 py-2 rounded-xl text-sm font-black cursor-pointer border bg-amber-50 text-amber-800 border-amber-100"
                                 >
                                     {`סל מחזור (${trashCount})`}
                                 </button>
@@ -272,7 +272,7 @@ const BusinessHistory: React.FC = () => {
                                         type="button"
                                         onClick={clearAllHistory}
                                         disabled={clearing}
-                                        className="px-3 py-1.5 bg-red-600 hover:bg-red-700 disabled:bg-gray-300 text-white rounded-xl text-[11px] font-black cursor-pointer"
+                                        className="px-3.5 py-2 bg-red-600 hover:bg-red-700 disabled:bg-gray-300 text-white rounded-xl text-sm font-black cursor-pointer"
                                     >
                                         {clearing ? 'מעביר...' : 'מחיקת כל ההיסטוריה'}
                                     </button>
@@ -280,7 +280,7 @@ const BusinessHistory: React.FC = () => {
                             </div>
                         </div>
                         <div className="overflow-x-auto">
-                            <table className="w-full min-w-[860px] text-right text-xs">
+                            <table className="w-full min-w-[860px] text-right text-sm">
                                 <thead className="bg-gray-50 text-gray-500 font-black">
                                     <tr>
                                         <th className="py-3 px-4">תאריך</th>

@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Settings } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useSystemMode } from '../../router/appRouter';
 import { http } from '../../api/http';
 import { SmartQueueLogo } from '../common/SmartQueueLogo';
 import AdminGroupedNav from '../admin/AdminGroupedNav';
@@ -17,6 +18,7 @@ interface NavbarProps {
 
 const Navbar: React.FC<NavbarProps> = ({ minimal = false }) => {
     const { user, logout } = useAuth();
+    const { isMaintenanceMode } = useSystemMode();
     const navigate = useNavigate();
     const { pathname } = useLocation();
     const isAuthPage = pathname === '/login' || pathname === '/register' || pathname === '/display-login';
@@ -80,20 +82,27 @@ const Navbar: React.FC<NavbarProps> = ({ minimal = false }) => {
     };
 
     if (isMinimalHeader) {
+        const hideHomeLink = pathname === '/display-login' || isMaintenanceMode;
         return (
             <nav className="relative z-40 w-full border-b bg-white/95 backdrop-blur-sm shadow-2xs border-gray-100" dir="rtl">
                 <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
                     <div className="flex items-center justify-between h-16">
-                        <Link
-                            to="/"
-                            className="flex items-center hover:opacity-95 transition-opacity"
-                        >
-                            <SmartQueueLogo size="sm" />
-                        </Link>
-                        {pathname !== '/display-login' && (
+                        {hideHomeLink ? (
+                            <div className="flex items-center">
+                                <SmartQueueLogo size="sm" />
+                            </div>
+                        ) : (
                             <Link
                                 to="/"
-                                className="text-xs font-bold text-slate-500 hover:text-blue-600 transition-colors px-3 py-1.5 rounded-lg hover:bg-slate-50"
+                                className="flex items-center hover:opacity-95 transition-opacity"
+                            >
+                                <SmartQueueLogo size="sm" />
+                            </Link>
+                        )}
+                        {!hideHomeLink && (
+                            <Link
+                                to="/"
+                                className="text-sm font-bold text-slate-600 hover:text-blue-600 transition-colors px-3 py-1.5 rounded-lg hover:bg-slate-50"
                             >
                                 חזרה לדף הבית
                             </Link>

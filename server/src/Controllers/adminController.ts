@@ -51,6 +51,7 @@ import {
   parseExpenseBody,
 } from '../Services/systemExpenseService';
 import { loadTrafficStats } from '../Services/siteTraffic';
+import { setCachedMaintenanceMode } from '../Services/systemMode';
 
 const BUSINESS_CATEGORIES = ['HAIR_SALON', 'CLINIC', 'BEAUTY_SALON', 'SPA', 'FITNESS_STUDIO'];
 
@@ -70,8 +71,14 @@ const toPublicSettings = (
 ) => {
   const { superAdminAllowlist: _hiddenAllowlist, ...rest } = settings || {};
   void _hiddenAllowlist;
+  const maintenanceMode = Boolean(rest.maintenanceMode);
+  const launchFreezeMode = Boolean(rest.launchFreezeMode);
   return {
     ...rest,
+    maintenanceMode,
+    launchFreezeMode,
+    isMaintenanceMode: maintenanceMode,
+    isLaunchFreeze: launchFreezeMode,
     supportPhone: contact.phone || rest.supportPhone,
     supportEmail: contact.configuredSecondaryEmail || null,
   };
@@ -481,12 +488,14 @@ export class AdminController {
             data.supportPhone = formattedPhone;
           }
     
-          if (req.body.maintenanceMode !== undefined) {
-            data.maintenanceMode = Boolean(req.body.maintenanceMode);
+          if (req.body.maintenanceMode !== undefined || req.body.isMaintenanceMode !== undefined) {
+            const rawMaintenance = req.body.isMaintenanceMode !== undefined ? req.body.isMaintenanceMode : req.body.maintenanceMode;
+            data.maintenanceMode = Boolean(rawMaintenance);
           }
     
-          if (req.body.launchFreezeMode !== undefined) {
-            data.launchFreezeMode = Boolean(req.body.launchFreezeMode);
+          if (req.body.launchFreezeMode !== undefined || req.body.isLaunchFreeze !== undefined) {
+            const rawFreeze = req.body.isLaunchFreeze !== undefined ? req.body.isLaunchFreeze : req.body.launchFreezeMode;
+            data.launchFreezeMode = Boolean(rawFreeze);
           }
     
           if (req.body.defaultBusinessStatus !== undefined) {
@@ -605,6 +614,10 @@ export class AdminController {
             },
           });
 
+          if (data.maintenanceMode !== undefined) {
+            setCachedMaintenanceMode(Boolean(settings.maintenanceMode));
+          }
+
           let syncedBusinesses = 0;
           if (req.body.ownGatewayMonthlyPrice !== undefined || req.body.managedGatewayMonthlyPrice !== undefined) {
             syncedBusinesses = await syncTierPrices({ ownGatewayMonthlyPrice, managedGatewayMonthlyPrice });
@@ -615,6 +628,93 @@ export class AdminController {
             message: 'הגדרות המערכת עודכנו בהצלחה.',
             settings: toPublicSettings(settings as unknown as Record<string, unknown>, contact),
             syncedBusinesses,
+          });
+        } catch (error) {
+          next(error);
+        }
+      }
+
+      /**
+       * עדכון ייעודי ונפרד למצב תחזוקה בלבד (ללא נגיעה בהקפאת השקה)
+       * PUT /api/admin/settings/maintenance
+       */
+      public static async updateMaintenanceMode(req: Request, res: Response, next: NextFunction): Promise<void> {
+        try {
+          if (!AdminController.verifySuperAdmin(req, res)) return;
+
+          const rawValue =
+            req.body?.isMaintenanceMode !== undefined
+              ? req.body.isMaintenanceMode
+              : req.body?.maintenanceMode;
+          if (typeof rawValue !== 'boolean') {
+            res.status(400).json({ error: 'יש לשלוח ערך בוליאני תקין עבור מצב תחזוקה.' });
+            return;
+          }
+
+          const settings = await prisma.systemSettings.upsert({
+            where: { id: 1 },
+            update: { maintenanceMode: rawValue },
+            create: {
+              id: 1,
+              supportPhone: '972500000000',
+              maintenanceMode: rawValue,
+              launchFreezeMode: false,
+            },
+          });
+
+          setCachedMaintenanceMode(Boolean(settings.maintenanceMode));
+          const contact = await resolvePlatformSupportContact();
+
+          res.status(200).json({
+            message: settings.maintenanceMode
+              ? 'המערכת הועברה למצב תחזוקה והוקפאה למשתמשים.'
+              : 'מצב התחזוקה כובה והמערכת חזרה לפעילות מלאה!',
+            maintenanceMode: Boolean(settings.maintenanceMode),
+            isMaintenanceMode: Boolean(settings.maintenanceMode),
+            settings: toPublicSettings(settings as unknown as Record<string, unknown>, contact),
+          });
+        } catch (error) {
+          next(error);
+        }
+      }
+
+      /**
+       * עדכון ייעודי ונפרד להקפאת השקה בלבד (ללא נגיעה במצב תחזוקה)
+       * PUT /api/admin/settings/launch-freeze
+       */
+      public static async updateLaunchFreezeMode(req: Request, res: Response, next: NextFunction): Promise<void> {
+        try {
+          if (!AdminController.verifySuperAdmin(req, res)) return;
+
+          const rawValue =
+            req.body?.isLaunchFreeze !== undefined
+              ? req.body.isLaunchFreeze
+              : req.body?.launchFreezeMode;
+          if (typeof rawValue !== 'boolean') {
+            res.status(400).json({ error: 'יש לשלוח ערך בוליאני תקין עבור הקפאת השקה.' });
+            return;
+          }
+
+          const settings = await prisma.systemSettings.upsert({
+            where: { id: 1 },
+            update: { launchFreezeMode: rawValue },
+            create: {
+              id: 1,
+              supportPhone: '972500000000',
+              maintenanceMode: false,
+              launchFreezeMode: rawValue,
+            },
+          });
+
+          const contact = await resolvePlatformSupportContact();
+
+          res.status(200).json({
+            message: settings.launchFreezeMode
+              ? 'מצב הקפאת השקה הופעל: לקוחות רואים מסך "עולה בקרוב", בעוד שבעלי עסקים יכולים להירשם.'
+              : 'המערכת נפתחה כעת לקהל הלקוחות הרחב!',
+            launchFreezeMode: Boolean(settings.launchFreezeMode),
+            isLaunchFreeze: Boolean(settings.launchFreezeMode),
+            settings: toPublicSettings(settings as unknown as Record<string, unknown>, contact),
           });
         } catch (error) {
           next(error);

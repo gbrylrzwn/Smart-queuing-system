@@ -183,10 +183,10 @@ const AdminBilling: React.FC = () => {
           {/* כותרת עליונה וכפתור חזרה לניהול הראשי */}
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between bg-white p-4 sm:p-6 rounded-3xl shadow-xs border border-gray-100 min-w-0">
             <div className="min-w-0">
-              <h1 className="text-xl sm:text-2xl font-black text-gray-900 break-words">
+              <h1 className="text-2xl sm:text-3xl font-black text-gray-900 break-words">
                 מרכז גבייה, תקבולים והסדרת מנויים
               </h1>
-              <p className="text-xs text-gray-500 mt-1">
+              <p className="text-base text-gray-600 mt-1.5">
                 תיעוד העברות בנקאיות, צ׳קים, ביט/פייבוקס, שליחת דרישות תשלום והפעלת מנויים אוטומטית.
               </p>
             </div>
@@ -195,7 +195,7 @@ const AdminBilling: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowManual(true)}
-                className="h-10 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-black rounded-xl transition-all cursor-pointer"
+                className="h-10 px-4 bg-blue-600 hover:bg-blue-700 text-white text-sm font-black rounded-xl transition-all cursor-pointer"
               >
                 תיעוד תקבול ידני
               </button>
@@ -205,33 +205,33 @@ const AdminBilling: React.FC = () => {
           {/* כרטיסי סיכום קופת הפלטפורמה */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="bg-emerald-600 text-white p-6 rounded-3xl shadow-lg">
-              <p className="text-xs font-bold text-emerald-100">סך כספים שנפרעו לחשבון הבנק</p>
-              <p className="text-3xl font-black mt-2">
+              <p className="text-sm font-bold text-emerald-100">סך כספים שנפרעו לחשבון הבנק</p>
+              <p className="text-3xl font-black mt-2 tabular-nums">
                 ₪{billingData.summary.totalCollected.toLocaleString()}
               </p>
-              <p className="text-[11px] text-emerald-100 mt-1">רק כסף שנפרע בפועל לחשבון. בלי פירעון אמיתי הסכום הוא ₪0</p>
+              <p className="text-sm text-emerald-50 mt-1.5">רק כסף שנפרע בפועל לחשבון. בלי פירעון אמיתי הסכום הוא ₪0</p>
             </div>
 
             <div className="bg-white p-6 rounded-3xl border border-amber-200 shadow-xs">
-              <p className="text-xs font-bold text-amber-700">צ׳קים דחויים ודרישות בהמתנה</p>
-              <p className="text-3xl font-black text-amber-600 mt-2">
+              <p className="text-sm font-bold text-amber-700">צ׳קים דחויים ודרישות בהמתנה</p>
+              <p className="text-3xl font-black text-amber-600 mt-2 tabular-nums">
                 ₪{billingData.summary.totalPending.toLocaleString()}
               </p>
-              <p className="text-[11px] text-gray-500 mt-1">ממתינים לפירעון / אישור העברה</p>
+              <p className="text-sm text-gray-500 mt-1.5">ממתינים לפירעון / אישור העברה</p>
             </div>
 
             <div className="bg-white p-6 rounded-3xl border border-red-100 shadow-xs">
-              <p className="text-xs font-bold text-red-600">חיובים שחזרו / נכשלו</p>
-              <p className="text-3xl font-black text-red-500 mt-2">
+              <p className="text-sm font-bold text-red-600">חיובים שחזרו / נכשלו</p>
+              <p className="text-3xl font-black text-red-500 mt-2 tabular-nums">
                 ₪{billingData.summary.totalFailed.toLocaleString()}
               </p>
-              <p className="text-[11px] text-gray-500 mt-1">דורשים הסדרה מול בעל העסק</p>
+              <p className="text-sm text-gray-500 mt-1.5">דורשים הסדרה מול בעל העסק</p>
             </div>
           </div>
           <section className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs space-y-4">
             <div>
-              <h2 className="text-base font-black text-gray-900">פרטי קבלת תשלום</h2>
-              <p className="text-xs text-gray-500 mt-1">תצוגה לקריאה בלבד, מסונכרנת מהפרטים השמורים שבעל העסק רואה בקופה. אין כאן הקלדה ידנית.</p>
+              <h2 className="text-lg font-black text-gray-900">פרטי קבלת תשלום</h2>
+              <p className="text-sm text-gray-600 mt-1">תצוגה לקריאה בלבד, מסונכרנת מהפרטים השמורים שבעל העסק רואה בקופה. אין כאן הקלדה ידנית.</p>
             </div>
             <dl className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3">
               {[
@@ -241,36 +241,36 @@ const AdminBilling: React.FC = () => {
                 { label: 'שם מוטב', value: receiving.beneficiary },
                 { label: 'ביט / פייבוקס', value: receiving.bitPhone },
               ].map((field) => (
-                <div key={field.label} className="rounded-2xl bg-slate-50 border border-slate-100 px-3 py-3">
-                  <dt className="text-[11px] font-bold text-slate-500">{field.label}</dt>
-                  <dd className="text-sm font-black text-slate-900 mt-1 break-words" dir="ltr">{field.value || 'לא הוזן'}</dd>
+                <div key={field.label} className="rounded-2xl bg-slate-50 border border-slate-100 px-3.5 py-3">
+                  <dt className="text-sm font-bold text-slate-500">{field.label}</dt>
+                  <dd className="text-base font-black text-slate-900 mt-1 break-words" dir="ltr">{field.value || 'לא הוזן'}</dd>
                 </div>
               ))}
             </dl>
           </section>
           <form onSubmit={handleSavePriceList} className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs space-y-4">
             <div>
-              <h2 className="text-base font-black text-gray-900">מחירון מנויים ותוספים</h2>
-              <p className="text-xs text-gray-500 mt-1">
+              <h2 className="text-lg font-black text-gray-900">מחירון מנויים ותוספים</h2>
+              <p className="text-sm text-gray-600 mt-1">
                 עסק עם מפתח Meshulam / Grow משלו משלם סליקה עצמית. בלי מפתח משלמים סליקה מנוהלת. מסך המתנה ועמדת קיוסק כלולים בחבילה בלי תוספת תשלום, ובעל העסק מפעיל או מכבה אותם בעצמו.
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
-                <label className="block text-[11px] font-black text-gray-700 mb-1">סליקה עצמית (₪ לחודש)</label>
-                <input type="number" min={0} value={ownPrice} onChange={(e) => setOwnPrice(e.target.value)} className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black text-gray-900" />
+                <label className="block text-sm font-bold text-gray-700 mb-1.5">סליקה עצמית (₪ לחודש)</label>
+                <input type="number" min={0} value={ownPrice} onChange={(e) => setOwnPrice(e.target.value)} className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm font-black text-gray-900" />
               </div>
               <div>
-                <label className="block text-[11px] font-black text-gray-700 mb-1">סליקה מנוהלת (₪ לחודש)</label>
-                <input type="number" min={0} value={managedPrice} onChange={(e) => setManagedPrice(e.target.value)} className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black text-gray-900" />
+                <label className="block text-sm font-bold text-gray-700 mb-1.5">סליקה מנוהלת (₪ לחודש)</label>
+                <input type="number" min={0} value={managedPrice} onChange={(e) => setManagedPrice(e.target.value)} className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm font-black text-gray-900" />
               </div>
               <div>
-                <label className="block text-[11px] font-black text-gray-700 mb-1">מחיר להודעת SMS (₪)</label>
-                <input type="number" min={0} step="0.01" value={smsUnitPrice} onChange={(e) => setSmsUnitPrice(e.target.value)} className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black text-gray-900" />
+                <label className="block text-sm font-bold text-gray-700 mb-1.5">מחיר להודעת SMS (₪)</label>
+                <input type="number" min={0} step="0.01" value={smsUnitPrice} onChange={(e) => setSmsUnitPrice(e.target.value)} className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm font-black text-gray-900" />
               </div>
             </div>
             <div className="flex justify-end">
-              <button type="submit" disabled={savingPrices} className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white text-xs font-black rounded-xl cursor-pointer">
+              <button type="submit" disabled={savingPrices} className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white text-sm font-black rounded-xl cursor-pointer">
                 {savingPrices ? 'שומר...' : 'שמירת המחירון'}
               </button>
             </div>

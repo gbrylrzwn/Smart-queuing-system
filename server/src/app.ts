@@ -1,6 +1,7 @@
 // src/app.ts
 import { NotificationService } from './Services/notificationService';
 import { ensureRuntimeColumns } from './Services/schemaEnsure';
+import { getMaintenanceMode } from './Services/systemMode';
 
 import dotenv from 'dotenv';
 import express, { Application, Request, Response } from 'express';
@@ -91,41 +92,25 @@ app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 app.use(sanitizeRequestBody);
 
-// מטמון זיכרון ל-30 שניות למניעת עומס שאילתות מיותר תחת עומס משתמשים
-let cachedMaintenanceMode = false;
-let lastSettingsCheck = 0;
-let maintenanceRefresh: Promise<void> | null = null;
-
-const refreshMaintenanceMode = (): Promise<void> => {
-  if (!maintenanceRefresh) {
-    maintenanceRefresh = (async () => {
-      const settings = await prisma.systemSettings.findUnique({ where: { id: 1 } });
-      cachedMaintenanceMode = Boolean(settings?.maintenanceMode);
-      lastSettingsCheck = Date.now();
-    })().finally(() => {
-      maintenanceRefresh = null;
-    });
-  }
-  return maintenanceRefresh;
-};
-
+// בדיקת מצב תחזוקה (נפרד לחלוטין מהקפאת השקה ומתעדכן מיידית בעת שינוי)
 app.use(async (req: Request, res: Response, next) => {
   if (
     req.path.startsWith('/api/admin') ||
     req.path.startsWith('/api/auth/login') ||
+    req.path.startsWith('/api/auth/admin-device') ||
+    req.path.startsWith('/api/passkey/login') ||
     req.path.startsWith('/api/analytics') ||
     req.path === '/api/status'
   ) {
     return next();
   }
   try {
-    if (Date.now() - lastSettingsCheck > 30_000) {
-      await refreshMaintenanceMode();
-    }
-    if (cachedMaintenanceMode) {
+    const isMaintenance = await getMaintenanceMode();
+    if (isMaintenance) {
       res.status(503).json({
         error: 'המערכת נמצאת כעת בתחזוקה יזומה. נשוב לפעילות בהקדם!',
         maintenanceMode: true,
+        isMaintenanceMode: true,
       });
       return;
     }

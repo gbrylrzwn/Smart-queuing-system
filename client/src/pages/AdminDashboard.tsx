@@ -242,8 +242,10 @@ const AdminDashboard: React.FC = () => {
     const [historyMonths, setHistoryMonths] = useState('1');
     const [feeEdits, setFeeEdits] = useState<{ [businessId: number]: string }>({});
     const [quotaEdits, setQuotaEdits] = useState<{ [businessId: number]: string }>({});
-    const [maintenanceMode, setMaintenanceMode] = useState<boolean>(false);
-    const [launchFreezeMode, setLaunchFreezeMode] = useState<boolean>(false);
+    const [isMaintenanceMode, setIsMaintenanceMode] = useState<boolean>(false);
+    const [isLaunchFreeze, setIsLaunchFreeze] = useState<boolean>(false);
+    const [savingMaintenance, setSavingMaintenance] = useState<boolean>(false);
+    const [savingLaunchFreeze, setSavingLaunchFreeze] = useState<boolean>(false);
     const [defaultBusinessStatus, setDefaultBusinessStatus] = useState<'TRIAL' | 'SUSPENDED'>('TRIAL');
     const [defaultTrialDays, setDefaultTrialDays] = useState<string>('14');
     const [policyTargetBizId, setPolicyTargetBizId] = useState<string>('NEW_ONLY');
@@ -314,13 +316,14 @@ const AdminDashboard: React.FC = () => {
 
             const settingsRes = await axiosClient.get('/admin/settings');
             if (settingsRes.data?.settings) {
-                setMaintenanceMode(Boolean(settingsRes.data.settings.maintenanceMode));
-                setLaunchFreezeMode(Boolean(settingsRes.data.settings.launchFreezeMode));
-                if (settingsRes.data.settings.defaultBusinessStatus) {
-                    setDefaultBusinessStatus(settingsRes.data.settings.defaultBusinessStatus);
+                const s = settingsRes.data.settings;
+                setIsMaintenanceMode(Boolean(s.isMaintenanceMode ?? s.maintenanceMode));
+                setIsLaunchFreeze(Boolean(s.isLaunchFreeze ?? s.launchFreezeMode));
+                if (s.defaultBusinessStatus) {
+                    setDefaultBusinessStatus(s.defaultBusinessStatus);
                 }
-                if (settingsRes.data.settings.defaultTrialDays !== undefined) {
-                    setDefaultTrialDays(String(settingsRes.data.settings.defaultTrialDays));
+                if (s.defaultTrialDays !== undefined) {
+                    setDefaultTrialDays(String(s.defaultTrialDays));
                 }
 
             }
@@ -722,20 +725,30 @@ const AdminDashboard: React.FC = () => {
     };
 
     const handleToggleLaunchFreeze = async () => {
+        if (savingLaunchFreeze) return;
         try {
-            setSavingSettings(true);
-            const nextState = !launchFreezeMode;
-            await axiosClient.put('/admin/settings', { launchFreezeMode: nextState });
-            setLaunchFreezeMode(nextState);
+            setSavingLaunchFreeze(true);
+            const nextState = !isLaunchFreeze;
+            const res = await axiosClient.put('/admin/settings/launch-freeze', {
+                isLaunchFreeze: nextState,
+                launchFreezeMode: nextState,
+            });
+            const confirmed = Boolean(
+                res.data?.isLaunchFreeze ?? res.data?.launchFreezeMode ?? res.data?.settings?.launchFreezeMode ?? nextState
+            );
+            setIsLaunchFreeze(confirmed);
+            window.dispatchEvent(
+                new CustomEvent('smartqueue:system-settings-updated', { detail: { isLaunchFreeze: confirmed } })
+            );
             showToast(
-                nextState
+                confirmed
                     ? 'מצב הקפאת השקה הופעל: לקוחות רואים מסך "עולה בקרוב", בעוד שבעלי עסקים יכולים להירשם.'
                     : 'המערכת נפתחה כעת לקהל הלקוחות הרחב!'
             );
         } catch (err: any) {
             showToast(err.response?.data?.error || 'נכשלנו בעדכון מצב ההשקה.');
         } finally {
-            setSavingSettings(false);
+            setSavingLaunchFreeze(false);
         }
     };
 
@@ -798,16 +811,30 @@ const AdminDashboard: React.FC = () => {
     }
 
     const handleToggleMaintenance = async () => {
+        if (savingMaintenance) return;
         try {
-            setSavingSettings(true);
-            const nextState = !maintenanceMode;
-            await axiosClient.put('/admin/settings', { maintenanceMode: nextState });
-            setMaintenanceMode(nextState);
-            showToast(nextState ? 'המערכת הועברה למצב תחזוקה והוקפאה למשתמשים.' : 'מצב התחזוקה כובה והמערכת חזרה לפעילות מלאה!');
+            setSavingMaintenance(true);
+            const nextState = !isMaintenanceMode;
+            const res = await axiosClient.put('/admin/settings/maintenance', {
+                isMaintenanceMode: nextState,
+                maintenanceMode: nextState,
+            });
+            const confirmed = Boolean(
+                res.data?.isMaintenanceMode ?? res.data?.maintenanceMode ?? res.data?.settings?.maintenanceMode ?? nextState
+            );
+            setIsMaintenanceMode(confirmed);
+            window.dispatchEvent(
+                new CustomEvent('smartqueue:system-settings-updated', { detail: { isMaintenanceMode: confirmed } })
+            );
+            showToast(
+                confirmed
+                    ? 'המערכת הועברה למצב תחזוקה והוקפאה למשתמשים.'
+                    : 'מצב התחזוקה כובה והמערכת חזרה לפעילות מלאה!'
+            );
         } catch (err: any) {
             showToast(err.response?.data?.error || 'נכשלנו בעדכון מצב התחזוקה.');
         } finally {
-            setSavingSettings(false);
+            setSavingMaintenance(false);
         }
     };
 
@@ -862,12 +889,12 @@ const AdminDashboard: React.FC = () => {
                             </button>
                         </div>
                     )}
-                    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 bg-white p-4 sm:p-6 rounded-3xl shadow-xs border border-gray-100 min-w-0">
+                    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 bg-white p-5 sm:p-6 rounded-3xl shadow-xs border border-gray-100 min-w-0">
                             <div className="min-w-0">
-                                <h1 className="text-xl sm:text-2xl font-black text-gray-900 break-words">
+                                <h1 className="text-2xl sm:text-3xl font-black text-gray-900 break-words">
                                     {ADMIN_TAB_COPY[activeTab].title}
                                 </h1>
-                                <p className="text-xs text-gray-500 mt-1 break-words">
+                                <p className="text-base text-gray-600 mt-1.5 break-words">
                                     {ADMIN_TAB_COPY[activeTab].subtitle}
                                 </p>
                             </div>
@@ -875,42 +902,42 @@ const AdminDashboard: React.FC = () => {
                     {activeTab === 'LINKS' && <InfrastructureQuickLinks />}
                     {activeTab === 'BUSINESSES' && (
                     <>
-                    <div className={`p-4 sm:px-6 rounded-2xl border shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-w-0 ${maintenanceMode ? 'bg-red-50 border-red-200' : 'bg-white border-gray-100'}`}>
-                        <div>
-                            <p className="text-xs font-black text-gray-900">
-                                {maintenanceMode ? '🚨 מצב תחזוקה פעיל — המערכת מוקפאת כעת למשתמשים' : '🛡️ מתג הקפאה ראשי (מצב תחזוקה)'}
+                    <div className={`p-5 sm:px-6 rounded-2xl border shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 min-w-0 transition-colors ${isMaintenanceMode ? 'bg-red-50 border-red-200' : 'bg-white border-gray-100'}`}>
+                        <div className="min-w-0 space-y-1">
+                            <p className="text-base font-black text-gray-900">
+                                {isMaintenanceMode ? '🚨 מצב תחזוקה פעיל — המערכת מוקפאת כעת למשתמשים' : '🛡️ מתג הקפאה ראשי (מצב תחזוקה)'}
                             </p>
-                            <p className="text-[11px] text-gray-600">
+                            <p className="text-sm text-gray-600 leading-relaxed">
                                 הפעלת המתג תציג מסך תחזוקה לכל הלקוחות ובעלי העסקים ותאפשר גישה רק למנהל המערכת הראשי.
                             </p>
                         </div>
                         <button
                             type="button"
-                            disabled={savingSettings}
+                            disabled={savingMaintenance}
                             onClick={handleToggleMaintenance}
-                            className={`w-auto self-center shrink-0 px-5 py-2.5 text-xs font-black rounded-xl transition-all cursor-pointer text-white ${maintenanceMode ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-red-600 hover:bg-red-700'
+                            className={`w-full sm:w-auto sm:min-w-[190px] shrink-0 px-5 py-2.5 text-sm font-black rounded-xl transition-colors cursor-pointer disabled:opacity-60 text-white whitespace-nowrap text-center ${isMaintenanceMode ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-red-600 hover:bg-red-700'
                                 }`}
                         >
-                            {savingSettings ? 'מעדכן...' : maintenanceMode ? 'החזר מערכת לפעילות' : 'הפעל מצב תחזוקה'}
+                            {savingMaintenance ? 'מעדכן...' : isMaintenanceMode ? 'החזר מערכת לפעילות' : 'הפעל מצב תחזוקה'}
                         </button>
                     </div>
-                    <div className={`p-4 sm:px-6 rounded-2xl border shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${launchFreezeMode ? 'bg-amber-50 border-amber-200' : 'bg-white border-gray-100'}`}>
-                        <div>
-                            <p className="text-xs font-black text-gray-900">
-                                {launchFreezeMode ? '🚀 הקפאת השקה פעילה — רישום עסקים פתוח, לקוחות בהמתנה' : '🌍 מצב השקה ללקוחות קצה'}
+                    <div className={`p-5 sm:px-6 rounded-2xl border shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 min-w-0 transition-colors ${isLaunchFreeze ? 'bg-amber-50 border-amber-200' : 'bg-white border-gray-100'}`}>
+                        <div className="min-w-0 space-y-1">
+                            <p className="text-base font-black text-gray-900">
+                                {isLaunchFreeze ? '🚀 הקפאת השקה פעילה — רישום עסקים פתוח, לקוחות בהמתנה' : '🌍 מצב השקה ללקוחות קצה'}
                             </p>
-                            <p className="text-[11px] text-gray-600">
+                            <p className="text-sm text-gray-600 leading-relaxed">
                                 הפעלת המתג תציג ללקוחות מסך "עולה בקרוב באזורך" ותאפשר רק לבעלי עסקים להירשם עד שתצבור כמות עסקים מספקת.
                             </p>
                         </div>
                         <button
                             type="button"
-                            disabled={savingSettings}
+                            disabled={savingLaunchFreeze}
                             onClick={handleToggleLaunchFreeze}
-                            className={`w-auto self-center shrink-0 px-5 py-2.5 text-xs font-black rounded-xl transition-all cursor-pointer text-white ${launchFreezeMode ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-amber-600 hover:bg-amber-700'
+                            className={`w-full sm:w-auto sm:min-w-[190px] shrink-0 px-5 py-2.5 text-sm font-black rounded-xl transition-colors cursor-pointer disabled:opacity-60 text-white whitespace-nowrap text-center ${isLaunchFreeze ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-amber-600 hover:bg-amber-700'
                                 }`}
                         >
-                            {savingSettings ? 'מעדכן...' : launchFreezeMode ? 'פתח לקהל הלקוחות' : 'הפעל הקפאת השקה'}
+                            {savingLaunchFreeze ? 'מעדכן...' : isLaunchFreeze ? 'פתח לקהל הלקוחות' : 'הפעל הקפאת השקה'}
                         </button>
                     </div>
                     </>
@@ -1169,18 +1196,18 @@ const AdminDashboard: React.FC = () => {
 
                     {activeTab === 'BUSINESSES' && (
                         <>
-                            <div className="bg-white p-4 sm:px-6 rounded-2xl border border-gray-100 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                            <div className="bg-white p-5 sm:px-6 rounded-2xl border border-gray-100 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                                 <div>
-                                    <p className="text-xs font-black text-gray-900">🔐 ניהול מדיניות גישה ותקופת ניסיון</p>
-                                    <p className="text-[11px] text-gray-500">
+                                    <p className="text-base font-black text-gray-900">🔐 ניהול מדיניות גישה ותקופת ניסיון</p>
+                                    <p className="text-sm text-gray-600 mt-0.5">
                                         בחר אם להחיל כברירת מחדל על עסקים חדשים שנרשמים או לשייך ישירות לעסק קיים ספציפי.
                                     </p>
                                 </div>
-                                <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full min-w-0">
+                                <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 w-full min-w-0">
                                     <select
                                         value={policyTargetBizId}
                                         onChange={(e) => setPolicyTargetBizId(e.target.value)}
-                                        className="w-full max-w-full sm:w-auto sm:max-w-xs px-3 py-2 border border-indigo-200 rounded-xl text-xs font-black text-indigo-900 bg-indigo-50/50 focus:outline-none focus:border-indigo-500"
+                                        className="w-full max-w-full sm:w-auto sm:max-w-xs px-3.5 py-2.5 border border-indigo-200 rounded-xl text-sm font-bold text-indigo-900 bg-indigo-50/50 focus:outline-none focus:border-indigo-500"
                                     >
                                         <option value="NEW_ONLY">🌐 ברירת מחדל לעסקים חדשים שנרשמים</option>
                                         {businesses.map((b: any) => (
@@ -1193,7 +1220,7 @@ const AdminDashboard: React.FC = () => {
                                     <select
                                         value={defaultBusinessStatus}
                                         onChange={(e) => setDefaultBusinessStatus(e.target.value as 'TRIAL' | 'SUSPENDED')}
-                                        className="w-full max-w-full sm:w-auto sm:max-w-xs px-3 py-2 border border-gray-200 rounded-xl text-xs font-black text-gray-900 bg-gray-50 focus:outline-none focus:border-indigo-500"
+                                        className="w-full max-w-full sm:w-auto sm:max-w-xs px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm font-bold text-gray-900 bg-gray-50 focus:outline-none focus:border-indigo-500"
                                     >
                                         <option value="TRIAL">🎁 תקופת ניסיון (TRIAL)</option>
                                         <option value="SUSPENDED">🔒 חסימה עד אישור ותשלום (SUSPENDED)</option>
@@ -1207,9 +1234,9 @@ const AdminDashboard: React.FC = () => {
                                                 max={365}
                                                 value={defaultTrialDays}
                                                 onChange={(e) => setDefaultTrialDays(e.target.value)}
-                                                className="w-16 px-2.5 py-2 border border-gray-200 rounded-xl text-xs font-black text-gray-900 text-center focus:outline-none focus:border-indigo-500"
+                                                className="w-18 px-3 py-2 border border-gray-200 rounded-xl text-sm font-black text-gray-900 text-center focus:outline-none focus:border-indigo-500"
                                             />
-                                            <span className="text-xs font-bold text-gray-600">ימי ניסיון</span>
+                                            <span className="text-sm font-bold text-gray-600">ימי ניסיון</span>
                                         </div>
                                     )}
 
@@ -1217,7 +1244,7 @@ const AdminDashboard: React.FC = () => {
                                         type="button"
                                         disabled={savingSettings}
                                         onClick={handleSaveOnboardingPolicy}
-                                        className="min-h-9 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-black rounded-xl transition-all duration-200 cursor-pointer"
+                                        className="min-h-10 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-black rounded-xl transition-all duration-200 cursor-pointer"
                                     >
                                         {savingSettings
                                             ? 'מעדכן...'
@@ -1228,41 +1255,41 @@ const AdminDashboard: React.FC = () => {
                                 </div>
                             </div>
                             {stats && (
-                                <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3 min-w-0">
-                                    <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-xs text-right">
-                                        <p className="text-[11px] font-bold text-gray-400">סה״כ עסקים</p>
-                                        <p className="text-2xl font-black text-gray-900 mt-1">{stats.totalBusinesses}</p>
+                                <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3.5 min-w-0">
+                                    <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-xs text-right">
+                                        <p className="text-sm font-bold text-gray-500">סה״כ עסקים</p>
+                                        <p className="text-3xl font-black text-gray-900 mt-1.5 tabular-nums">{stats.totalBusinesses}</p>
                                     </div>
-                                    <div className="bg-emerald-50/70 p-4 rounded-2xl border border-emerald-100 text-right">
-                                        <p className="text-[11px] font-bold text-emerald-700">מנויים פעילים</p>
-                                        <p className="text-2xl font-black text-emerald-900 mt-1">{stats.activeBusinesses}</p>
+                                    <div className="bg-emerald-50/70 p-5 rounded-2xl border border-emerald-100 text-right">
+                                        <p className="text-sm font-bold text-emerald-700">מנויים פעילים</p>
+                                        <p className="text-3xl font-black text-emerald-900 mt-1.5 tabular-nums">{stats.activeBusinesses}</p>
                                     </div>
-                                    <div className="bg-amber-50/70 p-4 rounded-2xl border border-amber-100 text-right">
-                                        <p className="text-[11px] font-bold text-amber-700">בתקופת ניסיון</p>
-                                        <p className="text-2xl font-black text-amber-900 mt-1">{stats.trialBusinesses}</p>
+                                    <div className="bg-amber-50/70 p-5 rounded-2xl border border-amber-100 text-right">
+                                        <p className="text-sm font-bold text-amber-700">בתקופת ניסיון</p>
+                                        <p className="text-3xl font-black text-amber-900 mt-1.5 tabular-nums">{stats.trialBusinesses}</p>
                                     </div>
-                                    <div className="bg-red-50/70 p-4 rounded-2xl border border-red-100 text-right">
-                                        <p className="text-[11px] font-bold text-red-700">עסקים מושעים</p>
-                                        <p className="text-2xl font-black text-red-900 mt-1">{stats.suspendedBusinesses}</p>
+                                    <div className="bg-red-50/70 p-5 rounded-2xl border border-red-100 text-right">
+                                        <p className="text-sm font-bold text-red-700">עסקים מושעים</p>
+                                        <p className="text-3xl font-black text-red-900 mt-1.5 tabular-nums">{stats.suspendedBusinesses}</p>
                                     </div>
-                                    <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-xs text-right">
-                                        <p className="text-[11px] font-bold text-gray-400">לקוחות רשומים</p>
-                                        <p className="text-2xl font-black text-blue-600 mt-1">{stats.totalClients}</p>
+                                    <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-xs text-right">
+                                        <p className="text-sm font-bold text-gray-500">לקוחות רשומים</p>
+                                        <p className="text-3xl font-black text-blue-600 mt-1.5 tabular-nums">{stats.totalClients}</p>
                                     </div>
-                                    <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-xs text-right min-w-0">
-                                        <p className="text-[11px] font-bold text-gray-400">סה״כ תורים</p>
-                                        <p className="text-2xl font-black text-indigo-600 mt-1">{stats.totalAppointments}</p>
+                                    <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-xs text-right min-w-0">
+                                        <p className="text-sm font-bold text-gray-500">סה״כ תורים</p>
+                                        <p className="text-3xl font-black text-indigo-600 mt-1.5 tabular-nums">{stats.totalAppointments}</p>
                                     </div>
-                                    <div className="bg-violet-50/70 p-4 rounded-2xl border border-violet-100 text-right min-w-0">
-                                        <p className="text-[11px] font-bold text-violet-700">סה״כ אנשי צוות</p>
-                                        <p className="text-2xl font-black text-violet-900 mt-1">{stats.totalStaff ?? 0}</p>
+                                    <div className="bg-violet-50/70 p-5 rounded-2xl border border-violet-100 text-right min-w-0">
+                                        <p className="text-sm font-bold text-violet-700">סה״כ אנשי צוות</p>
+                                        <p className="text-3xl font-black text-violet-900 mt-1.5 tabular-nums">{stats.totalStaff ?? 0}</p>
                                     </div>
                                 </div>
                             )}
 
                             <div className="bg-white rounded-3xl shadow-xs border border-gray-100 overflow-hidden min-w-0 max-w-full">
-                                <div className="p-4 sm:p-5 border-b border-gray-100 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 min-w-0">
-                                    <h2 className="text-base font-black text-gray-900 break-words">
+                                <div className="p-5 sm:p-6 border-b border-gray-100 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 min-w-0">
+                                    <h2 className="text-lg font-black text-gray-900 break-words">
                                         רשימת עסקים ותמחור מנויים ({filteredBusinesses.length} מתוך {businesses.length})
                                     </h2>
 
@@ -1272,14 +1299,14 @@ const AdminDashboard: React.FC = () => {
                                             value={searchTerm}
                                             onChange={(e) => setSearchTerm(e.target.value)}
                                             placeholder="🔍 חיפוש עסק, בעל עסק או טלפון..."
-                                            className="px-3.5 py-2 border border-gray-200 rounded-xl text-xs font-bold text-gray-800 w-full sm:w-60 max-w-full focus:outline-none focus:border-indigo-500"
+                                            className="px-3.5 py-2 border border-gray-200 rounded-xl text-sm font-semibold text-gray-800 w-full sm:w-64 max-w-full focus:outline-none focus:border-indigo-500"
                                         />
 
-                                        <div className="bg-slate-100 p-1 rounded-xl flex items-center text-[11px] font-black">
-                                            <button type="button" onClick={() => setTrialCalendarMode('gregorian')} className={`min-h-8 px-2.5 py-1 rounded-lg transition-all duration-200 cursor-pointer ${trialCalendarMode === 'gregorian' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-200/70'}`}>לוח לועזי</button>
-                                            <button type="button" onClick={() => setTrialCalendarMode('hebrew')} className={`min-h-8 px-2.5 py-1 rounded-lg transition-all duration-200 cursor-pointer ${trialCalendarMode === 'hebrew' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-200/70'}`}>לוח עברי</button>
+                                        <div className="bg-slate-100 p-1 rounded-xl flex items-center text-sm font-bold">
+                                            <button type="button" onClick={() => setTrialCalendarMode('gregorian')} className={`min-h-8 px-3 py-1 rounded-lg transition-all duration-200 cursor-pointer ${trialCalendarMode === 'gregorian' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-200/70'}`}>לוח לועזי</button>
+                                            <button type="button" onClick={() => setTrialCalendarMode('hebrew')} className={`min-h-8 px-3 py-1 rounded-lg transition-all duration-200 cursor-pointer ${trialCalendarMode === 'hebrew' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-200/70'}`}>לוח עברי</button>
                                         </div>
-                                        <div className="bg-slate-100 p-1 rounded-xl flex flex-wrap items-center gap-1 text-[11px] font-black max-w-full">
+                                        <div className="bg-slate-100 p-1 rounded-xl flex flex-wrap items-center gap-1 text-sm font-bold max-w-full">
                                             {[
                                                 { key: 'ALL', label: 'הכל' },
                                                 { key: 'ACTIVE', label: 'פעילים' },
@@ -1290,7 +1317,7 @@ const AdminDashboard: React.FC = () => {
                                                     key={tab.key}
                                                     type="button"
                                                     onClick={() => setStatusFilter(tab.key as any)}
-                                                    className={`min-h-8 px-2.5 py-1 rounded-lg transition-all duration-200 cursor-pointer ${statusFilter === tab.key
+                                                    className={`min-h-8 px-3 py-1 rounded-lg transition-all duration-200 cursor-pointer ${statusFilter === tab.key
                                                         ? 'bg-blue-600 text-white shadow-sm'
                                                         : 'text-slate-700 hover:bg-slate-200/70'
                                                         }`}
@@ -1304,8 +1331,8 @@ const AdminDashboard: React.FC = () => {
 
 
                                 <div className="w-full max-w-full md:overflow-x-auto">
-                                    <table className="w-full md:min-w-[920px] text-right text-xs max-md:block">
-                                        <thead className="bg-gray-50 text-gray-500 font-black border-b max-md:hidden">
+                                    <table className="w-full md:min-w-[920px] text-right text-sm max-md:block">
+                                        <thead className="bg-gray-50 text-gray-600 font-black border-b max-md:hidden">
                                             <tr>
                                                 <th className="py-3.5 px-4">שם העסק</th>
                                                 <th className="py-3.5 px-4">בעל העסק וטלפון</th>
@@ -1323,31 +1350,31 @@ const AdminDashboard: React.FC = () => {
                                                 return (
                                                     <tr key={biz.id} className="hover:bg-gray-50/70 transition-colors max-md:block max-md:border-b max-md:border-gray-100 max-md:py-3">
                                                         <td className="py-4 px-4 align-top max-md:block max-md:w-full max-md:px-1">
-                                                            <p className="font-black text-gray-900 text-sm">{biz.name}</p>
-                                                            <p className="text-[11px] text-gray-400">
+                                                            <p className="font-black text-gray-900 text-base">{biz.name}</p>
+                                                            <p className="text-sm text-gray-500">
                                                                 {biz.category} • {biz.address || biz.city}
                                                             </p>
-                                                            <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                                                            <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                                                                 {biz.hasWaitingRoomAddon && (
-                                                                    <span className="px-1.5 py-0.5 rounded-md bg-sky-50 text-sky-700 border border-sky-100 text-[10px] font-black">אולם המתנה</span>
+                                                                    <span className="px-2 py-0.5 rounded-md bg-sky-50 text-sky-700 border border-sky-100 text-xs font-black">אולם המתנה</span>
                                                                 )}
                                                                 {biz.hasKioskAddon && (
-                                                                    <span className="px-1.5 py-0.5 rounded-md bg-violet-50 text-violet-700 border border-violet-100 text-[10px] font-black">קיוסק</span>
+                                                                    <span className="px-2 py-0.5 rounded-md bg-violet-50 text-violet-700 border border-violet-100 text-xs font-black">קיוסק</span>
                                                                 )}
-                                                                <span className="px-1.5 py-0.5 rounded-md bg-slate-50 text-slate-600 border border-slate-100 text-[10px] font-black">
+                                                                <span className="px-2 py-0.5 rounded-md bg-slate-50 text-slate-600 border border-slate-100 text-xs font-black">
                                                                     SMS נותרו {Math.max(0, Number(biz.smsQuota || 0) - Number(biz.smsUsedThisMonth || 0))}
                                                                 </span>
                                                             </div>
                                                         </td>
                                                         <td className="py-4 px-4 max-md:block max-md:w-full max-md:px-1">
-                                                            <p className="font-bold text-gray-800">{biz.owner?.name}</p>
-                                                            <p className="text-[11px] text-gray-500">
+                                                            <p className="font-bold text-gray-800 text-sm">{biz.owner?.name}</p>
+                                                            <p className="text-sm text-gray-500">
                                                                 {biz.owner?.phone} | {biz.owner?.email}
                                                             </p>
                                                         </td>
                                                         <td className="py-4 px-4 max-md:block max-md:w-full max-md:px-1">
                                                             <span
-                                                                className={`px-2.5 py-1 rounded-full text-[11px] font-black ${isActive
+                                                                className={`px-3 py-1 rounded-full text-xs font-black ${isActive
                                                                     ? 'bg-emerald-100 text-emerald-800'
                                                                     : isSuspended
                                                                         ? 'bg-red-100 text-red-800'

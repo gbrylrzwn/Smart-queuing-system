@@ -4,6 +4,7 @@
 
 /* הגדרת גופן Assistant מקומי, כיווניות גלובלית והתאמה מלאה למובייל */
 html {
+  font-size: 16px;
   scrollbar-gutter: stable;
 }
 
@@ -11,8 +12,9 @@ html, body, #root {
   direction: rtl;
   text-align: right;
   font-family: 'Assistant', 'Assistant Fallback', Arial, 'Segoe UI', Tahoma, sans-serif;
+  font-size: 1rem;
   font-weight: 400;
-  line-height: 1.5;
+  line-height: 1.55;
   background-color: #f8fafc;
   max-width: 100%;
   overflow-x: clip;

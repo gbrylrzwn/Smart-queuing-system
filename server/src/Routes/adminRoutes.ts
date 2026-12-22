@@ -48,6 +48,8 @@ router.delete('/security/devices/:entryId', authMiddleware, roleMiddleware(['SUP
 router.get('/settings', AdminController.getSystemSettings);
 
 router.put('/settings', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.updateSystemSettings);
+router.put('/settings/maintenance', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.updateMaintenanceMode);
+router.put('/settings/launch-freeze', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.updateLaunchFreezeMode);
 router.get('/billing', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.getBillingHistory);
 router.post('/billing', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.createPlatformPayment);
 router.put('/billing/:id/status', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.updatePaymentStatus);
