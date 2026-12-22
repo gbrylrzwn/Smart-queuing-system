@@ -79,6 +79,19 @@ export function canonicalIsraeliMobile(raw: string): string | null {
   return `0${digits}`;
 }
 
+/** אותו מספר בפורמט מקומי 05XXXXXXXX ובפורמט בינלאומי +9725XXXXXXXX. */
+export function israeliMobileForms(raw: string): { local: string; intl: string } | null {
+  const local = canonicalIsraeliMobile(raw);
+  if (!local) return null;
+  return { local, intl: `+972${local.slice(1)}` };
+}
+
+function phonesMatch(left: string, right: string): boolean {
+  const a = israeliMobileForms(left);
+  const b = israeliMobileForms(right);
+  return Boolean(a && b && a.local === b.local);
+}
+
 export function maskIsraeliMobile(canonical: string): string {
   return `05X-***-XX${canonical.slice(-2)}`;
 }
@@ -130,12 +143,66 @@ async function readAllowlistFromDb(): Promise<Allowlist> {
   return parseAllowlist(settings?.superAdminAllowlist);
 }
 
+async function readTablePhones(): Promise<ApprovedPhone[]> {
+  const rows = await prisma.adminAuthorizedPhone.findMany({ orderBy: { createdAt: 'asc' } });
+  return rows.map((row) => ({
+    id: row.id,
+    phone: row.phoneLocal,
+    label: row.label,
+    createdAt: row.createdAt.toISOString(),
+  }));
+}
+
+async function syncJsonPhonesToTable(phones: ApprovedPhone[]): Promise<void> {
+  const existing = await prisma.adminAuthorizedPhone.count();
+  if (existing > 0) return;
+  for (const phone of phones) {
+    const forms = israeliMobileForms(phone.phone);
+    if (!forms) continue;
+    await prisma.adminAuthorizedPhone.create({
+      data: {
+        id: phone.id || crypto.randomUUID(),
+        phoneLocal: forms.local,
+        phoneIntl: forms.intl,
+        label: phone.label || 'מכשיר מורשה',
+      },
+    }).catch(() => undefined);
+  }
+}
+
+async function saveAuthorizedPhone(rawPhone: string, label: string, id?: string): Promise<void> {
+  const forms = israeliMobileForms(rawPhone);
+  if (!forms) return;
+  await prisma.adminAuthorizedPhone.upsert({
+    where: { phoneLocal: forms.local },
+    update: { phoneIntl: forms.intl, label },
+    create: {
+      id: id || crypto.randomUUID(),
+      phoneLocal: forms.local,
+      phoneIntl: forms.intl,
+      label,
+    },
+  });
+}
+
 async function loadAllowlist(): Promise<Allowlist> {
   const cached = allowlistCache.get('root');
-  if (cached) return cached;
-  const list = await readAllowlistFromDb();
-  allowlistCache.set('root', list, ALLOWLIST_TTL_MS);
-  return list;
+  const base = cached || await readAllowlistFromDb();
+  if (!cached) allowlistCache.set('root', base, ALLOWLIST_TTL_MS);
+  if (base.phones.length) await syncJsonPhonesToTable(base.phones);
+  const tablePhones = await readTablePhones();
+  if (tablePhones.length) return { ...base, phones: tablePhones };
+  return base;
+}
+
+async function matchingAuthorizedPhone(raws: Array<string | null | undefined>): Promise<ApprovedPhone | null> {
+  const list = await loadAllowlist();
+  for (const raw of raws) {
+    if (!raw) continue;
+    const hit = list.phones.find((phone) => phonesMatch(phone.phone, raw));
+    if (hit) return hit;
+  }
+  return null;
 }
 
 async function writeAllowlist(list: Allowlist): Promise<void> {
@@ -220,12 +287,21 @@ export async function evaluateSuperAdminLoginDevice(input: {
   deviceId: string;
   userId: number;
   userAgent: string;
+  accountPhones?: Array<string | null | undefined>;
 }): Promise<{ action: 'allow' } | Deny> {
   const list = await loadAllowlist();
   const mobile = isMobileUserAgent(input.userAgent);
 
   if (knownDevice(list, input.deviceId)) {
     await touchDevice(input.deviceId);
+    return { action: 'allow' };
+  }
+
+  const matchedPhone = await matchingAuthorizedPhone(input.accountPhones || []);
+  if (matchedPhone) {
+    if (input.deviceId) {
+      await bindDevice(input.deviceId, matchedPhone.label || 'מכשיר מורשה', matchedPhone.id);
+    }
     return { action: 'allow' };
   }
 
@@ -289,9 +365,26 @@ export async function evaluateSuperAdminPasskeyDevice(deviceId: string): Promise
 export async function enforceSuperAdminSessionDevice(input: {
   deviceId: string;
   userAgent: string;
+  userId?: number;
 }): Promise<{ ok: true } | { ok: false; body: Record<string, unknown> }> {
   const list = await loadAllowlist();
   if (knownDevice(list, input.deviceId)) return { ok: true };
+
+  if (input.userId) {
+    const account = await prisma.user.findUnique({
+      where: { id: input.userId },
+      select: { phone: true, secondaryPhone: true, role: true },
+    });
+    if (account?.role === 'SUPER_ADMIN') {
+      const matchedPhone = await matchingAuthorizedPhone([account.phone, account.secondaryPhone]);
+      if (matchedPhone) {
+        if (input.deviceId) {
+          await bindDevice(input.deviceId, matchedPhone.label || 'מכשיר מורשה', matchedPhone.id);
+        }
+        return { ok: true };
+      }
+    }
+  }
 
   if (list.devices.length === 0) {
     if (input.deviceId) {
@@ -315,9 +408,9 @@ function resolvePhone(list: Allowlist, phoneId?: string, rawPhone?: string): App
   }
   const typed = String(rawPhone || '').trim();
   if (!typed) return 'missing';
-  const canonical = canonicalIsraeliMobile(typed);
-  if (!canonical) return null;
-  return list.phones.find((phone) => phone.phone === canonical) || null;
+  const forms = israeliMobileForms(typed);
+  if (!forms) return null;
+  return list.phones.find((phone) => phonesMatch(phone.phone, forms.local)) || null;
 }
 
 export async function sendSuperAdminDeviceOtp(input: {
@@ -411,13 +504,17 @@ export async function verifySuperAdminDeviceOtp(input: {
 export async function listSuperAdminAccess(currentDeviceId: string) {
   const list = await loadAllowlist();
   return {
-    phones: list.phones.map((phone) => ({
-      id: phone.id,
-      phone: phone.phone,
-      masked: maskIsraeliMobile(phone.phone),
-      label: phone.label,
-      createdAt: phone.createdAt,
-    })),
+    phones: list.phones.map((phone) => {
+      const forms = israeliMobileForms(phone.phone);
+      return {
+        id: phone.id,
+        phone: forms?.local || phone.phone,
+        phoneIntl: forms?.intl || '',
+        masked: maskIsraeliMobile(forms?.local || phone.phone),
+        label: phone.label,
+        createdAt: phone.createdAt,
+      };
+    }),
     devices: list.devices.map((device) => ({
       id: device.id,
       label: device.label,
@@ -429,6 +526,28 @@ export async function listSuperAdminAccess(currentDeviceId: string) {
   };
 }
 
+async function persistSuperAdminPhone(phone: string, label: string): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  return mutateAllowlist((list): { list: Allowlist; result: { ok: true; id: string } | { ok: false; error: string } } => {
+    if (list.phones.some((item) => phonesMatch(item.phone, phone))) {
+      return { list, result: { ok: false, error: 'מספר הטלפון הזה כבר מורשה.' } };
+    }
+    if (list.phones.length >= MAX_PHONES) {
+      return { list, result: { ok: false, error: 'ניתן לשמור עד 10 מספרי טלפון מורשים.' } };
+    }
+    const id = crypto.randomUUID();
+    return {
+      list: {
+        ...list,
+        phones: [
+          ...list.phones,
+          { id, phone, label, createdAt: new Date().toISOString() },
+        ],
+      },
+      result: { ok: true, id },
+    };
+  });
+}
+
 export async function addSuperAdminPhone(rawPhone: string, rawLabel: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const phone = canonicalIsraeliMobile(rawPhone);
   if (!phone) return { ok: false, error: 'יש להזין מספר נייד ישראלי תקין (05XXXXXXXX או +9725XXXXXXXX).' };
@@ -437,24 +556,13 @@ export async function addSuperAdminPhone(rawPhone: string, rawLabel: string): Pr
     return { ok: false, error: 'יש להזין תווית למכשיר, למשל "סמארטפון אישי".' };
   }
 
-  return mutateAllowlist((list): { list: Allowlist; result: { ok: true } | { ok: false; error: string } } => {
-    if (list.phones.some((item) => item.phone === phone)) {
-      return { list, result: { ok: false, error: 'מספר הטלפון הזה כבר מורשה.' } };
-    }
-    if (list.phones.length >= MAX_PHONES) {
-      return { list, result: { ok: false, error: 'ניתן לשמור עד 10 מספרי טלפון מורשים.' } };
-    }
-    return {
-      list: {
-        ...list,
-        phones: [
-          ...list.phones,
-          { id: crypto.randomUUID(), phone, label, createdAt: new Date().toISOString() },
-        ],
-      },
-      result: { ok: true },
-    };
-  });
+  if (await matchingAuthorizedPhone([phone])) {
+    return { ok: false, error: 'מספר הטלפון הזה כבר מורשה.' };
+  }
+  const saved = await persistSuperAdminPhone(phone, label);
+  if (!saved.ok) return saved;
+  await saveAuthorizedPhone(phone, label, saved.id);
+  return { ok: true };
 }
 
 const SELF_LOCK_ERROR = 'לא ניתן לבטל את המכשיר הפעיל כל עוד אין ברשימה מכשיר או מספר טלפון מורשה נוסף.';
@@ -476,9 +584,10 @@ export async function revokeSuperAdminEntry(
   const entryId = String(id || '').trim();
   if (!entryId) return { ok: false, error: 'מזהה לא תקין.' };
 
-  return mutateAllowlist((list): { list: Allowlist; result: { ok: true } | { ok: false; error: string; status?: number } } => {
+  return mutateAllowlist(async (list): Promise<{ list: Allowlist; result: { ok: true } | { ok: false; error: string; status?: number } }> => {
     if (kind === 'phone') {
-      if (!list.phones.some((phone) => phone.id === entryId)) {
+      const target = list.phones.find((phone) => phone.id === entryId);
+      if (!target) {
         return { list, result: { ok: false, error: 'מספר הטלפון לא נמצא ברשימה.' } };
       }
       const next = {
@@ -488,6 +597,15 @@ export async function revokeSuperAdminEntry(
       if (leavesCurrentDeviceLockedOut(list, next, currentDeviceId)) {
         return { list, result: { ok: false, error: SELF_LOCK_ERROR, status: 409 } };
       }
+      const local = canonicalIsraeliMobile(target.phone);
+      await prisma.adminAuthorizedPhone.deleteMany({
+        where: {
+          OR: [
+            { id: entryId },
+            ...(local ? [{ phoneLocal: local }] : []),
+          ],
+        },
+      });
       return { list: next, result: { ok: true } };
     }
     if (!list.devices.some((device) => device.id === entryId)) {
@@ -506,5 +624,6 @@ export async function revokeSuperAdminEntry(
 
 export async function clearSuperAdminAllowlist(): Promise<void> {
   await writeAllowlist(emptyAllowlist());
+  await prisma.adminAuthorizedPhone.deleteMany();
   for (const key of Array.from(challenges.keys())) challenges.delete(key);
 }

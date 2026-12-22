@@ -56,6 +56,15 @@ export function ensureRuntimeColumns(): Promise<void> {
         `ALTER TABLE "DailySiteMetric" ADD COLUMN IF NOT EXISTS "desktopVisitors" INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE "SupportMessage" ADD COLUMN IF NOT EXISTS "imageUrl" TEXT`,
         `CREATE UNIQUE INDEX IF NOT EXISTS "DailySiteMetric_date_key" ON "DailySiteMetric" ("date")`,
+        `CREATE TABLE IF NOT EXISTS "AdminAuthorizedPhone" (
+          "id" TEXT PRIMARY KEY,
+          "phoneLocal" TEXT NOT NULL,
+          "phoneIntl" TEXT NOT NULL,
+          "label" TEXT NOT NULL,
+          "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS "AdminAuthorizedPhone_phoneLocal_key" ON "AdminAuthorizedPhone" ("phoneLocal")`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS "AdminAuthorizedPhone_phoneIntl_key" ON "AdminAuthorizedPhone" ("phoneIntl")`,
       ];
       for (const statement of statements) {
         await prisma.$executeRawUnsafe(statement);

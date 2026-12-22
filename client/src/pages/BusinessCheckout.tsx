@@ -176,8 +176,8 @@ const BusinessCheckout: React.FC = () => {
 
   const hasOwn = Boolean(String(business?.clearingApiKey || '').trim() && String(business?.clearingPageCode || '').trim());
   const baseRate = Number(billingConfig?.quote?.baseRate ?? (hasOwn ? 99 : 149));
-  const waitingPrice = Number(billingConfig?.quote?.waitingPrice ?? 49);
-  const kioskPrice = Number(billingConfig?.quote?.kioskPrice ?? 39);
+  const waitingPrice = 0;
+  const kioskPrice = 0;
   const sms100Price = Number(billingConfig?.quote?.sms100Price ?? 29);
   const sms500Price = Number(billingConfig?.quote?.sms500Price ?? 99);
   const smsUnitPrice = Number(billingConfig?.quote?.smsUnitPrice ?? 0.29);
@@ -216,8 +216,8 @@ const BusinessCheckout: React.FC = () => {
     ? [{ key: 'smsTopUp', label: `תוספת ${smsQuantity} הודעות SMS`, amount: smsDue, included: false }]
     : [
         { key: 'base', label: baseLabel, amount: baseDue, included: baseDue === 0 && cycleLocked },
-        { key: 'waiting', label: 'תוסף מסך המתנה', amount: waitingDue, included: payWaiting && waitingDue === 0 },
-        { key: 'kiosk', label: 'תוסף עמדת כניסה', amount: kioskDue, included: payKiosk && kioskDue === 0 },
+        { key: 'waiting', label: 'מסך המתנה (כלול בחבילה)', amount: 0, included: true },
+        { key: 'kiosk', label: 'עמדת קיוסק (כלול בחבילה)', amount: 0, included: true },
         ...(smsBundle !== 'NONE' || smsQuantity > 0 ? [{ key: 'sms', label: `חבילת ${smsLabel}`, amount: smsDue, included: false }] : []),
       ].filter((line) => line.included || Number(line.amount) > 0 || line.key === 'base');
 

@@ -15,7 +15,7 @@ const ADMIN_NAV_GROUPS: { id: AdminNavGroupId; label: string; items: AdminNavIte
         label: 'עסקים ומנויים',
         items: [
             { kind: 'tab', tab: 'BUSINESSES', label: 'ניהול עסקים ומנויים', icon: 'businesses' },
-            { kind: 'tab', tab: 'USERS', label: 'ניהול משתמשים ולקוחות', icon: 'users' },
+            { kind: 'tab', tab: 'USERS', label: 'חשבונות משתמשים ולקוחות', icon: 'users' },
         ],
     },
     {

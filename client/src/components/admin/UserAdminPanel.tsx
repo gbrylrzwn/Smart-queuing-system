@@ -113,7 +113,7 @@ const UserAdminPanel: React.FC<{ currentUserId?: number | null }> = ({ currentUs
     <section className="bg-white border border-gray-100 rounded-3xl shadow-xs p-4 sm:p-6 space-y-4">
       <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-3">
         <div>
-          <h2 className="text-sm font-black text-gray-900">ניהול משתמשים ולקוחות</h2>
+          <h2 className="text-sm font-black text-gray-900">חשבונות משתמשים ולקוחות</h2>
           <p className="text-[11px] text-gray-500 mt-1">חיפוש, סינון, חסימה מיידית או הסרה מלאה של חשבון. חסימה מנתקת גם משתמש עם טוקן פעיל.</p>
         </div>
         <div className="text-[11px] font-bold text-gray-400">{loading ? 'טוען...' : `${users.length} מוצגים מתוך ${total}`}</div>

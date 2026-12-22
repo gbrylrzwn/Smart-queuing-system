@@ -69,7 +69,6 @@ const BusinessSubscription: React.FC = () => {
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const [savingClearing, setSavingClearing] = useState(false);
   const [addonSaving, setAddonSaving] = useState<string | null>(null);
-  const [addonPrices, setAddonPrices] = useState({ waitingRoomAddonPrice: 49, kioskAddonPrice: 39 });
   const [clearing, setClearing] = useState({
     clearingApiKey: '',
     clearingPageCode: '',
@@ -91,11 +90,6 @@ const BusinessSubscription: React.FC = () => {
         setPayWaiting(Boolean(loaded?.hasWaitingRoomAddon));
         setPayKiosk(Boolean(loaded?.hasKioskAddon));
         setBillingConfig(billingRes.data || null);
-        const prices = businessRes.data?.addonPrices || {};
-        setAddonPrices({
-          waitingRoomAddonPrice: Number(prices.waitingRoomAddonPrice ?? 49),
-          kioskAddonPrice: Number(prices.kioskAddonPrice ?? 39),
-        });
         const data = clearingRes.data || {};
         setClearing({
           clearingApiKey: data.clearingApiKey || '',
@@ -206,13 +200,13 @@ const BusinessSubscription: React.FC = () => {
   const livePrice = hasOwnDraft ? clearing.ownGatewayMonthlyPrice : clearing.managedGatewayMonthlyPrice;
   const waitingOn = Boolean(business?.hasWaitingRoomAddon);
   const kioskOn = Boolean(business?.hasKioskAddon);
-  const addonSum = (waitingOn ? addonPrices.waitingRoomAddonPrice : 0) + (kioskOn ? addonPrices.kioskAddonPrice : 0);
+  const addonSum = 0;
   const monthlyTotal = livePrice + addonSum;
   const cycleLocked = paidCycleActive(business);
   const pending = parsePending(business?.pendingDowngradeJson);
   const baseRate = Number(billingConfig?.quote?.baseRate ?? livePrice);
-  const waitingPrice = Number(billingConfig?.quote?.waitingPrice ?? addonPrices.waitingRoomAddonPrice);
-  const kioskPrice = Number(billingConfig?.quote?.kioskPrice ?? addonPrices.kioskAddonPrice);
+  const waitingPrice = 0;
+  const kioskPrice = 0;
   const smsUnitPrice = Number(billingConfig?.quote?.smsUnitPrice ?? 0.29);
   const sms100Price = Number(billingConfig?.quote?.sms100Price ?? 29);
   const sms500Price = Number(billingConfig?.quote?.sms500Price ?? 99);
@@ -295,12 +289,6 @@ const BusinessSubscription: React.FC = () => {
           pendingDowngradeJson: Object.prototype.hasOwnProperty.call(saved, 'pendingDowngradeJson') ? saved.pendingDowngradeJson : current.pendingDowngradeJson,
           subscriptionStatus: saved.subscriptionStatus || current.subscriptionStatus,
         } : current));
-      }
-      if (res.data?.addonPrices) {
-        setAddonPrices({
-          waitingRoomAddonPrice: Number(res.data.addonPrices.waitingRoomAddonPrice ?? 49),
-          kioskAddonPrice: Number(res.data.addonPrices.kioskAddonPrice ?? 39),
-        });
       }
     } catch (err: any) {
       setBusiness((current: any) => (current ? { ...current, [key]: previous } : current));
@@ -558,13 +546,13 @@ const BusinessSubscription: React.FC = () => {
             <section className="bg-white rounded-3xl border border-gray-100 shadow-sm p-6 space-y-4">
               <div>
                 <h2 className="text-base font-black text-gray-900">תוספים לעסקים גדולים</h2>
-                <p className="text-xs text-gray-500 mt-1">כל תוסף מופעל בנפרד. עסק שלא הפעיל תוסף לא יראה אותו בשאר המסכים.</p>
+                <p className="text-xs text-gray-500 mt-1">מסך ההמתנה ועמדת הקיוסק כלולים בחבילה בלי תוספת תשלום. אפשר להפעיל או לכבות כל אחד מהם כאן.</p>
               </div>
               <div className="space-y-3">
                 <div className="rounded-2xl border border-gray-100 p-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <p className="text-sm font-black text-gray-900">מסך המתנה קולי</p>
-                    <p className="text-[11px] text-gray-500 mt-1">₪{addonPrices.waitingRoomAddonPrice} לחודש • קריאה למסך ולטלפון של הלקוח</p>
+                    <p className="text-[11px] text-gray-500 mt-1">כלול בחבילה • קריאה למסך ולטלפון של הלקוח</p>
                   </div>
                   <button
                     type="button"
@@ -578,7 +566,7 @@ const BusinessSubscription: React.FC = () => {
                 <div className="rounded-2xl border border-gray-100 p-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <p className="text-sm font-black text-gray-900">עמדת כניסה</p>
-                    <p className="text-[11px] text-gray-500 mt-1">₪{addonPrices.kioskAddonPrice} לחודש • מספר תור מיידי לאורחים</p>
+                    <p className="text-[11px] text-gray-500 mt-1">כלול בחבילה • מספר תור מיידי לאורחים</p>
                   </div>
                   <button
                     type="button"
@@ -635,24 +623,14 @@ const BusinessSubscription: React.FC = () => {
                       <span className="font-black text-gray-900">{baseLabel}</span>
                       <span dir="ltr" className="inline-block font-black text-gray-900">{baseDue === 0 && cycleLocked ? 'כלול' : formatIls(baseDue)}</span>
                     </div>
-                    <label className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
-                      <span className="font-bold text-gray-800">
-                        <input type="checkbox" className="ms-2" checked={payWaiting} onChange={(e) => setPayWaiting(e.target.checked)} />
-                        תוסף מסך המתנה
-                        {cycleLocked && business?.paidWaitingRoomAddon && payWaiting ? ' • כלול במחזור' : ''}
-                        {cycleLocked && business?.paidWaitingRoomAddon && !payWaiting ? ' • יוסר בסוף המחזור' : ''}
-                      </span>
-                      <span dir="ltr" className="inline-block font-black">{formatIls(waitingDue)}</span>
-                    </label>
-                    <label className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
-                      <span className="font-bold text-gray-800">
-                        <input type="checkbox" className="ms-2" checked={payKiosk} onChange={(e) => setPayKiosk(e.target.checked)} />
-                        תוסף עמדת כניסה
-                        {cycleLocked && business?.paidKioskAddon && payKiosk ? ' • כלול במחזור' : ''}
-                        {cycleLocked && business?.paidKioskAddon && !payKiosk ? ' • יוסר בסוף המחזור' : ''}
-                      </span>
-                      <span dir="ltr" className="inline-block font-black">{formatIls(kioskDue)}</span>
-                    </label>
+                    <div className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
+                      <span className="font-bold text-gray-800">מסך המתנה</span>
+                      <span className="font-black text-emerald-700">כלול בחבילה</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
+                      <span className="font-bold text-gray-800">עמדת קיוסק</span>
+                      <span className="font-black text-emerald-700">כלול בחבילה</span>
+                    </div>
                   </div>
                   <div>
                     <p className="text-[11px] font-black text-gray-700 mb-2">חבילת SMS אופציונלית</p>

@@ -280,8 +280,12 @@ export class AdminController {
         'ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני',
         'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'
       ];
+      const requestedMonths = Number(queryText(req.query.months) || '1');
+      const monthCount = Number.isFinite(requestedMonths)
+        ? Math.min(36, Math.max(1, Math.floor(requestedMonths)))
+        : 1;
       const monthSlots: { key: string; label: string; periodLabel: string; end: Date }[] = [];
-      for (let i = 5; i >= 0; i--) {
+      for (let i = monthCount - 1; i >= 0; i--) {
         const cursor = new Date(Date.UTC(nowYear, nowMonth - 1 - i, 15, 12, 0, 0));
         const key = jerusalemMonthKey(cursor);
         const [yearText, monthText] = key.split('-');
@@ -298,7 +302,7 @@ export class AdminController {
           end: new Date(year, monthIndex + 1, 0, 23, 59, 59),
         });
       }
-      const historyStart = new Date(now.getFullYear(), now.getMonth() - 5, 1);
+      const historyStart = new Date(now.getFullYear(), now.getMonth() - (monthCount - 1), 1);
       historyStart.setDate(historyStart.getDate() - 2);
       const monthKeys = monthSlots.map((slot) => slot.key);
       const [paidPayments, reminders] = await Promise.all([
@@ -634,6 +638,7 @@ export class AdminController {
               name: true,
               subscriptionStatus: true,
               monthlyFee: true,
+              clearingSandbox: true,
               owner: { select: { name: true, phone: true, email: true } },
             },
           },
@@ -641,20 +646,35 @@ export class AdminController {
         orderBy: { createdAt: 'desc' },
       });
 
+      const dummyPayment = (payment: { notes?: string | null; referenceNumber?: string | null }) => (
+        /דמה|בדיק|טסט|sandbox|test|demo|dummy/i.test(`${payment.notes || ''} ${payment.referenceNumber || ''}`)
+      );
+      const settledMethod = new Set(['BANK_TRANSFER', 'CHECK', 'BIT_PAYBOX']);
+      const clearedToBank = (payment: (typeof payments)[number]) => {
+        const status = String(payment.status || '').toUpperCase();
+        if (status !== 'PAID' && status !== 'CLEARED') return false;
+        if (payment.business?.clearingSandbox) return false;
+        if (dummyPayment(payment)) return false;
+        if (payment.gatewayVerified || status === 'CLEARED') return true;
+        return status === 'PAID' && settledMethod.has(String(payment.paymentMethod || '').toUpperCase()) && Boolean(payment.receiptNumber);
+      };
+      const realPayments = payments.filter((payment) => !payment.business?.clearingSandbox && !dummyPayment(payment));
+      const clearedPayments = realPayments.filter(clearedToBank);
+
       const totalCollected = Number(
-        payments.filter((p) => p.status === 'PAID').reduce((sum, p) => sum + p.amount, 0).toFixed(2)
+        clearedPayments.reduce((sum, p) => sum + p.amount, 0).toFixed(2)
       );
       const awaitingApproval = (status: string) => status === 'PENDING' || status === 'PENDING_APPROVAL' || status === 'PENDING_GATEWAY';
       const totalPending = Number(
-        payments.filter((p) => awaitingApproval(p.status)).reduce((sum, p) => sum + p.amount, 0).toFixed(2)
+        realPayments.filter((p) => awaitingApproval(p.status)).reduce((sum, p) => sum + p.amount, 0).toFixed(2)
       );
       const totalFailed = Number(
-        payments.filter((p) => p.status === 'FAILED').reduce((sum, p) => sum + p.amount, 0).toFixed(2)
+        realPayments.filter((p) => p.status === 'FAILED').reduce((sum, p) => sum + p.amount, 0).toFixed(2)
       );
 
       res.status(200).json({
         summary: { totalCollected, totalPending, totalFailed },
-        payments: payments.map((payment) => {
+        payments: clearedPayments.map((payment) => {
           const unpacked = unpackPaymentNotes(payment.notes);
           return {
             ...payment,
@@ -1684,7 +1704,10 @@ export class AdminController {
   public static async getTrafficStats(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       if (!AdminController.verifySuperAdmin(req, res)) return;
-      const stats = await loadTrafficStats();
+      const stats = await loadTrafficStats({
+        from: queryText(req.query.from),
+        to: queryText(req.query.to),
+      });
       res.status(200).json(stats);
     } catch (error) {
       next(error);

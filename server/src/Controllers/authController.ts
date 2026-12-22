@@ -431,6 +431,7 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
         deviceId: readDeviceId(req),
         userId: user.id,
         userAgent: String(req.headers['user-agent'] || ''),
+        accountPhones: [user.phone, user.secondaryPhone, email ? '' : identifier],
       });
       if (decision.action !== 'allow') {
         res.status(decision.status).json(decision.body);

@@ -6,7 +6,6 @@ import Navbar from '../components/layout/Navbar';
 import { showConfirm, showToast } from '../components/common/GlobalAlertModal';
 import { SupportImageButton, SupportImagePreview, SupportMessageImage } from '../components/support/SupportImageAttachment';
 import InfrastructureQuickLinks from '../components/admin/InfrastructureQuickLinks';
-import OperatingExpensesPanel from '../components/admin/OperatingExpensesPanel';
 import UserAdminPanel from '../components/admin/UserAdminPanel';
 import TrafficPanel from '../components/admin/TrafficPanel';
 import HebrewDatePicker from '../components/common/HebrewDatePicker';
@@ -19,19 +18,6 @@ const toInternationalPhone = (raw?: string | null) => {
     if (digits.startsWith('0')) return `972${digits.slice(1)}`;
     return digits;
 };
-
-const formatSmsPhone = (raw?: string | null) => {
-    const digits = String(raw || '').replace(/[\s-]/g, '').replace(/\D/g, '');
-    if (!digits) return '';
-    if (digits.startsWith('00')) return `+${digits.slice(2)}`;
-    if (digits.startsWith('972')) return `+${digits}`;
-    if (digits.startsWith('0')) return `+972${digits.slice(1)}`;
-    return `+${digits}`;
-};
-
-const smsBodySeparator = () => (
-    /iPhone|iPad|iPod|Macintosh/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent) ? '&' : '?'
-);
 
 type SupportListFilter = 'ALL' | 'OPEN' | 'IN_PROGRESS' | 'AWAITING_BUSINESS' | 'RESOLVED' | 'ARCHIVED';
 
@@ -75,7 +61,6 @@ const formatIls = (value: number, digits = 0) => {
 };
 
 type AdminTab = 'BUSINESSES' | 'FINANCIAL' | 'TRAFFIC' | 'SUPPORT' | 'HISTORY' | 'USERS' | 'LINKS';
-const SECONDARY_ACTION = 'inline-flex items-center justify-center gap-1.5 min-h-9 px-3.5 py-2 rounded-xl text-xs font-black bg-white text-slate-700 border border-slate-200 hover:bg-slate-100 transition-all duration-200 cursor-pointer';
 
 const AdminGlyph: React.FC<{ name: 'mail' | 'message' | 'chat' | 'send' | 'sparkles'; className?: string }> = ({ name, className = 'w-4 h-4' }) => {
     const common = {
@@ -136,7 +121,7 @@ const ADMIN_TAB_COPY: Record<AdminTab, { title: string; subtitle: string }> = {
     },
     SUPPORT: {
         title: 'מרכז פניות ותמיכה',
-        subtitle: 'תיבת שיחות לפי עסק, מענה באפליקציה וקישור ישיר לוואטסאפ, מסרון ואימייל.',
+        subtitle: 'תיבת שיחות פנימית לפי עסק, ומענה ישיר בתוך האפליקציה.',
     },
     FINANCIAL: {
         title: 'דו״ח הכנסות ורווחיות פלטפורמה',
@@ -144,14 +129,14 @@ const ADMIN_TAB_COPY: Record<AdminTab, { title: string; subtitle: string }> = {
     },
     TRAFFIC: {
         title: 'תנועת מבקרים באתר',
-        subtitle: 'מבקרים ייחודיים וצפיות, כולל גולשים שלא נרשמו, ואחוז המרה להרשמה.',
+        subtitle: 'מבקרים ייחודיים ופילוח מכשירים, כולל גולשים שלא נרשמו, ואחוז המרה להרשמה.',
     },
     HISTORY: {
         title: 'היסטוריית פעילות מערכת',
         subtitle: 'הרשמות, תשלומי מנוי, אישורים, עדכוני ניסיון והעברות בעלות, עם חיפוש ומחיקה של רשומות ישנות.',
     },
     USERS: {
-        title: 'ניהול משתמשים ולקוחות',
+        title: 'חשבונות משתמשים ולקוחות',
         subtitle: 'חיפוש משתמשים, חסימה מיידית והסרה מלאה של חשבון.',
     },
     LINKS: {
@@ -168,16 +153,6 @@ const adminTabFromQuery = (tabQuery: string): AdminTab => {
     if (tabQuery === 'users') return 'USERS';
     if (tabQuery === 'links' || tabQuery === 'infrastructure') return 'LINKS';
     return 'BUSINESSES';
-};
-
-const adminTabToQuery = (tab: AdminTab): string => {
-    if (tab === 'FINANCIAL') return 'financial';
-    if (tab === 'TRAFFIC') return 'traffic';
-    if (tab === 'SUPPORT') return 'support';
-    if (tab === 'HISTORY') return 'history';
-    if (tab === 'USERS') return 'users';
-    if (tab === 'LINKS') return 'links';
-    return 'businesses';
 };
 
 const legacyBusinessId = (message?: string | null) => {
@@ -223,18 +198,33 @@ const jerusalemDateKey = (value?: string | null) => {
     }).format(date);
 };
 
+const calendarDaysUntil = (value?: string | null) => {
+    const key = jerusalemDateKey(value);
+    const today = jerusalemDateKey(new Date().toISOString());
+    if (!key || !today) return null;
+    const [endYear, endMonth, endDay] = key.split('-').map(Number);
+    const [todayYear, todayMonth, todayDay] = today.split('-').map(Number);
+    return Math.round((Date.UTC(endYear, endMonth - 1, endDay) - Date.UTC(todayYear, todayMonth - 1, todayDay)) / 86400000);
+};
+
+const periodEndRaw = (biz: any): string | null => {
+    if (!biz) return null;
+    if (biz.subscriptionStatus === 'ACTIVE' && biz.subscriptionPaidUntil) return biz.subscriptionPaidUntil;
+    return biz.trialEndsAt || biz.subscriptionPaidUntil || null;
+};
+
 const trialEndParts = (value?: string | null) => {
     if (!value) return null;
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return null;
     const key = jerusalemDateKey(value);
-    const days = Math.ceil((date.getTime() - Date.now()) / 86400000);
+    const days = calendarDaysUntil(value) ?? 0;
     return {
         key,
         gregorian: date.toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'long', year: 'numeric' }),
         hebrew: key ? formatHebrewFullDate(key) : '',
         days,
-        remainingLabel: days <= 0 ? 'התקופה הסתיימה' : days === 1 ? 'נותר יום אחד' : `נותרו ${days} ימים`,
+        remainingLabel: days < 0 ? 'התקופה הסתיימה' : days === 0 ? 'היום יום אחרון' : days === 1 ? 'נותר יום אחד' : `נותרו ${days} ימים`,
     };
 };
 
@@ -243,16 +233,13 @@ const AdminDashboard: React.FC = () => {
     const navigate = useNavigate();
 
 
-    const [searchParams, setSearchParams] = useSearchParams();
+    const [searchParams] = useSearchParams();
     const tabQuery = (searchParams.get('tab') || '').toLowerCase();
     const activeTab = adminTabFromQuery(tabQuery);
-    const setActiveTab = (tab: AdminTab) => {
-        const next = adminTabToQuery(tab);
-        setSearchParams(next === 'businesses' ? {} : { tab: next }, { replace: true });
-    };
     const [stats, setStats] = useState<any>(null);
     const [businesses, setBusinesses] = useState<any[]>([]);
     const [financialData, setFinancialData] = useState<any>(null);
+    const [historyMonths, setHistoryMonths] = useState('1');
     const [feeEdits, setFeeEdits] = useState<{ [businessId: number]: string }>({});
     const [quotaEdits, setQuotaEdits] = useState<{ [businessId: number]: string }>({});
     const [maintenanceMode, setMaintenanceMode] = useState<boolean>(false);
@@ -303,7 +290,7 @@ const AdminDashboard: React.FC = () => {
             setLoading(true);
             const [overviewRes, financeRes] = await Promise.all([
                 axiosClient.get('/admin/overview'),
-                axiosClient.get('/admin/financial-report'),
+                axiosClient.get('/admin/financial-report', { params: { months: Math.min(36, Math.max(1, Math.floor(Number(historyMonths) || 1))) } }),
             ]);
 
             const bizList = overviewRes.data.businesses || [];
@@ -856,10 +843,9 @@ const AdminDashboard: React.FC = () => {
     const monthProfitMargin = financialData?.summary?.profitMarginPercent != null
         ? Number(financialData.summary.profitMarginPercent)
         : (monthRevenue > 0 ? (monthNetAfterExpenses / monthRevenue) * 100 : 0);
-    const currentExpenseMonth = (financialData?.monthlyHistory || []).find((row: any) => row.isOpen)?.monthKey
-        || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7);
-    const refreshFinancialReport = async () => {
-        const financeRes = await axiosClient.get('/admin/financial-report');
+    const loadFinancialReport = async (monthsRaw?: string) => {
+        const months = Math.min(36, Math.max(1, Math.floor(Number(monthsRaw ?? historyMonths) || 1)));
+        const financeRes = await axiosClient.get('/admin/financial-report', { params: { months } });
         setFinancialData(financeRes.data);
     };
 
@@ -868,7 +854,7 @@ const AdminDashboard: React.FC = () => {
             <Navbar />
             <div className="py-6 sm:py-8">
                 <div className="max-w-7xl w-full mx-auto min-w-0 px-4 sm:px-6 space-y-5 sm:space-y-6">
-                    {smsProviderAlert && (
+                    {smsProviderAlert && (activeTab === 'BUSINESSES' || activeTab === 'LINKS') && (
                         <div className="rounded-3xl border border-red-200 bg-red-50 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3 min-w-0">
                             <p className="text-sm font-black text-red-800 leading-relaxed flex-1 min-w-0 break-words">התראת מערכת: נגמרה מכסת המסרונים שרכשת אצל ספק ה-SMS החיצוני — יש לטעון יתרה בחשבון הספק להמשך שליחת הודעות</p>
                             <button type="button" disabled={resettingSmsAlert} onClick={resetSmsProviderAlert} className="px-4 py-2 bg-red-700 hover:bg-red-800 disabled:bg-red-300 text-white text-[11px] font-black rounded-xl cursor-pointer shrink-0">
@@ -884,30 +870,6 @@ const AdminDashboard: React.FC = () => {
                                 <p className="text-xs text-gray-500 mt-1 break-words">
                                     {ADMIN_TAB_COPY[activeTab].subtitle}
                                 </p>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2 shrink-0 self-start">
-                                <button
-                                    type="button"
-                                    onClick={() => setActiveTab('LINKS')}
-                                    className={SECONDARY_ACTION}
-                                >
-                                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                                        <path strokeLinecap="round" strokeLinejoin="round" d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
-                                        <path strokeLinecap="round" strokeLinejoin="round" d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
-                                    </svg>
-                                    פורטל תשתיות וספקים
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={fetchAllAdminData}
-                                    className={SECONDARY_ACTION}
-                                >
-                                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                                        <path strokeLinecap="round" strokeLinejoin="round" d="M21 12a9 9 0 1 1-2.64-6.36" />
-                                        <path strokeLinecap="round" strokeLinejoin="round" d="M21 3v6h-6" />
-                                    </svg>
-                                    רענון נתונים
-                                </button>
                             </div>
                     </div>
                     {activeTab === 'LINKS' && <InfrastructureQuickLinks />}
@@ -926,7 +888,7 @@ const AdminDashboard: React.FC = () => {
                             type="button"
                             disabled={savingSettings}
                             onClick={handleToggleMaintenance}
-                            className={`px-5 py-2.5 text-xs font-black rounded-xl transition-all cursor-pointer text-white ${maintenanceMode ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-red-600 hover:bg-red-700'
+                            className={`w-auto self-center shrink-0 px-5 py-2.5 text-xs font-black rounded-xl transition-all cursor-pointer text-white ${maintenanceMode ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-red-600 hover:bg-red-700'
                                 }`}
                         >
                             {savingSettings ? 'מעדכן...' : maintenanceMode ? 'החזר מערכת לפעילות' : 'הפעל מצב תחזוקה'}
@@ -945,7 +907,7 @@ const AdminDashboard: React.FC = () => {
                             type="button"
                             disabled={savingSettings}
                             onClick={handleToggleLaunchFreeze}
-                            className={`px-5 py-2.5 text-xs font-black rounded-xl transition-all cursor-pointer text-white shrink-0 ${launchFreezeMode ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-amber-600 hover:bg-amber-700'
+                            className={`w-auto self-center shrink-0 px-5 py-2.5 text-xs font-black rounded-xl transition-all cursor-pointer text-white ${launchFreezeMode ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-amber-600 hover:bg-amber-700'
                                 }`}
                         >
                             {savingSettings ? 'מעדכן...' : launchFreezeMode ? 'פתח לקהל הלקוחות' : 'הפעל הקפאת השקה'}
@@ -983,10 +945,7 @@ const AdminDashboard: React.FC = () => {
                             });
                         const selectedLegacy = supportMessages.find((item) => item.id === selectedLegacyId) || null;
                         const selectedBusiness = activeConversation?.business || null;
-                        const ownerPhone = toInternationalPhone(selectedBusiness?.owner?.phone);
-                        const smsPhone = formatSmsPhone(selectedBusiness?.owner?.phone);
                         const ownerEmail = selectedBusiness?.owner?.email || '';
-                        const outbound = replyDraft.trim() || `שלום ${selectedBusiness?.owner?.name || ''}, בנוגע לפנייה של "${selectedBusiness?.name || ''}".`;
                         const pendingQuota = pendingSmsAmount(activeConversation?.messages);
                         const filters: { id: SupportListFilter; label: string }[] = [
                             { id: 'ALL', label: 'הכל' },
@@ -994,7 +953,7 @@ const AdminDashboard: React.FC = () => {
                         ];
                         return (
                             <div className="space-y-4 min-w-0">
-                                <div className="flex h-[72vh] min-h-[520px] bg-slate-100 rounded-3xl overflow-hidden border border-gray-200" dir="rtl">
+                                <div className="flex h-[calc(100dvh-8.5rem)] min-h-[640px] bg-slate-100 rounded-3xl overflow-hidden border border-gray-200" dir="rtl">
                                     <aside className={`${selectedBusinessId || selectedLegacyId ? 'hidden lg:flex' : 'flex'} w-full lg:w-80 shrink-0 flex-col bg-white border-l border-gray-200 min-h-0`}>
                                         <div className="p-3 border-b border-gray-100 space-y-2 sticky top-0 bg-white z-10">
                                             <div className="flex items-center justify-between gap-2">
@@ -1144,69 +1103,7 @@ const AdminDashboard: React.FC = () => {
                                                     </div>
                                                 ) : null}
 
-                                                <div className="flex flex-col gap-2 px-4 py-3 bg-slate-50 border-b border-gray-200">
-                                                    <p className="text-[10px] font-black text-slate-500">ערוצי תקשורת</p>
-                                                    <div className="flex flex-wrap gap-2">
-                                                        {ownerPhone ? (
-                                                            <a
-                                                                href={`https://wa.me/${ownerPhone}?text=${encodeURIComponent(outbound)}`}
-                                                                target="_blank"
-                                                                rel="noopener noreferrer"
-                                                                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-sm"
-                                                            >
-                                                                <AdminGlyph name="chat" className="w-4 h-4" />
-                                                                וואטסאפ
-                                                            </a>
-                                                        ) : (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => showToast('לבעל העסק אין מספר טלפון.')}
-                                                                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-200 text-slate-500 text-xs font-black cursor-pointer"
-                                                            >
-                                                                <AdminGlyph name="chat" className="w-4 h-4" />
-                                                                וואטסאפ
-                                                            </button>
-                                                        )}
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => {
-                                                                if (!smsPhone) {
-                                                                    showToast('לבעל העסק אין מספר טלפון.');
-                                                                    return;
-                                                                }
-                                                                const draft = replyDraft.trim();
-                                                                const bodyParam = draft ? `${smsBodySeparator()}body=${encodeURIComponent(draft)}` : '';
-                                                                const backup = draft ? `${smsPhone}\n${draft}` : smsPhone;
-                                                                navigator.clipboard?.writeText(backup).catch(() => undefined);
-                                                                window.location.href = `sms:${smsPhone}${bodyParam}`;
-                                                            }}
-                                                            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black shadow-sm cursor-pointer ${smsPhone ? 'bg-white text-slate-900 border border-slate-300 hover:bg-slate-100' : 'bg-slate-200 text-slate-500 border border-transparent'}`}
-                                                        >
-                                                            <AdminGlyph name="message" className="w-4 h-4" />
-                                                            מסרון (SMS)
-                                                        </button>
-                                                        {ownerEmail ? (
-                                                            <a
-                                                                href={`mailto:${ownerEmail}?subject=${encodeURIComponent(`תשובה לפנייה - ${selectedBusiness?.name || ''}`)}&body=${encodeURIComponent(outbound)}`}
-                                                                className="inline-flex items-center gap-2 min-h-9 px-4 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-black transition-all duration-200"
-                                                            >
-                                                                <AdminGlyph name="mail" className="w-4 h-4" />
-                                                                אימייל
-                                                            </a>
-                                                        ) : (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => showToast('לבעל העסק אין כתובת אימייל.')}
-                                                                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-200 text-slate-500 text-xs font-black cursor-pointer"
-                                                            >
-                                                                <AdminGlyph name="mail" className="w-4 h-4" />
-                                                                אימייל
-                                                            </button>
-                                                        )}
-                                                    </div>
-                                                </div>
-
-                                                <div className="flex-1 overflow-y-auto min-h-0 px-3 py-4 space-y-2 bg-slate-50">
+                                                <div className="flex-1 overflow-y-auto min-h-0 px-4 py-5 space-y-3 bg-slate-50">
                                                     {(activeConversation.messages || []).map((item: any, index: number) => {
                                                         const day = new Date(item.createdAt).toLocaleDateString('he-IL');
                                                         const previous = activeConversation.messages[index - 1];
@@ -1588,11 +1485,12 @@ const AdminDashboard: React.FC = () => {
                                 </div>
                             </div>
                             {selectedSubBiz && (() => {
-                                const endRaw = selectedSubBiz.trialEndsAt || selectedSubBiz.subscriptionEndsAt || selectedSubBiz.nextBillingDate || null;
+                                const endRaw = periodEndRaw(selectedSubBiz);
                                 const endDate = endRaw ? new Date(endRaw) : null;
-                                const diffMs = endDate && !isNaN(endDate.getTime()) ? endDate.getTime() - Date.now() : null;
-                                const remDays = diffMs !== null ? Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24))) : null;
-                                const remHours = diffMs !== null && diffMs > 0 ? Math.floor((diffMs % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60)) : 0;
+                                const remDays = calendarDaysUntil(endRaw);
+                                const endLabel = endDate && !isNaN(endDate.getTime())
+                                    ? endDate.toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem' })
+                                    : '';
 
                                 return (
                                     <div
@@ -1601,7 +1499,7 @@ const AdminDashboard: React.FC = () => {
                                         onClick={() => setSelectedSubBiz(null)}
                                     >
                                         <div
-                                            className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-100 space-y-5 text-right max-h-[90vh] overflow-y-auto"
+                                            className="bg-white rounded-3xl max-w-2xl w-full p-6 sm:p-7 shadow-2xl border border-slate-100 space-y-5 text-right max-h-[90vh] overflow-y-auto"
                                             onClick={(e) => e.stopPropagation()}
                                         >
                                             <div className="flex items-start justify-between border-b border-slate-100 pb-4">
@@ -1640,24 +1538,43 @@ const AdminDashboard: React.FC = () => {
                                                 </div>
                                             ) : null}
 
-                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                                <input value={detailDraft.name} onChange={(e) => setDetailDraft((prev) => ({ ...prev, name: e.target.value }))} className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold" placeholder="שם העסק" />
-                                                <select value={detailDraft.category} onChange={(e) => setDetailDraft((prev) => ({ ...prev, category: e.target.value }))} className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold bg-white">
+                                            <section className="space-y-3">
+                                                <div>
+                                                    <h4 className="text-sm font-black text-slate-900">פרטי התקשרות</h4>
+                                                    <p className="text-[11px] text-slate-500 mt-0.5">שם, קטגוריה, כתובת וטלפון שמוצגים ללקוחות.</p>
+                                                </div>
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                                <label className="block text-[11px] font-black text-slate-600">שם העסק
+                                                    <input value={detailDraft.name} onChange={(e) => setDetailDraft((prev) => ({ ...prev, name: e.target.value }))} className="mt-1 w-full px-3 py-2.5 border border-slate-200 rounded-xl text-xs font-bold" placeholder="שם העסק" />
+                                                </label>
+                                                <label className="block text-[11px] font-black text-slate-600">קטגוריה
+                                                <select value={detailDraft.category} onChange={(e) => setDetailDraft((prev) => ({ ...prev, category: e.target.value }))} className="mt-1 w-full px-3 py-2.5 border border-slate-200 rounded-xl text-xs font-bold bg-white">
                                                     <option value="HAIR_SALON">מספרה / עיצוב שיער</option>
                                                     <option value="CLINIC">קליניקה</option>
                                                     <option value="BEAUTY_SALON">מכון יופי וקוסמטיקה</option>
                                                     <option value="SPA">ספא</option>
                                                     <option value="FITNESS_STUDIO">סטודיו לכושר / אימונים</option>
                                                 </select>
-                                                <input value={detailDraft.address} onChange={(e) => setDetailDraft((prev) => ({ ...prev, address: e.target.value }))} className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold" placeholder="כתובת" />
-                                                <input value={detailDraft.contactPhone} onChange={(e) => setDetailDraft((prev) => ({ ...prev, contactPhone: e.target.value }))} className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold" placeholder="טלפון העסק" dir="ltr" />
+                                                </label>
+                                                <label className="block text-[11px] font-black text-slate-600">כתובת
+                                                    <input value={detailDraft.address} onChange={(e) => setDetailDraft((prev) => ({ ...prev, address: e.target.value }))} className="mt-1 w-full px-3 py-2.5 border border-slate-200 rounded-xl text-xs font-bold" placeholder="כתובת" />
+                                                </label>
+                                                <label className="block text-[11px] font-black text-slate-600">טלפון העסק
+                                                    <input value={detailDraft.contactPhone} onChange={(e) => setDetailDraft((prev) => ({ ...prev, contactPhone: e.target.value }))} className="mt-1 w-full px-3 py-2.5 border border-slate-200 rounded-xl text-xs font-bold" placeholder="טלפון העסק" dir="ltr" />
+                                                </label>
                                             </div>
-                                            <button type="button" disabled={updatingId === selectedSubBiz.id} onClick={saveBusinessDetails} className="w-full min-h-9 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 text-white text-xs font-black rounded-xl transition-all duration-200 cursor-pointer">
-                                                {updatingId === selectedSubBiz.id ? 'שומר...' : 'שמירת פרטי העסק'}
+                                            <button type="button" disabled={updatingId === selectedSubBiz.id} onClick={saveBusinessDetails} className="w-full min-h-10 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 text-white text-xs font-black rounded-xl transition-all duration-200 cursor-pointer">
+                                                {updatingId === selectedSubBiz.id ? 'שומר...' : 'שמירת פרטי ההתקשרות'}
                                             </button>
+                                            </section>
 
+                                            <section className="space-y-3 border-t border-slate-100 pt-4">
+                                                <div>
+                                                    <h4 className="text-sm font-black text-slate-900">מכסות SMS</h4>
+                                                    <p className="text-[11px] text-slate-500 mt-0.5">עדכון המכסה החודשית, או איפוס המונה שנוצל החודש.</p>
+                                                </div>
                                             <div className="flex flex-wrap items-center gap-2 text-xs">
-                                                <span className="font-black text-slate-700">מכסת הודעות: {selectedSubBiz.smsUsedThisMonth ?? 0} /</span>
+                                                <span className="font-black text-slate-700">נוצלו {selectedSubBiz.smsUsedThisMonth ?? 0} מתוך</span>
                                                 <input
                                                     type="number"
                                                     min={0}
@@ -1675,9 +1592,15 @@ const AdminDashboard: React.FC = () => {
                                                     }
                                                     handleUpdateSubscription(selectedSubBiz.id, { smsQuota: nextQuota });
                                                 }} className="min-h-8 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 text-white rounded-xl font-black text-[11px] transition-all duration-200 cursor-pointer">עדכון מכסה</button>
-                                                <button type="button" disabled={updatingId === selectedSubBiz.id} onClick={() => handleUpdateSubscription(selectedSubBiz.id, { resetSmsCounter: true })} className="min-h-8 px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-xl font-black text-[11px] transition-all duration-200 cursor-pointer">איפוס מונה</button>
+                                                <button type="button" disabled={updatingId === selectedSubBiz.id} onClick={() => handleUpdateSubscription(selectedSubBiz.id, { resetSmsCounter: true })} className="min-h-8 px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-xl font-black text-[11px] transition-all duration-200 cursor-pointer">איפוס מונה החודש</button>
                                             </div>
+                                            </section>
 
+                                            <section className="space-y-3 border-t border-slate-100 pt-4">
+                                                <div>
+                                                    <h4 className="text-sm font-black text-slate-900">ניהול מנוי ותוקף</h4>
+                                                    <p className="text-[11px] text-slate-500 mt-0.5">הזמן שנותר נספר מהיום ועד תאריך הסיום שמוצג כאן.</p>
+                                                </div>
                                             <div className="space-y-2">
                                                 <p className="text-[11px] font-black text-slate-500">כרטיסיות העסק</p>
                                                 {bizPackages.length === 0 ? (
@@ -1715,12 +1638,17 @@ const AdminDashboard: React.FC = () => {
                                                 <div className="bg-indigo-50/70 p-3.5 rounded-2xl border border-indigo-100">
                                                     <p className="text-[11px] font-bold text-indigo-600">זמן שנותר לתקופה</p>
                                                     <p className="font-black text-indigo-950 mt-1">
-                                                        {diffMs === null
+                                                        {remDays === null
                                                             ? 'לא הוגדר תאריך יעד'
-                                                            : diffMs <= 0
+                                                            : remDays < 0
                                                                 ? '⚠️ התקופה הסתיימה'
-                                                                : `${remDays} ימים ו-${remHours} שעות`}
+                                                                : remDays === 0
+                                                                    ? 'היום יום אחרון'
+                                                                    : remDays === 1
+                                                                        ? 'נותר יום אחד'
+                                                                        : `נותרו ${remDays} ימים`}
                                                     </p>
+                                                    {endLabel ? <p className="mt-1 text-[11px] font-bold text-indigo-700">עד {endLabel}</p> : null}
                                                 </div>
                                                 <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100">
                                                     <p className="text-[11px] font-bold text-slate-400">תאריך הצטרפות</p>
@@ -1733,9 +1661,7 @@ const AdminDashboard: React.FC = () => {
                                                 <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100">
                                                     <p className="text-[11px] font-bold text-slate-400">תאריך סיום תקופה</p>
                                                     <p className="font-black text-slate-800 mt-1">
-                                                        {endDate && !isNaN(endDate.getTime())
-                                                            ? endDate.toLocaleDateString('he-IL')
-                                                            : 'ללא הגבלה'}
+                                                        {endLabel || 'ללא הגבלה'}
                                                     </p>
                                                 </div>
                                                 <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100">
@@ -1750,8 +1676,10 @@ const AdminDashboard: React.FC = () => {
                                                 </div>
                                             </div>
 
-                                            <div className="pt-2 border-t border-slate-100 space-y-2">
-                                                <p className="text-[11px] font-black text-slate-500">פעולות ניהול מהירות למנוי:</p>
+                                            </section>
+                                            <section className="pt-2 border-t border-slate-100 space-y-2">
+                                                <h4 className="text-sm font-black text-slate-900">מדיניות ופעולות</h4>
+                                                <p className="text-[11px] text-slate-500">הארכת ניסיון מוסיפה ימים מתאריך הסיום המוצג, או מהיום אם התקופה כבר הסתיימה. הפעלת מנוי קבוע מעבירה את העסק לסטטוס פעיל.</p>
                                                 <div className="flex flex-wrap gap-2">
                                                     {[7, 14, 30].map((extraDays) => (
                                                         <button
@@ -1789,7 +1717,7 @@ const AdminDashboard: React.FC = () => {
                                                         ✅ הפעל מנוי קבוע
                                                     </button>
                                                 </div>
-                                            </div>
+                                            </section>
                                         </div>
                                     </div>
                                 );
@@ -1854,34 +1782,11 @@ const AdminDashboard: React.FC = () => {
                                     </p>
                                 </div>
                             </div>
-                            {(() => {
-                                const activeCount = Number(financialData.summary.activeSubscribersCount || 0);
-                                const average = activeCount > 0 ? Number(financialData.summary.totalMonthlyNetProfit || 0) / activeCount : 0;
-                                return (
-                                    <div className="bg-white rounded-3xl border border-gray-100 shadow-xs p-4 sm:p-5">
-                                        <p className="text-xs font-black text-gray-900">תחזית צמיחה לפי ממוצע הרווח לעסק</p>
-                                        <p className="text-[11px] font-bold text-gray-500 mt-1">
-                                            מבוסס על {activeCount} עסקים פעילים • ממוצע <span dir="ltr" className="inline-block">{formatIls(average, 2)}</span> לעסק
-                                        </p>
-                                        <div className="grid grid-cols-3 gap-2 mt-3">
-                                            {[10, 25, 50].map((count) => (
-                                                <div key={count} className="rounded-2xl bg-emerald-50 border border-emerald-100 p-3 text-center">
-                                                    <p className="text-[11px] font-black text-emerald-800">{count} עסקים פעילים</p>
-                                                    <p className="text-sm font-black text-emerald-950 mt-1">
-                                                        <span dir="ltr" className="inline-block">{formatIls(average * count)}</span>
-                                                    </p>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    </div>
-                                );
-                            })()}
-                            <OperatingExpensesPanel month={currentExpenseMonth} onChanged={refreshFinancialReport} />
                             <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs">
                                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
                                     <div>
                                         <h2 className="text-base font-black text-gray-900">
-                                            📊 מגמת הכנסות ורווח נקי (6 חודשים אחרונים)
+                                            {`📊 מגמת הכנסות ורווח נקי (${financialData.monthlyHistory.length} חודשים)`}
                                         </h2>
                                         <p className="text-xs text-gray-500 mt-0.5">
                                             הכנסות שנגבו בפועל מול עלות תזכורות שנשמרו במערכת
@@ -1962,7 +1867,7 @@ const AdminDashboard: React.FC = () => {
                                     const plot = 148;
                                     return (
                                         <div className="overflow-x-auto pt-24">
-                                        <div dir="ltr" className="grid grid-cols-6 gap-2 sm:gap-4 items-end px-1 border-b border-gray-100 min-w-[760px]">
+                                        <div dir="ltr" className="grid gap-2 sm:gap-4 items-end px-1 border-b border-gray-100" style={{ gridTemplateColumns: `repeat(${Math.max(history.length, 1)}, minmax(88px, 1fr))`, minWidth: Math.max(history.length, 1) * 96 }}>
                                             {history.map((m: any) => {
                                                 const revenue = Number(m.revenue) || 0;
                                                 const net = Number(m.netProfit) || 0;
@@ -2061,10 +1966,48 @@ const AdminDashboard: React.FC = () => {
                                 </div>
                             </div>
                             <div className="bg-white rounded-3xl shadow-xs border border-gray-100 overflow-hidden">
-                                <div className="p-5 border-b border-gray-100">
-                                    <h2 className="text-base font-black text-gray-900">
-                                        סיכום הכנסות ורווח נקי לפי חודש (6 חודשים אחרונים)
-                                    </h2>
+                                <div className="p-5 border-b border-gray-100 flex flex-col lg:flex-row lg:items-end lg:justify-between gap-3">
+                                    <div>
+                                        <h2 className="text-base font-black text-gray-900">
+                                            סיכום הכנסות ורווח לפי חודש
+                                        </h2>
+                                        <p className="text-[11px] text-gray-500 mt-1">החודש הנוכחי מופיע ראשון. ברירת המחדל היא החודש הפתוח.</p>
+                                    </div>
+                                    <form
+                                        className="flex flex-wrap items-end gap-2"
+                                        onSubmit={(event) => {
+                                            event.preventDefault();
+                                            loadFinancialReport(historyMonths);
+                                        }}
+                                    >
+                                        <label className="text-[11px] font-black text-gray-600">
+                                            כמה חודשים להציג
+                                            <input
+                                                type="number"
+                                                min={1}
+                                                max={36}
+                                                value={historyMonths}
+                                                onChange={(event) => setHistoryMonths(event.target.value)}
+                                                className="mt-1 w-24 px-3 py-2 border border-gray-200 rounded-xl text-xs font-black"
+                                            />
+                                        </label>
+                                        {[1, 3, 6, 12].map((count) => (
+                                            <button
+                                                key={count}
+                                                type="button"
+                                                onClick={() => {
+                                                    setHistoryMonths(String(count));
+                                                    loadFinancialReport(String(count));
+                                                }}
+                                                className={`min-h-9 px-3 py-2 rounded-xl text-[11px] font-black cursor-pointer ${Number(historyMonths) === count ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}
+                                            >
+                                                {count}
+                                            </button>
+                                        ))}
+                                        <button type="submit" className="min-h-9 px-4 py-2 bg-slate-900 text-white text-[11px] font-black rounded-xl cursor-pointer">
+                                            טען
+                                        </button>
+                                    </form>
                                 </div>
                                 <div className="w-full max-w-full overflow-x-auto">
                                     <table className="w-full min-w-[640px] text-right text-xs">
@@ -2078,7 +2021,7 @@ const AdminDashboard: React.FC = () => {
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-gray-100">
-                                            {financialData.monthlyHistory.map((m: any, index: number, list: any[]) => {
+                                            {[...financialData.monthlyHistory].reverse().map((m: any, index: number, list: any[]) => {
                                                 const isOpen = typeof m.isOpen === 'boolean' ? m.isOpen : index === list.length - 1;
                                                 const sms = Number(m.smsCost || 0);
                                                 const operating = Number(m.operatingCost || 0);

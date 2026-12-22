@@ -150,8 +150,8 @@ export async function settleAllExpiredPaidCycles() {
 export async function buildSubscriptionQuote(business: any, selection: QuoteSelection) {
   const pricing = await getGatewayPricing();
   const settings = await prisma.systemSettings.findUnique({ where: { id: 1 } });
-  const waitingPrice = Number(settings?.waitingRoomAddonPrice ?? 49);
-  const kioskPrice = Number(settings?.kioskAddonPrice ?? 39);
+  const waitingPrice = 0;
+  const kioskPrice = 0;
   const smsUnitPrice = Number(settings?.smsUnitPrice ?? 0.29);
   const customQty = Math.max(0, Math.min(10000, Math.floor(Number(selection.smsQuantity || 0))));
   const customSmsAmount = customQty > 0 ? Number((customQty * smsUnitPrice).toFixed(2)) : 0;
@@ -165,10 +165,10 @@ export async function buildSubscriptionQuote(business: any, selection: QuoteSele
     : own
       ? 'מנוי סליקה עצמית'
       : 'מנוי סליקה מנוהלת';
-  const waitingIncluded = active && Boolean(business.paidWaitingRoomAddon) && selection.includeWaitingRoom;
-  const kioskIncluded = active && Boolean(business.paidKioskAddon) && selection.includeKiosk;
-  const waitingAmount = selection.includeWaitingRoom && !waitingIncluded ? waitingPrice : 0;
-  const kioskAmount = selection.includeKiosk && !kioskIncluded ? kioskPrice : 0;
+  const waitingIncluded = true;
+  const kioskIncluded = true;
+  const waitingAmount = 0;
+  const kioskAmount = 0;
   const bundleAmount = customQty > 0 ? 0 : smsBundlePrice(selection.smsBundle);
   const smsAmount = customQty > 0 ? customSmsAmount : bundleAmount;
   const smsLabelText = customQty > 0 ? `תוספת ${customQty} הודעות SMS` : smsBundleLabel(selection.smsBundle);
@@ -188,8 +188,8 @@ export async function buildSubscriptionQuote(business: any, selection: QuoteSele
       }]
     : [
         { key: 'base', label: baseLabel, amount: baseAmount, catalogAmount: baseRate, included: active, selected: true },
-        { key: 'waitingRoom', label: 'תוסף מסך המתנה', amount: waitingCharged, catalogAmount: waitingPrice, included: waitingIncluded, selected: selection.includeWaitingRoom },
-        { key: 'kiosk', label: 'תוסף עמדת כניסה', amount: kioskCharged, catalogAmount: kioskPrice, included: kioskIncluded, selected: selection.includeKiosk },
+        { key: 'waitingRoom', label: 'מסך המתנה (כלול בחבילה)', amount: waitingCharged, catalogAmount: waitingPrice, included: waitingIncluded, selected: selection.includeWaitingRoom },
+        { key: 'kiosk', label: 'עמדת קיוסק (כלול בחבילה)', amount: kioskCharged, catalogAmount: kioskPrice, included: kioskIncluded, selected: selection.includeKiosk },
         {
           key: customQty > 0 ? 'smsTopUp' : 'sms',
           label: smsLabelText,
@@ -213,12 +213,7 @@ export async function buildSubscriptionQuote(business: any, selection: QuoteSele
     sms100Price: SMS_BUNDLE_100_PRICE,
     sms500Price: SMS_BUNDLE_500_PRICE,
     smsUnitPrice,
-    scheduledRemoval: selection.smsOnly
-      ? { waitingRoom: false, kiosk: false }
-      : {
-          waitingRoom: active && Boolean(business.paidWaitingRoomAddon) && !selection.includeWaitingRoom,
-          kiosk: active && Boolean(business.paidKioskAddon) && !selection.includeKiosk,
-        },
+    scheduledRemoval: { waitingRoom: false, kiosk: false },
     upgradeOnly: active && baseAmount === 0 && total > 0,
     receiving: {
       bankName: settings?.receivingBankName || '',

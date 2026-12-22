@@ -135,18 +135,38 @@ export type TrafficStats = {
   days: TrafficDayStat[];
 };
 
-export async function loadTrafficStats(): Promise<TrafficStats> {
+const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
+
+function parseRange(from?: string, to?: string): { start: string; end: string } {
   const today = jerusalemDateKey();
-  const start14 = shiftDateKey(today, -13);
+  let start = DATE_KEY.test(String(from || '')) ? String(from) : shiftDateKey(today, -13);
+  let end = DATE_KEY.test(String(to || '')) ? String(to) : today;
+  if (start > end) {
+    const swap = start;
+    start = end;
+    end = swap;
+  }
+  const [sy, sm, sd] = start.split('-').map(Number);
+  const [ey, em, ed] = end.split('-').map(Number);
+  const span = Math.round((Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd)) / DAY_MS);
+  if (span > 366) start = shiftDateKey(end, -366);
+  return { start, end };
+}
+
+export async function loadTrafficStats(range?: { from?: string; to?: string }): Promise<TrafficStats> {
+  const today = jerusalemDateKey();
+  const { start, end } = parseRange(range?.from, range?.to);
   const start30 = shiftDateKey(today, -29);
   const dayKeys: string[] = [];
-  for (let offset = 13; offset >= 0; offset -= 1) {
-    dayKeys.push(shiftDateKey(today, -offset));
+  let cursor = start;
+  while (cursor <= end && dayKeys.length < 400) {
+    dayKeys.push(cursor);
+    cursor = shiftDateKey(cursor, 1);
   }
 
   const [rows, total, signups] = await Promise.all([
     prisma.dailySiteMetric.findMany({
-      where: { date: { gte: start30, lte: today } },
+      where: { date: { gte: start < start30 ? start : start30, lte: end > today ? end : today } },
     }),
     prisma.dailySiteMetric.aggregate({
       _sum: { uniqueVisitors: true },
@@ -155,8 +175,8 @@ export async function loadTrafficStats(): Promise<TrafficStats> {
       where: {
         role: { in: ['CLIENT', 'BUSINESS_OWNER'] },
         createdAt: {
-          gte: jerusalemMidnightUtc(start14),
-          lt: jerusalemMidnightUtc(shiftDateKey(today, 1)),
+          gte: jerusalemMidnightUtc(start),
+          lt: jerusalemMidnightUtc(shiftDateKey(end, 1)),
         },
       },
       select: { createdAt: true },

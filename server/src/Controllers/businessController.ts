@@ -213,7 +213,6 @@ export class BusinessController {
         businessProfile.kioskDisplayPin = kioskDisplayPin;
       }
 
-      const settings = await prisma.systemSettings.findUnique({ where: { id: 1 } });
       if (businessProfile?.id) {
         const settled = await settleExpiredPaidCycle(businessProfile.id);
         if (settled) businessProfile = { ...businessProfile, ...settled };
@@ -222,8 +221,8 @@ export class BusinessController {
         business: businessProfile,
         hasBusiness: true,
         addonPrices: {
-          waitingRoomAddonPrice: settings?.waitingRoomAddonPrice ?? 49,
-          kioskAddonPrice: settings?.kioskAddonPrice ?? 39,
+          waitingRoomAddonPrice: 0,
+          kioskAddonPrice: 0,
         },
       });
     } catch (error) {
@@ -1754,30 +1753,15 @@ export class BusinessController {
       } = {};
       const pending = parsePendingDowngrade(business.pendingDowngradeJson);
       let downgradeTouched = false;
-      const paidCycle = isPaidCycleActive(business);
       if (typeof req.body?.hasWaitingRoomAddon === 'boolean') {
-        if (paidCycle && business.paidWaitingRoomAddon) {
-          if (req.body.hasWaitingRoomAddon) delete pending.waitingRoom;
-          else pending.waitingRoom = false;
-          downgradeTouched = true;
-        } else if (req.body.hasWaitingRoomAddon && paidCycle && !business.paidWaitingRoomAddon) {
-          res.status(402).json({ error: 'שדרוג באמצע מחזור מחייב תשלום מיידי באשף התשלום.', requiresPayment: true });
-          return;
-        } else {
-          data.hasWaitingRoomAddon = req.body.hasWaitingRoomAddon;
-        }
+        data.hasWaitingRoomAddon = req.body.hasWaitingRoomAddon;
+        delete pending.waitingRoom;
+        downgradeTouched = true;
       }
       if (typeof req.body?.hasKioskAddon === 'boolean') {
-        if (paidCycle && business.paidKioskAddon) {
-          if (req.body.hasKioskAddon) delete pending.kiosk;
-          else pending.kiosk = false;
-          downgradeTouched = true;
-        } else if (req.body.hasKioskAddon && paidCycle && !business.paidKioskAddon) {
-          res.status(402).json({ error: 'שדרוג באמצע מחזור מחייב תשלום מיידי באשף התשלום.', requiresPayment: true });
-          return;
-        } else {
-          data.hasKioskAddon = req.body.hasKioskAddon;
-        }
+        data.hasKioskAddon = req.body.hasKioskAddon;
+        delete pending.kiosk;
+        downgradeTouched = true;
       }
       if (downgradeTouched) {
         data.pendingDowngradeJson = pending.waitingRoom === false || pending.kiosk === false
@@ -1810,13 +1794,8 @@ export class BusinessController {
         where: { id: business.id },
         data,
       });
-      const settings = await prisma.systemSettings.findUnique({ where: { id: 1 } });
-
-      const scheduled = Boolean(updated.pendingDowngradeJson);
       res.status(200).json({
-        message: scheduled
-          ? 'התוסף יישאר פעיל עד סוף המחזור המוגן, ואז יוסר.'
-          : 'התוסף עודכן.',
+        message: 'הממשק עודכן. מסך ההמתנה ועמדת הקיוסק כלולים בחבילה, ואפשר להפעיל או לכבות אותם בכל עת.',
         business: {
           id: updated.id,
           hasWaitingRoomAddon: updated.hasWaitingRoomAddon,
@@ -1832,8 +1811,8 @@ export class BusinessController {
           subscriptionStatus: updated.subscriptionStatus,
         },
         addonPrices: {
-          waitingRoomAddonPrice: settings?.waitingRoomAddonPrice ?? 49,
-          kioskAddonPrice: settings?.kioskAddonPrice ?? 39,
+          waitingRoomAddonPrice: 0,
+          kioskAddonPrice: 0,
         },
       });
     } catch (error) {

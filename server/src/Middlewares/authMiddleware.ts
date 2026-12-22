@@ -63,6 +63,7 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
         const deviceGate = await enforceSuperAdminSessionDevice({
           deviceId: normalizeDeviceId(req.headers['x-device-id']),
           userAgent: String(req.headers['user-agent'] || ''),
+          userId: resolvedUserId,
         });
         if (!deviceGate.ok) {
           res.status(403).json(deviceGate.body);

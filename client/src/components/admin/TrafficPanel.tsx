@@ -40,17 +40,39 @@ const formatDay = (dateKey: string) => {
   });
 };
 
+const jerusalemToday = () => new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Jerusalem',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+}).format(new Date());
+
+const shiftKey = (dateKey: string, days: number) => {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  const utc = new Date(Date.UTC(year, month - 1, day + days));
+  const nextMonth = String(utc.getUTCMonth() + 1).padStart(2, '0');
+  const nextDay = String(utc.getUTCDate()).padStart(2, '0');
+  return `${utc.getUTCFullYear()}-${nextMonth}-${nextDay}`;
+};
+
 const TrafficPanel: React.FC = () => {
+  const today = jerusalemToday();
+  const [from, setFrom] = useState(() => shiftKey(jerusalemToday(), -13));
+  const [to, setTo] = useState(() => jerusalemToday());
   const [stats, setStats] = useState<TrafficStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
     axiosClient
-      .get('/admin/traffic-stats')
+      .get('/admin/traffic-stats', { params: { from, to } })
       .then((response) => {
-        if (!cancelled) setStats(response.data as TrafficStats);
+        if (!cancelled) {
+          setStats(response.data as TrafficStats);
+          setError('');
+        }
       })
       .catch((err: { response?: { data?: { error?: string } } }) => {
         if (!cancelled) setError(err.response?.data?.error || 'לא הצלחנו לטעון את נתוני התנועה.');
@@ -61,7 +83,7 @@ const TrafficPanel: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [from, to]);
 
   if (loading) {
     return (
@@ -80,23 +102,51 @@ const TrafficPanel: React.FC = () => {
   }
 
   const periodVisitors = stats.days.reduce((sum, day) => sum + day.uniqueVisitors, 0);
-  const maxBar = Math.max(
-    1,
-    ...stats.days.map((day) => Math.max(day.uniqueVisitors, day.pageViews, day.mobileVisitors, day.desktopVisitors)),
-  );
-  const deviceTotal = Math.max(1, stats.todayMobileVisitors + stats.todayDesktopVisitors);
-  const mobileShare = Math.round((stats.todayMobileVisitors / deviceTotal) * 100);
+  const rangeMobile = stats.days.reduce((sum, day) => sum + day.mobileVisitors, 0);
+  const rangeDesktop = stats.days.reduce((sum, day) => sum + day.desktopVisitors, 0);
+  const maxBar = Math.max(1, ...stats.days.map((day) => Math.max(day.uniqueVisitors, day.mobileVisitors, day.desktopVisitors)));
+  const deviceTotal = Math.max(1, rangeMobile + rangeDesktop);
+  const mobileShare = Math.round((rangeMobile / deviceTotal) * 100);
 
   const cards = [
     { label: 'מבקרים היום', value: formatCount(stats.todayUniqueVisitors), hint: 'ייחודיים לפי יום ירושלים', tone: 'text-indigo-600' },
-    { label: 'צפיות היום', value: formatCount(stats.todayPageViews), hint: 'כניסות סשן שנמדדו היום', tone: 'text-sky-600' },
-    { label: 'מבקרים החודש', value: formatCount(stats.last30DaysUniqueVisitors), hint: 'סכום ייחודיים יומיים ב-30 הימים האחרונים', tone: 'text-violet-600' },
+    { label: 'מבקרים בטווח', value: formatCount(periodVisitors), hint: 'סכום ייחודיים יומיים בטווח שנבחר', tone: 'text-violet-600' },
     { label: 'סה״כ מבקרים מצטבר', value: formatCount(stats.totalUniqueVisitors), hint: 'סכום המבקרים הייחודיים היומיים', tone: 'text-slate-900' },
   ];
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <form
+        className="bg-white rounded-3xl border border-gray-100 shadow-xs p-4 sm:p-5 flex flex-col lg:flex-row lg:items-end gap-3"
+        onSubmit={(event) => event.preventDefault()}
+      >
+        <label className="text-[11px] font-black text-gray-600 flex-1">מתאריך
+          <input type="date" value={from} max={to || today} onChange={(event) => event.target.value && setFrom(event.target.value)} className="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold" dir="ltr" />
+        </label>
+        <label className="text-[11px] font-black text-gray-600 flex-1">עד תאריך
+          <input type="date" value={to} min={from} max={today} onChange={(event) => event.target.value && setTo(event.target.value)} className="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold" dir="ltr" />
+        </label>
+        <div className="flex flex-wrap gap-2">
+          {[
+            { id: 7, label: '7 ימים' },
+            { id: 14, label: '14 ימים' },
+            { id: 30, label: '30 ימים' },
+          ].map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => {
+                setTo(today);
+                setFrom(shiftKey(today, 1 - preset.id));
+              }}
+              className="min-h-9 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-black cursor-pointer"
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+      </form>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {cards.map((card) => (
           <div key={card.label} className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs">
             <p className="text-xs font-bold text-gray-400">{card.label}</p>
@@ -110,27 +160,27 @@ const TrafficPanel: React.FC = () => {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs">
-          <p className="text-xs font-bold text-gray-400">פילוח מכשירים היום</p>
+          <p className="text-xs font-bold text-gray-400">פילוח מכשירים בטווח שנבחר</p>
           <div className="mt-3 grid grid-cols-2 gap-4">
             <div>
               <p className="text-[11px] font-bold text-gray-500">מובייל</p>
               <p className="text-3xl font-black text-fuchsia-600 mt-1">
-                <span dir="ltr" className="inline-block">{formatCount(stats.todayMobileVisitors)}</span>
+                <span dir="ltr" className="inline-block">{formatCount(rangeMobile)}</span>
               </p>
             </div>
             <div>
               <p className="text-[11px] font-bold text-gray-500">מחשב</p>
               <p className="text-3xl font-black text-slate-800 mt-1">
-                <span dir="ltr" className="inline-block">{formatCount(stats.todayDesktopVisitors)}</span>
+                <span dir="ltr" className="inline-block">{formatCount(rangeDesktop)}</span>
               </p>
             </div>
           </div>
           <div className="mt-4 h-2 rounded-full bg-slate-100 overflow-hidden flex" dir="ltr">
-            <div className="h-full bg-fuchsia-500" style={{ width: `${stats.todayMobileVisitors + stats.todayDesktopVisitors > 0 ? mobileShare : 0}%` }} />
-            <div className="h-full bg-slate-700" style={{ width: `${stats.todayMobileVisitors + stats.todayDesktopVisitors > 0 ? 100 - mobileShare : 0}%` }} />
+            <div className="h-full bg-fuchsia-500" style={{ width: `${rangeMobile + rangeDesktop > 0 ? mobileShare : 0}%` }} />
+            <div className="h-full bg-slate-700" style={{ width: `${rangeMobile + rangeDesktop > 0 ? 100 - mobileShare : 0}%` }} />
           </div>
           <p className="text-[11px] text-gray-500 mt-2">
-            ב-30 הימים האחרונים: {formatCount(stats.last30DaysMobileVisitors)} מובייל ו-{formatCount(stats.last30DaysDesktopVisitors)} מחשב.
+            המבקרים הייחודיים בטווח, לפי המכשיר שממנו נכנסו לראשונה באותו יום.
           </p>
         </div>
 
@@ -140,7 +190,7 @@ const TrafficPanel: React.FC = () => {
             <span dir="ltr" className="inline-block">{formatPercent(stats.conversionRate)}</span>
           </p>
           <p className="text-[11px] text-gray-500 mt-1 leading-relaxed">
-            {formatCount(stats.periodRegistrations)} נרשמים חדשים (לקוחות ובעלי עסקים) מול {formatCount(periodVisitors)} מבקרים ייחודיים ב-14 הימים האחרונים.
+            {formatCount(stats.periodRegistrations)} נרשמים חדשים (לקוחות ובעלי עסקים) מול {formatCount(periodVisitors)} מבקרים ייחודיים בטווח שנבחר.
           </p>
           <p className="text-[11px] text-gray-400 mt-3 leading-relaxed">
             גולש שחוזר ביום אחר נספר שוב בסיכום החודשי והמצטבר. בתוך אותו יום הוא נספר פעם אחת, לפי המכשיר שממנו נכנס לראשונה.
@@ -150,11 +200,10 @@ const TrafficPanel: React.FC = () => {
 
       <div className="bg-white rounded-3xl border border-gray-100 shadow-xs p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-          <h2 className="text-sm font-black text-gray-900">מגמה יומית — 14 הימים האחרונים</h2>
+          <h2 className="text-sm font-black text-gray-900">מגמה יומית לפי הטווח שנבחר</h2>
           <div className="flex items-center gap-3 text-[11px] font-bold text-gray-500">
             <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-fuchsia-500" /> מובייל</span>
             <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-slate-700" /> מחשב</span>
-            <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-sky-400" /> צפיות</span>
           </div>
         </div>
         <div className="overflow-x-auto">
@@ -174,12 +223,6 @@ const TrafficPanel: React.FC = () => {
                       style={{ height: `${day.desktopVisitors > 0 ? Math.max(8, (day.desktopVisitors / maxBar) * 100) : 0}%` }}
                     />
                   </div>
-                  <div className="h-full flex items-end" title={`${formatDay(day.date)}: ${formatCount(day.pageViews)} צפיות`}>
-                    <div
-                      className="w-2.5 sm:w-3 rounded-t-md bg-sky-400"
-                      style={{ height: `${day.pageViews > 0 ? Math.max(8, (day.pageViews / maxBar) * 100) : 0}%` }}
-                    />
-                  </div>
                 </div>
                 <span className="text-[10px] font-bold text-gray-400 whitespace-nowrap">{formatDay(day.date)}</span>
               </div>
@@ -197,7 +240,6 @@ const TrafficPanel: React.FC = () => {
                 <th className="py-3 px-4 font-black">מבקרים ייחודיים</th>
                 <th className="py-3 px-4 font-black">מובייל</th>
                 <th className="py-3 px-4 font-black">מחשב</th>
-                <th className="py-3 px-4 font-black">צפיות</th>
                 <th className="py-3 px-4 font-black">נרשמים</th>
                 <th className="py-3 px-4 font-black">אחוז המרה</th>
               </tr>
@@ -214,9 +256,6 @@ const TrafficPanel: React.FC = () => {
                   </td>
                   <td className="py-3.5 px-4 font-bold text-slate-700">
                     <span dir="ltr" className="inline-block">{formatCount(day.desktopVisitors)}</span>
-                  </td>
-                  <td className="py-3.5 px-4 font-bold text-sky-600">
-                    <span dir="ltr" className="inline-block">{formatCount(day.pageViews)}</span>
                   </td>
                   <td className="py-3.5 px-4 font-bold text-gray-700">
                     <span dir="ltr" className="inline-block">{formatCount(day.registrations)}</span>

@@ -479,7 +479,7 @@ const NavbarDrawer: React.FC<NavbarDrawerProps> = ({ open, onClose, user, suppor
                                 <>
                                     <DrawerGroup title="עסקים ומשתמשים">
                                         <DrawerNavButton label="ניהול עסקים ומנויים" icon="businesses" active={adminTab === 'businesses'} onClick={() => go('/admin')} />
-                                        <DrawerNavButton label="ניהול משתמשים ולקוחות" icon="users" active={adminTab === 'users'} onClick={() => go('/admin?tab=users')} />
+                                        <DrawerNavButton label="חשבונות משתמשים ולקוחות" icon="users" active={adminTab === 'users'} onClick={() => go('/admin?tab=users')} />
                                     </DrawerGroup>
                                     <DrawerGroup title="כספים וגבייה">
                                         <DrawerNavButton label="דו״ח הכנסות ורווחיות" icon="chart" active={adminTab === 'financial'} onClick={() => go('/admin?tab=financial')} />

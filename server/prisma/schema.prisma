@@ -352,6 +352,15 @@ model SystemSettings {
   updatedAt             DateTime @updatedAt
 }
 
+// מספרי טלפון מורשים לכניסת מנהל המערכת. נשמרים גם בפורמט מקומי וגם בינלאומי.
+model AdminAuthorizedPhone {
+  id         String   @id
+  phoneLocal String   @unique
+  phoneIntl  String   @unique
+  label      String
+  createdAt  DateTime @default(now())
+}
+
 
 // יומן גבייה ותשלומים של הפלטפורמה מבעלי עסקים
 model PlatformPayment {

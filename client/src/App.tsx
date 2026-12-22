@@ -2,7 +2,6 @@ import React, { useEffect } from 'react';
 import AppRouter from './router/appRouter';
 import { GlobalAlertModal } from './components/common/GlobalAlertModal';
 import { InstallPromptBanner } from './components/common/InstallPromptBanner';
-import { CookieConsentBanner } from './components/common/CookieConsentBanner';
 import { SmartQueueAssistant } from './components/common/SmartQueueAssistant';
 import { trackSiteVisit } from './utils/siteVisit';
 
@@ -84,7 +83,6 @@ const App: React.FC = () => {
 
       <GlobalAlertModal />
       <InstallPromptBanner />
-      <CookieConsentBanner />
       <SmartQueueAssistant />
     </div>
   );

@@ -4,7 +4,6 @@ import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
 import { showToast } from '../components/common/GlobalAlertModal';
-import { bankAccountError, bankBranchError, mobilePhoneError } from '../utils/validation';
 
 const DETAIL_FIELDS: { key: string; label: string }[] = [
   { key: 'payerName', label: 'שם בעל הכרטיס' },
@@ -54,20 +53,10 @@ const AdminBilling: React.FC = () => {
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [ownPrice, setOwnPrice] = useState<string>('99');
   const [managedPrice, setManagedPrice] = useState<string>('149');
-  const [waitingRoomPrice, setWaitingRoomPrice] = useState<string>('49');
-  const [kioskPrice, setKioskPrice] = useState<string>('39');
   const [smsUnitPrice, setSmsUnitPrice] = useState<string>('0.29');
   const [savingPrices, setSavingPrices] = useState<boolean>(false);
-  const [bankName, setBankName] = useState('');
-  const [bankBranch, setBankBranch] = useState('');
-  const [bankAccount, setBankAccount] = useState('');
-  const [beneficiary, setBeneficiary] = useState('');
-  const [bitPhone, setBitPhone] = useState('');
-  const [savingReceiving, setSavingReceiving] = useState(false);
-  const [receivingErrors, setReceivingErrors] = useState<Record<string, string>>({});
-  const [receivingAudit, setReceivingAudit] = useState<{ updatedBy?: string | null; receivingUpdatedAt?: string | null; updatedAt?: string | null }>({});
+  const [receiving, setReceiving] = useState({ bankName: '', branch: '', account: '', beneficiary: '', bitPhone: '' });
   const [showManual, setShowManual] = useState(false);
-  const [paymentFilter, setPaymentFilter] = useState<'ALL' | 'PAID' | 'AWAITING' | 'FAILED'>('ALL');
 
   const fetchBillingAndBusinesses = async () => {
     try {
@@ -89,18 +78,13 @@ const AdminBilling: React.FC = () => {
       if (settings) {
         setOwnPrice(String(settings.ownGatewayMonthlyPrice ?? 99));
         setManagedPrice(String(settings.managedGatewayMonthlyPrice ?? 149));
-        setWaitingRoomPrice(String(settings.waitingRoomAddonPrice ?? 49));
-        setKioskPrice(String(settings.kioskAddonPrice ?? 39));
         setSmsUnitPrice(String(settings.smsUnitPrice ?? 0.29));
-        setBankName(settings.receivingBankName || '');
-        setBankBranch(settings.receivingBankBranch || '');
-        setBankAccount(settings.receivingBankAccount || '');
-        setBeneficiary(settings.receivingBeneficiaryName || '');
-        setBitPhone(settings.bitPayboxPhone || '');
-        setReceivingAudit({
-          updatedBy: settings.updatedBy || null,
-          receivingUpdatedAt: settings.receivingUpdatedAt || null,
-          updatedAt: settings.updatedAt || null,
+        setReceiving({
+          bankName: settings.receivingBankName || '',
+          branch: settings.receivingBankBranch || '',
+          account: settings.receivingBankAccount || '',
+          beneficiary: settings.receivingBeneficiaryName || '',
+          bitPhone: settings.bitPayboxPhone || '',
         });
       }
     } catch (err: any) {
@@ -124,10 +108,8 @@ const AdminBilling: React.FC = () => {
     e.preventDefault();
     const ownGatewayMonthlyPrice = Number(ownPrice);
     const managedGatewayMonthlyPrice = Number(managedPrice);
-    const waitingRoomAddonPrice = Number(waitingRoomPrice);
-    const kioskAddonPrice = Number(kioskPrice);
     const smsUnit = Number(smsUnitPrice);
-    const prices = [ownGatewayMonthlyPrice, managedGatewayMonthlyPrice, waitingRoomAddonPrice, kioskAddonPrice, smsUnit];
+    const prices = [ownGatewayMonthlyPrice, managedGatewayMonthlyPrice, smsUnit];
     if (prices.some((price) => !Number.isFinite(price) || price < 0)) {
       showToast('יש להזין תעריפים תקינים.');
       return;
@@ -137,8 +119,8 @@ const AdminBilling: React.FC = () => {
       const res = await axiosClient.put('/admin/settings', {
         ownGatewayMonthlyPrice,
         managedGatewayMonthlyPrice,
-        waitingRoomAddonPrice,
-        kioskAddonPrice,
+        waitingRoomAddonPrice: 0,
+        kioskAddonPrice: 0,
         smsUnitPrice: smsUnit,
       });
       showToast(res.data?.message || 'המחירון נשמר.');
@@ -147,50 +129,6 @@ const AdminBilling: React.FC = () => {
       showToast(err.response?.data?.error || 'שמירת המחירון נכשלה.');
     } finally {
       setSavingPrices(false);
-    }
-  };
-
-  const handleSaveReceiving = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const nextErrors: Record<string, string> = {};
-    if (bankBranch.trim()) {
-      const branchProblem = bankBranchError(bankBranch);
-      if (branchProblem) nextErrors.bankBranch = branchProblem;
-    }
-    if (bankAccount.trim()) {
-      const accountProblem = bankAccountError(bankAccount);
-      if (accountProblem) nextErrors.bankAccount = accountProblem;
-    }
-    if (bitPhone.trim()) {
-      const phoneProblem = mobilePhoneError(bitPhone);
-      if (phoneProblem) nextErrors.bitPhone = phoneProblem;
-    }
-    setReceivingErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0) {
-      showToast(Object.values(nextErrors)[0]);
-      return;
-    }
-    try {
-      setSavingReceiving(true);
-      const res = await axiosClient.put('/admin/settings', {
-        receivingBankName: bankName.trim(),
-        receivingBankBranch: bankBranch.trim(),
-        receivingBankAccount: bankAccount.trim(),
-        receivingBeneficiaryName: beneficiary.trim(),
-        bitPayboxPhone: bitPhone.trim(),
-      });
-      showToast(res.data?.message || 'פרטי הקבלה נשמרו.');
-      if (res.data?.settings) {
-        setReceivingAudit({
-          updatedBy: res.data.settings.updatedBy || null,
-          receivingUpdatedAt: res.data.settings.receivingUpdatedAt || null,
-          updatedAt: res.data.settings.updatedAt || null,
-        });
-      }
-    } catch (err: any) {
-      showToast(err.response?.data?.error || 'שמירת פרטי הקבלה נכשלה.');
-    } finally {
-      setSavingReceiving(false);
     }
   };
 
@@ -271,7 +209,7 @@ const AdminBilling: React.FC = () => {
               <p className="text-3xl font-black mt-2">
                 ₪{billingData.summary.totalCollected.toLocaleString()}
               </p>
-              <p className="text-[11px] text-emerald-100 mt-1">תקבולים מאושרים שנכנסו לקופה</p>
+              <p className="text-[11px] text-emerald-100 mt-1">רק כסף שנפרע בפועל לחשבון. בלי פירעון אמיתי הסכום הוא ₪0</p>
             </div>
 
             <div className="bg-white p-6 rounded-3xl border border-amber-200 shadow-xs">
@@ -290,51 +228,34 @@ const AdminBilling: React.FC = () => {
               <p className="text-[11px] text-gray-500 mt-1">דורשים הסדרה מול בעל העסק</p>
             </div>
           </div>
-          <form onSubmit={handleSaveReceiving} className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs space-y-4">
+          <section className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs space-y-4">
             <div>
               <h2 className="text-base font-black text-gray-900">פרטי קבלת תשלום</h2>
-              <p className="text-xs text-gray-500 mt-1">הפרטים האלה מוצגים לבעל העסק בהעברה בנקאית ובביט / פייבוקס. עדכון חשבון הקבלה שמור למנהל המערכת בלבד.</p>
-              {(receivingAudit.updatedBy || receivingAudit.receivingUpdatedAt) && (
-                <p className="text-[11px] font-bold text-gray-500 mt-2">
-                  עודכן לאחרונה: <span dir="ltr">{receivingAudit.receivingUpdatedAt ? new Date(receivingAudit.receivingUpdatedAt).toLocaleString('he-IL') : (receivingAudit.updatedAt ? new Date(receivingAudit.updatedAt).toLocaleString('he-IL') : '')}</span>
-                  {receivingAudit.updatedBy ? ` · עודכן על ידי ${receivingAudit.updatedBy}` : ''}
-                </p>
-              )}
+              <p className="text-xs text-gray-500 mt-1">תצוגה לקריאה בלבד, מסונכרנת מהפרטים השמורים שבעל העסק רואה בקופה. אין כאן הקלדה ידנית.</p>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-6 gap-4">
-              <label className="block text-[11px] font-black text-gray-700 sm:col-span-2">בנק
-                <input value={bankName} onChange={(e) => setBankName(e.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black" />
-              </label>
-              <label className="block text-[11px] font-black text-gray-700 sm:col-span-2">סניף
-                <input value={bankBranch} onChange={(e) => setBankBranch(e.target.value.replace(/\D/g, '').slice(0, 3))} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black" dir="ltr" />
-                {receivingErrors.bankBranch && <span className="mt-1 block text-[11px] font-bold text-red-600">{receivingErrors.bankBranch}</span>}
-              </label>
-              <label className="block text-[11px] font-black text-gray-700 sm:col-span-2">חשבון
-                <input value={bankAccount} onChange={(e) => setBankAccount(e.target.value.replace(/\D/g, '').slice(0, 10))} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black" dir="ltr" />
-                {receivingErrors.bankAccount && <span className="mt-1 block text-[11px] font-bold text-red-600">{receivingErrors.bankAccount}</span>}
-              </label>
-              <label className="block text-[11px] font-black text-gray-700 sm:col-span-3">שם מוטב
-                <input value={beneficiary} onChange={(e) => setBeneficiary(e.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black" />
-              </label>
-              <label className="block text-[11px] font-black text-gray-700 sm:col-span-3">מספר ביט / פייבוקס
-                <input value={bitPhone} onChange={(e) => setBitPhone(e.target.value)} className="mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black" dir="ltr" />
-                {receivingErrors.bitPhone && <span className="mt-1 block text-[11px] font-bold text-red-600">{receivingErrors.bitPhone}</span>}
-              </label>
-            </div>
-            <div className="flex justify-end">
-              <button type="submit" disabled={savingReceiving} className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white text-xs font-black rounded-xl cursor-pointer">
-                {savingReceiving ? 'שומר...' : 'שמירת פרטי קבלה'}
-              </button>
-            </div>
-          </form>
+            <dl className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3">
+              {[
+                { label: 'בנק', value: receiving.bankName },
+                { label: 'סניף', value: receiving.branch },
+                { label: 'חשבון', value: receiving.account },
+                { label: 'שם מוטב', value: receiving.beneficiary },
+                { label: 'ביט / פייבוקס', value: receiving.bitPhone },
+              ].map((field) => (
+                <div key={field.label} className="rounded-2xl bg-slate-50 border border-slate-100 px-3 py-3">
+                  <dt className="text-[11px] font-bold text-slate-500">{field.label}</dt>
+                  <dd className="text-sm font-black text-slate-900 mt-1 break-words" dir="ltr">{field.value || 'לא הוזן'}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
           <form onSubmit={handleSavePriceList} className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs space-y-4">
             <div>
               <h2 className="text-base font-black text-gray-900">מחירון מנויים ותוספים</h2>
               <p className="text-xs text-gray-500 mt-1">
-                עסק עם מפתח Meshulam / Grow משלו משלם סליקה עצמית. בלי מפתח משלמים סליקה מנוהלת, ותוספים מתווספים לסיכום.
+                עסק עם מפתח Meshulam / Grow משלו משלם סליקה עצמית. בלי מפתח משלמים סליקה מנוהלת. מסך המתנה ועמדת קיוסק כלולים בחבילה בלי תוספת תשלום, ובעל העסק מפעיל או מכבה אותם בעצמו.
               </p>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="block text-[11px] font-black text-gray-700 mb-1">סליקה עצמית (₪ לחודש)</label>
                 <input type="number" min={0} value={ownPrice} onChange={(e) => setOwnPrice(e.target.value)} className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black text-gray-900" />
@@ -342,14 +263,6 @@ const AdminBilling: React.FC = () => {
               <div>
                 <label className="block text-[11px] font-black text-gray-700 mb-1">סליקה מנוהלת (₪ לחודש)</label>
                 <input type="number" min={0} value={managedPrice} onChange={(e) => setManagedPrice(e.target.value)} className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black text-gray-900" />
-              </div>
-              <div>
-                <label className="block text-[11px] font-black text-gray-700 mb-1">מסך המתנה קולי (₪ לחודש)</label>
-                <input type="number" min={0} value={waitingRoomPrice} onChange={(e) => setWaitingRoomPrice(e.target.value)} className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black text-gray-900" />
-              </div>
-              <div>
-                <label className="block text-[11px] font-black text-gray-700 mb-1">עמדת כניסה (₪ לחודש)</label>
-                <input type="number" min={0} value={kioskPrice} onChange={(e) => setKioskPrice(e.target.value)} className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-black text-gray-900" />
               </div>
               <div>
                 <label className="block text-[11px] font-black text-gray-700 mb-1">מחיר להודעת SMS (₪)</label>
@@ -510,25 +423,11 @@ const AdminBilling: React.FC = () => {
           )}
           <div className="bg-white rounded-3xl shadow-xs border border-gray-100 overflow-hidden">
             <div className="p-5 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <h2 className="text-base font-black text-gray-900">
-                יומן תקבולים והפקדות ({billingData.payments.length})
-              </h2>
-              <div className="flex flex-wrap gap-1 bg-gray-100 p-1 rounded-xl">
-                {[
-                  { id: 'ALL', label: 'הכל' },
-                  { id: 'PAID', label: 'שולם' },
-                  { id: 'AWAITING', label: 'ממתין לאישור' },
-                  { id: 'FAILED', label: 'נכשל' },
-                ].map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setPaymentFilter(tab.id as 'ALL' | 'PAID' | 'AWAITING' | 'FAILED')}
-                    className={`px-3 py-1.5 rounded-lg text-[11px] font-black cursor-pointer ${paymentFilter === tab.id ? 'bg-white text-blue-700 shadow-xs' : 'text-gray-500'}`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
+              <div>
+                <h2 className="text-base font-black text-gray-900">
+                  יומן תקבולים והפקדות ({billingData.payments.length})
+                </h2>
+                <p className="text-[11px] text-gray-500 mt-1">מוצגים רק תקבולים שהכסף נפרע בהם בפועל לחשבון. בדיקות, דמה וחיובים שלא נפרעו לא מופיעים.</p>
               </div>
             </div>
 
@@ -546,24 +445,14 @@ const AdminBilling: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {billingData.payments.filter((p: any) => {
-                    if (paymentFilter === 'PAID') return p.status === 'PAID';
-                    if (paymentFilter === 'FAILED') return p.status === 'FAILED';
-                    if (paymentFilter === 'AWAITING') return p.status === 'PENDING' || p.status === 'PENDING_APPROVAL' || p.status === 'PENDING_GATEWAY';
-                    return true;
-                  }).length === 0 ? (
+                  {billingData.payments.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="py-8 text-center text-gray-400 font-bold">
-                        טרם נרשמו תקבולים ביומן הגבייה.
+                        אין עדיין תקבול שנפרע בפועל לחשבון.
                       </td>
                     </tr>
                   ) : (
-                    billingData.payments.filter((p: any) => {
-                      if (paymentFilter === 'PAID') return p.status === 'PAID';
-                      if (paymentFilter === 'FAILED') return p.status === 'FAILED';
-                      if (paymentFilter === 'AWAITING') return p.status === 'PENDING' || p.status === 'PENDING_APPROVAL' || p.status === 'PENDING_GATEWAY';
-                      return true;
-                    }).map((p: any) => (
+                    billingData.payments.map((p: any) => (
                       <tr key={p.id} className="hover:bg-gray-50/70 transition-colors">
                         <td className="py-3.5 px-4 text-gray-600 font-bold">
                           {new Date(p.createdAt).toLocaleDateString('he-IL')}

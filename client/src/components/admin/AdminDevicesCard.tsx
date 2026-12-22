@@ -5,6 +5,7 @@ import { showConfirm, showToast } from '../common/GlobalAlertModal';
 type ApprovedPhone = {
   id: string;
   phone: string;
+  phoneIntl?: string;
   masked: string;
   label: string;
   createdAt: string;
@@ -55,7 +56,7 @@ const AdminDevicesCard: React.FC = () => {
       setDevices(res.data?.devices || []);
       setPhone('');
       setLabel('');
-      showToast('המספר נוסף. מכשיר חדש יוכל להתחבר רק אחרי סיסמה וקוד SMS.');
+      showToast('המספר נשמר. התחברות עם המספר הזה מקבלת גישה מלאה למנהל המערכת.');
     } catch (err: any) {
       showToast(err.response?.data?.error || 'הוספת המספר נכשלה.');
     } finally {
@@ -97,7 +98,7 @@ const AdminDevicesCard: React.FC = () => {
       <div>
         <p className="text-xs font-black text-gray-900">ניהול מכשירים מורשים למנהל המערכת</p>
         <p className="text-[11px] text-gray-600 mt-1 leading-relaxed">
-          המחשב הזה הוא נקודת האישור. הוסף מספר טלפון ותווית, למשל "סמארטפון אישי". מכשיר חדש ייכנס רק אחרי אימייל, סיסמה וקוד SMS למספר מהרשימה.
+          מספר שנשמר כאן, בפורמט 05 או +972, מאומת מול הרשימה בכל התחברות ומעניק גישה מלאה למנהל המערכת.
         </p>
       </div>
 
@@ -139,6 +140,7 @@ const AdminDevicesCard: React.FC = () => {
                 <div>
                   <p className="text-xs font-black text-gray-900">{item.label}</p>
                   <p className="text-[11px] text-gray-500" dir="ltr">{item.phone}</p>
+                  {item.phoneIntl ? <p className="text-[11px] text-gray-400" dir="ltr">{item.phoneIntl}</p> : null}
                 </div>
                 <button type="button" onClick={() => revoke('phone', item.id, item.label)} className="text-[11px] font-black text-red-600 cursor-pointer">
                   בטל הרשאה

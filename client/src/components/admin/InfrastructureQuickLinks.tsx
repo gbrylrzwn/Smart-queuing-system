@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { showToast } from '../common/GlobalAlertModal';
-import SmsProviderCards from './SmsProviderCards';
 
 export const TWILIO_BILLING_URL = 'https://console.twilio.com/us1/billing';
 
@@ -8,12 +7,12 @@ const STORAGE_KEY = 'smartqueue.admin.infrastructureQuickLinks';
 const MAX_CUSTOM_LINKS = 30;
 const MAX_LABEL_LENGTH = 80;
 
-type PortalAction = { label: string; href: string };
-
-type EssentialPortal = {
+type PortalCard = {
   id: string;
   title: string;
-  actions: PortalAction[];
+  description: string;
+  href: string;
+  action: string;
 };
 
 type CustomLink = {
@@ -22,35 +21,13 @@ type CustomLink = {
   url: string;
 };
 
-const ESSENTIAL_PORTALS: EssentialPortal[] = [
-  {
-    id: 'twilio',
-    title: 'ספק הודעות SMS (Twilio Console — טעינת יתרה)',
-    actions: [{ label: 'פתיחה', href: TWILIO_BILLING_URL }],
-  },
-  {
-    id: 'grow',
-    title: 'מסוף סליקה וחשבוניות (Meshulam / Grow)',
-    actions: [{ label: 'פתיחה', href: 'https://meshulam.co.il/business/login' }],
-  },
-  {
-    id: 'google-cloud',
-    title: 'מסוף יומן גוגל ואימות (Google Cloud Console)',
-    actions: [{ label: 'פתיחה', href: 'https://console.cloud.google.com/' }],
-  },
-  {
-    id: 'search-console',
-    title: 'מסוף חיפוש בגוגל (Google Search Console)',
-    actions: [{ label: 'פתיחה', href: 'https://search.google.com/search-console' }],
-  },
-  {
-    id: 'deploy',
-    title: 'פריסת שרת ומסד נתונים (Vercel / Render)',
-    actions: [
-      { label: 'Vercel', href: 'https://vercel.com/dashboard' },
-      { label: 'Render', href: 'https://dashboard.render.com/' },
-    ],
-  },
+const PORTALS: PortalCard[] = [
+  { id: 'twilio', title: 'Twilio', description: 'ספק SMS. כאן טוענים יתרה לחשבון ההודעות.', href: TWILIO_BILLING_URL, action: 'כניסה' },
+  { id: 'grow', title: 'Meshulam / Grow', description: 'מסוף הסליקה והחשבוניות של הפלטפורמה.', href: 'https://meshulam.co.il/business/login', action: 'כניסה' },
+  { id: 'google-cloud', title: 'Google Cloud Console', description: 'יומן גוגל, אימות ומפתחות API.', href: 'https://console.cloud.google.com/', action: 'כניסה' },
+  { id: 'search-console', title: 'Google Search Console', description: 'הופעה בחיפוש ומעקב אחר האתר.', href: 'https://search.google.com/search-console', action: 'כניסה' },
+  { id: 'vercel', title: 'Vercel', description: 'פריסת ממשק האתר.', href: 'https://vercel.com/dashboard', action: 'כניסה' },
+  { id: 'render', title: 'Render', description: 'פריסת השרת ומסד הנתונים.', href: 'https://dashboard.render.com/', action: 'כניסה' },
 ];
 
 const isSafeHttpUrl = (value: string) => {
@@ -162,50 +139,32 @@ const InfrastructureQuickLinks: React.FC = () => {
 
   return (
     <div className="space-y-5">
-    <SmsProviderCards />
-    <section id="infrastructure-links" className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs space-y-5 scroll-mt-6">
-      <div>
-        <span className="inline-flex px-3 py-1 bg-slate-100 text-slate-700 text-[11px] font-black rounded-full">
-          פורטל תשתיות וניהול חיצוני
-        </span>
-        <h2 className="text-base font-black text-gray-900 mt-2">פורטל תשתיות וספקים</h2>
-        <p className="text-xs text-gray-500 mt-1">
-          כניסה בלחיצה אחת למסופי הניהול החיצוניים. כל קישור נפתח בחלון חדש.
-        </p>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-        {ESSENTIAL_PORTALS.map((portal) => (
-          portal.actions.length === 1 ? (
-            <ExternalLink
-              key={portal.id}
-              href={portal.actions[0].href}
-              className="rounded-xl border border-slate-200 bg-white hover:bg-slate-100 p-4 flex items-start justify-between gap-3 transition-all duration-200"
-            >
-              <span className="text-xs font-black text-gray-900 leading-relaxed">{portal.title}</span>
-              <span aria-hidden="true" className="text-slate-500 font-black shrink-0">↗</span>
-            </ExternalLink>
-          ) : (
-            <div key={portal.id} className="rounded-2xl border border-gray-100 bg-gray-50 p-4 flex flex-col gap-3">
-              <p className="text-xs font-black text-gray-900 leading-relaxed">{portal.title}</p>
-              <div className="flex flex-wrap gap-2">
-                {portal.actions.map((action) => (
-                  <ExternalLink
-                    key={action.href}
-                    href={action.href}
-                    className="inline-flex items-center gap-1.5 min-h-9 px-3.5 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-black rounded-xl transition-all duration-200"
-                  >
-                    <span>{action.label}</span>
-                    <span aria-hidden="true">↗</span>
-                  </ExternalLink>
-                ))}
-              </div>
+    <section id="infrastructure-links" className="space-y-5 scroll-mt-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+        {PORTALS.map((portal) => (
+          <article key={portal.id} className="bg-white rounded-3xl border border-gray-100 shadow-xs p-5 flex flex-col gap-3 min-h-[168px]">
+            <div className="w-10 h-10 rounded-2xl bg-slate-100 text-slate-700 flex items-center justify-center">
+              <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                <path strokeLinecap="round" strokeLinejoin="round" d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+              </svg>
             </div>
-          )
+            <div className="min-w-0 flex-1">
+              <h2 className="text-sm font-black text-gray-900">{portal.title}</h2>
+              <p className="text-xs text-gray-500 mt-1 leading-relaxed">{portal.description}</p>
+            </div>
+            <ExternalLink
+              href={portal.href}
+              className="inline-flex items-center justify-center gap-1.5 w-auto self-start min-h-9 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-black"
+            >
+              <span>{portal.action}</span>
+              <span aria-hidden="true">↗</span>
+            </ExternalLink>
+          </article>
         ))}
       </div>
 
-      <div className="border-t border-gray-100 pt-4 space-y-3">
+      <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-xs space-y-4">
         <div>
           <h3 className="text-sm font-black text-gray-900">קישורים מותאמים</h3>
           <p className="text-xs text-gray-500 mt-1">אפשר להצמיד כל פורטל חיצוני עתידי. הקישורים נשמרים בדפדפן של מנהל המערכת.</p>
