@@ -78,6 +78,7 @@ app.use(
 
 app.use(
   compression({
+    threshold: 1024,
     filter: (req, res) => {
       const accept = String(req.headers.accept || '');
       const type = String(res.getHeader('Content-Type') || '');

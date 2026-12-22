@@ -928,18 +928,13 @@ export class AppointmentController {
         return;
       }
 
-      const business = await prisma.business.findFirst({ where: { ownerId } });
+      const business = await prisma.business.findFirst({
+        where: { ownerId },
+        select: { id: true, hasWaitingRoomAddon: true },
+      });
       if (!business) {
         res.status(404).json({ error: 'לא נמצא עסק משויך למשתמש זה.' });
         return;
-      }
-      await AppointmentController.autoCompletePastAppointments(business.id);
-      if (business.hasWaitingRoomAddon) {
-        try {
-          await QueueService.autoCallDueAppointments(business.id);
-        } catch (callError) {
-          console.error('Dashboard auto-call error:', callError);
-        }
       }
 
       const fromKey = String(startDateStr || dateStr || '').slice(0, 10);
@@ -951,43 +946,31 @@ export class AppointmentController {
         return;
       }
 
+      await Promise.all([
+        AppointmentController.autoCompletePastAppointments(business.id),
+        business.hasWaitingRoomAddon
+          ? QueueService.autoCallDueAppointments(business.id).catch((callError) => {
+              console.error('Dashboard auto-call error:', callError);
+            })
+          : Promise.resolve(),
+      ]);
+
       // חלון UTC רחב תופס גם חצות מקומית (יום קודם ב-UTC) וגם חצות UTC.
       // הסינון הסופי נעשה לפי יום לוח של אסיה/ירושלים, בלי תלות באזור הזמן של השרת.
       const rangeStart = new Date(Date.UTC(fromParts.year, fromParts.month - 1, fromParts.day - 1, 0, 0, 0));
       const rangeEnd = new Date(Date.UTC(toParts.year, toParts.month - 1, toParts.day + 1, 23, 59, 59, 999));
 
-      const appointments = await prisma.appointment.findMany({
-        where: {
-          businessId: business.id,
-          date: {
-            gte: rangeStart,
-            lte: rangeEnd,
-          },
-        },
-        include: {
-          client: { select: { id: true, name: true, phone: true, email: true, reliabilityScore: true, noShowCount: true } },
-
-          service: { select: { name: true, price: true, durationMinutes: true } },
-          staff: { select: { id: true, name: true } },
-        },
-        orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
-      });
-
-      const enrichedAppointments = (await AppointmentController.enrichMultiServiceAppointments(appointments)).filter((app) => {
-        const key = QueueService.jerusalemDateKey(new Date(app.date));
-        return key >= fromKey && key <= toKey;
-      });
-      let waitlist: any[] = [];
-      try {
+      const loadWaitlist = async () => {
         try {
-          await WaitlistService.processAll();
-        } catch (processError) {
-          console.error('Waitlist processor error:', processError);
-        }
-        if (/^\d{4}-\d{2}-\d{2}$/.test(fromKey) && /^\d{4}-\d{2}-\d{2}$/.test(toKey)) {
-          waitlist = await WaitlistService.listForBusinessDateRange(business.id, fromKey, toKey);
-        } else {
-          waitlist = await prisma.waitlist.findMany({
+          try {
+            await WaitlistService.processAll();
+          } catch (processError) {
+            console.error('Waitlist processor error:', processError);
+          }
+          if (/^\d{4}-\d{2}-\d{2}$/.test(fromKey) && /^\d{4}-\d{2}-\d{2}$/.test(toKey)) {
+            return await WaitlistService.listForBusinessDateRange(business.id, fromKey, toKey);
+          }
+          return await prisma.waitlist.findMany({
             where: {
               businessId: business.id,
               date: { gte: rangeStart, lte: rangeEnd },
@@ -998,10 +981,55 @@ export class AppointmentController {
             },
             orderBy: { createdAt: 'asc' },
           });
+        } catch (waitlistError) {
+          console.error('Waitlist load error:', waitlistError);
+          return [];
         }
-      } catch (waitlistError) {
-        console.error('Waitlist load error:', waitlistError);
-      }
+      };
+
+      const [appointments, waitlist] = await Promise.all([
+        prisma.appointment.findMany({
+          where: {
+            businessId: business.id,
+            date: {
+              gte: rangeStart,
+              lte: rangeEnd,
+            },
+          },
+          select: {
+            id: true,
+            clientId: true,
+            businessId: true,
+            serviceId: true,
+            staffId: true,
+            staffName: true,
+            date: true,
+            startTime: true,
+            endTime: true,
+            status: true,
+            clientConfirmed: true,
+            queueTicketNumber: true,
+            ticketDayKey: true,
+            calledAt: true,
+            arrivedAt: true,
+            isWalkIn: true,
+            walkInName: true,
+            isUnpaid: true,
+            isDeleted: true,
+            clientPackageId: true,
+            client: { select: { id: true, name: true, phone: true, email: true, reliabilityScore: true, noShowCount: true } },
+            service: { select: { id: true, name: true, price: true, durationMinutes: true } },
+            staff: { select: { id: true, name: true } },
+          },
+          orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
+        }),
+        loadWaitlist(),
+      ]);
+
+      const enrichedAppointments = (await AppointmentController.enrichMultiServiceAppointments(appointments)).filter((app) => {
+        const key = QueueService.jerusalemDateKey(new Date(app.date));
+        return key >= fromKey && key <= toKey;
+      });
 
       res.status(200).json({ appointments: enrichedAppointments, waitlist });
     } catch (error) {
@@ -1378,7 +1406,10 @@ export class AppointmentController {
     try {
       const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
 
-      const currentBusiness = await prisma.business.findFirst({ where: { ownerId } });
+      const currentBusiness = await prisma.business.findFirst({
+        where: { ownerId },
+        select: { id: true, revenueCalculationMode: true },
+      });
       if (!currentBusiness) {
         res.status(404).json({ error: 'לא נמצא עסק משויך למשתמש זה.' });
         return;
@@ -1401,31 +1432,33 @@ export class AppointmentController {
         ? { issuedAt: { ...(fromParam ? { gte: fromParam } : {}), ...(toParam ? { lte: toParam } : {}) } }
         : {};
 
-      const allApps = await prisma.appointment.findMany({
-        where: { businessId: currentBusiness.id, ...dateRangeFilter },
-        select: {
-          id: true,
-          businessId: true,
-          serviceId: true,
-          date: true,
-          startTime: true,
-          endTime: true,
-          status: true,
-          isUnpaid: true,
-          service: { select: { id: true, name: true, price: true, durationMinutes: true } },
-        },
-        orderBy: { date: 'desc' },
-        take: 10000,
-      });
+      const [allApps, invoices] = await Promise.all([
+        prisma.appointment.findMany({
+          where: { businessId: currentBusiness.id, ...dateRangeFilter },
+          select: {
+            id: true,
+            businessId: true,
+            serviceId: true,
+            date: true,
+            startTime: true,
+            endTime: true,
+            status: true,
+            isUnpaid: true,
+            service: { select: { id: true, name: true, price: true, durationMinutes: true } },
+          },
+          orderBy: { date: 'desc' },
+          take: 10000,
+        }),
+        prisma.invoice.findMany({
+          where: { businessId: currentBusiness.id, ...invoiceRangeFilter },
+          select: { appointmentId: true, amount: true, issuedAt: true, paymentStatus: true, serviceName: true },
+          orderBy: { issuedAt: 'desc' },
+          take: 10000,
+        }),
+      ]);
 
       const enrichedApps = await AppointmentController.enrichMultiServiceAppointments(allApps);
       const revenueMode = currentBusiness.revenueCalculationMode === 'INVOICES_ONLY' ? 'INVOICES_ONLY' : 'TIME_PASSED';
-      const invoices = await prisma.invoice.findMany({
-        where: { businessId: currentBusiness.id, ...invoiceRangeFilter },
-        select: { appointmentId: true, amount: true, issuedAt: true, paymentStatus: true, serviceName: true },
-        orderBy: { issuedAt: 'desc' },
-        take: 10000,
-      });
       const invoiceAmountByAppointment = new Map<number, number>();
       for (const invoice of invoices) {
         if (invoice.paymentStatus === 'FAILED' || !invoice.appointmentId) continue;
@@ -1530,14 +1563,15 @@ export class AppointmentController {
         return;
       }
 
-      const business = await prisma.business.findFirst({ where: { ownerId } });
+      const business = await prisma.business.findFirst({ where: { ownerId }, select: { id: true } });
       if (!business) {
         res.status(403).json({ error: 'אין לך הרשאה לבצע פעולה זו.' });
         return;
       }
 
       const appointment = await prisma.appointment.findFirst({
-        where: { id: appointmentId, businessId: business.id }
+        where: { id: appointmentId, businessId: business.id },
+        select: { id: true, date: true, startTime: true },
       });
 
       if (!appointment) {
@@ -1580,7 +1614,7 @@ export class AppointmentController {
         return;
       }
 
-      const business = await prisma.business.findFirst({ where: { ownerId } });
+      const business = await prisma.business.findFirst({ where: { ownerId }, select: { id: true } });
       if (!business) {
         res.status(403).json({ error: 'אין לך הרשאה לבצע פעולה זו.' });
         return;
@@ -1588,6 +1622,7 @@ export class AppointmentController {
 
       const appointment = await prisma.appointment.findFirst({
         where: { id: appointmentId, businessId: business.id },
+        select: { id: true, status: true },
       });
       if (!appointment) {
         res.status(404).json({ error: 'התור לא נמצא בעסק שלך.' });
@@ -1644,9 +1679,23 @@ export class AppointmentController {
           businessId,
           ...dateFilter
         },
-        include: {
-          service: true
-        }
+        select: {
+          id: true,
+          businessId: true,
+          serviceId: true,
+          staffId: true,
+          staffName: true,
+          date: true,
+          startTime: true,
+          endTime: true,
+          status: true,
+          isUnpaid: true,
+          isWalkIn: true,
+          walkInName: true,
+          clientConfirmed: true,
+          service: { select: { id: true, name: true, price: true, durationMinutes: true } },
+        },
+        orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
       });
 
       res.status(200).json({ appointments });
@@ -1711,10 +1760,15 @@ export class AppointmentController {
     const confirmedApps = await prisma.appointment.findMany({
       where: {
         status: 'CONFIRMED',
-        date: { lte: new Date() },
+        date: { lte: now },
         ...(scope.businessId ? { businessId: scope.businessId } : {}),
         ...(scope.clientId ? { clientId: scope.clientId } : {}),
-      }
+      },
+      select: {
+        id: true,
+        date: true,
+        endTime: true,
+      },
     });
 
     const expiredIds: number[] = [];
@@ -1739,10 +1793,32 @@ export class AppointmentController {
   }
 
   private static async enrichMultiServiceAppointments(appointments: any[]): Promise<any[]> {
-    const businessIds = [...new Set(appointments.map(a => a.businessId))];
+    if (!appointments.length) return appointments;
+
+    const candidateBusinessIds = new Set<number>();
+    for (const app of appointments) {
+      if (!app.service || !app.startTime || !app.endTime) continue;
+      const [sH, sM] = app.startTime.split(':').map(Number);
+      const [eH, eM] = app.endTime.split(':').map(Number);
+      const actualDuration = (eH * 60 + eM) - (sH * 60 + sM);
+      if (actualDuration > app.service.durationMinutes) {
+        candidateBusinessIds.add(app.businessId);
+      }
+    }
+
+    if (candidateBusinessIds.size === 0) return appointments;
+
     const allServices = await prisma.service.findMany({
-      where: { businessId: { in: businessIds } }
+      where: { businessId: { in: Array.from(candidateBusinessIds) } },
+      select: { id: true, businessId: true, name: true, price: true, durationMinutes: true },
     });
+
+    const servicesByBusiness = new Map<number, typeof allServices>();
+    for (const service of allServices) {
+      const list = servicesByBusiness.get(service.businessId);
+      if (list) list.push(service);
+      else servicesByBusiness.set(service.businessId, [service]);
+    }
 
     return appointments.map(app => {
       if (!app.service || !app.startTime || !app.endTime) return app;
@@ -1753,8 +1829,9 @@ export class AppointmentController {
 
       if (actualDuration > app.service.durationMinutes) {
         const remainingDuration = actualDuration - app.service.durationMinutes;
-        const secondService = allServices.find(
-          s => s.businessId === app.businessId && s.id !== app.serviceId && s.durationMinutes === remainingDuration
+        const businessServices = servicesByBusiness.get(app.businessId) || [];
+        const secondService = businessServices.find(
+          s => s.id !== app.serviceId && s.durationMinutes === remainingDuration
         );
 
         if (secondService) {

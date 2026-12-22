@@ -755,7 +755,10 @@ export const updateProfile = async (req: Request, res: Response, next: NextFunct
 
     if (updatedUser.role === 'SUPER_ADMIN') {
       try {
-        const { resolvePlatformSupportContact } = await import('../Utils/supportDesk');
+        const [{ resolvePlatformSupportContact }, { invalidatePublicSettingsCache }] = await Promise.all([
+          import('../Utils/supportDesk'),
+          import('../Services/systemMode'),
+        ]);
         const contact = await resolvePlatformSupportContact();
         if (contact.phone) {
           await prisma.systemSettings.upsert({
@@ -764,6 +767,7 @@ export const updateProfile = async (req: Request, res: Response, next: NextFunct
             create: { id: 1, supportPhone: contact.phone },
           });
         }
+        invalidatePublicSettingsCache();
       } catch (syncError) {
         console.error('support phone sync failed:', syncError);
       }

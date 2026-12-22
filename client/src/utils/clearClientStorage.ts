@@ -1,3 +1,5 @@
+import { clearApiCache } from '../api/requestCache';
+
 const LOCAL_SESSION_KEYS = new Set([
   'token',
   'user',
@@ -26,5 +28,6 @@ export function clearClientStorage(): void {
   }
 
   sessionStorage.clear();
+  clearApiCache();
   if (authFlash) sessionStorage.setItem('authFlash', authFlash);
 }

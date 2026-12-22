@@ -134,19 +134,61 @@ export async function settleAllExpiredPaidCycles() {
       pendingDowngradeJson: { not: null },
       subscriptionPaidUntil: { lt: new Date() },
     },
-    select: { id: true },
+    select: {
+      id: true,
+      pendingDowngradeJson: true,
+      hasWaitingRoomAddon: true,
+      hasKioskAddon: true,
+    },
   });
-  for (const row of expired) {
-    await settleExpiredPaidCycle(row.id);
-  }
+  if (expired.length === 0) return;
+
+  await Promise.all(
+    expired.map((row) => {
+      const pending = parsePendingDowngrade(row.pendingDowngradeJson);
+      return prisma.business.update({
+        where: { id: row.id },
+        data: {
+          hasWaitingRoomAddon: pending.waitingRoom === false ? false : row.hasWaitingRoomAddon,
+          hasKioskAddon: pending.kiosk === false ? false : row.hasKioskAddon,
+          paidWaitingRoomAddon: false,
+          paidKioskAddon: false,
+          paidMonthlySmsQuota: null,
+          pendingDowngradeJson: null,
+        },
+      });
+    }),
+  );
 }
 
 export async function buildSubscriptionQuote(business: any, selection: QuoteSelection) {
-  const pricing = await getGatewayPricing();
-  const settings = await prisma.systemSettings.findUnique({ where: { id: 1 } });
+  const quoteSettingsSelect = {
+    ownGatewayMonthlyPrice: true,
+    managedGatewayMonthlyPrice: true,
+    smsUnitPrice: true,
+    receivingBankName: true,
+    receivingBankBranch: true,
+    receivingBankAccount: true,
+    receivingBeneficiaryName: true,
+    bitPayboxPhone: true,
+  } as const;
+  let settings = await prisma.systemSettings.findUnique({
+    where: { id: 1 },
+    select: quoteSettingsSelect,
+  });
+  if (!settings) {
+    settings = await prisma.systemSettings.create({
+      data: { id: 1, supportPhone: '972500000000' },
+      select: quoteSettingsSelect,
+    });
+  }
+  const pricing = {
+    ownGatewayMonthlyPrice: Number(settings.ownGatewayMonthlyPrice ?? 99),
+    managedGatewayMonthlyPrice: Number(settings.managedGatewayMonthlyPrice ?? 149),
+  };
   const waitingPrice = 0;
   const kioskPrice = 0;
-  const smsUnitPrice = Number(settings?.smsUnitPrice ?? 0.29);
+  const smsUnitPrice = Number(settings.smsUnitPrice ?? 0.29);
   const customQty = Math.max(0, Math.min(10000, Math.floor(Number(selection.smsQuantity || 0))));
   const customSmsAmount = customQty > 0 ? Number((customQty * smsUnitPrice).toFixed(2)) : 0;
   const own = hasOwnClearing(business);

@@ -96,16 +96,41 @@ async function syncDerivedActivity(): Promise<void> {
     await prisma.platformActivityLog.createMany({ data: rows, skipDuplicates: true });
   }
 
-  for (const payment of payments) {
-    const paid = payment.status === 'PAID';
-    await prisma.platformActivityLog.updateMany({
-      where: { sourceKey: `payment:${payment.id}`, dismissed: false },
-      data: {
-        eventType: paid ? 'APPROVAL' : 'PAYMENT',
-        title: paid ? 'אישור תשלום מנוי' : 'תשלום מנוי',
-        detail: `${payment.business?.name || 'עסק'} · ${ils(payment.amount)} · ${paymentStatusLabel(payment.status)}`,
-      },
+  if (payments.length > 0) {
+    const paymentSourceKeys = payments.map((payment) => `payment:${payment.id}`);
+    const existingLogs = await prisma.platformActivityLog.findMany({
+      where: { sourceKey: { in: paymentSourceKeys }, dismissed: false },
+      select: { id: true, sourceKey: true, eventType: true, title: true, detail: true },
     });
+    const existingByKey = new Map(existingLogs.map((log) => [log.sourceKey, log]));
+    const pendingUpdates: Array<Promise<unknown>> = [];
+
+    for (const payment of payments) {
+      const sourceKey = `payment:${payment.id}`;
+      const existing = existingByKey.get(sourceKey);
+      if (!existing) continue;
+      const paid = payment.status === 'PAID';
+      const nextEventType = paid ? 'APPROVAL' : 'PAYMENT';
+      const nextTitle = paid ? 'אישור תשלום מנוי' : 'תשלום מנוי';
+      const nextDetail = `${payment.business?.name || 'עסק'} · ${ils(payment.amount)} · ${paymentStatusLabel(payment.status)}`;
+      if (existing.eventType === nextEventType && existing.title === nextTitle && existing.detail === nextDetail) {
+        continue;
+      }
+      pendingUpdates.push(
+        prisma.platformActivityLog.update({
+          where: { id: existing.id },
+          data: {
+            eventType: nextEventType,
+            title: nextTitle,
+            detail: nextDetail,
+          },
+        }),
+      );
+    }
+
+    if (pendingUpdates.length > 0) {
+      await Promise.all(pendingUpdates);
+    }
   }
 }
 

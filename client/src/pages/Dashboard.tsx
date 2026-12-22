@@ -1094,7 +1094,24 @@ const Dashboard: React.FC = () => {
                                                             <div className="flex items-center gap-2 justify-end">
                                                                 {isPending ? (
                                                                     <div className="flex items-center gap-1.5" dir="rtl">
-                                                                        <button type="button" onClick={async () => { try { const res = await axiosClient.put(`/appointments/${app.id}/approve`); setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? { ...item, ...(res.data?.appointment || {}), status: 'CONFIRMED' } : item)); showToast('התור אושר ביומן.'); } catch (err: any) { showToast(err.response?.data?.error || 'לא הצלחנו לאשר את התור.'); } }} className="px-2.5 py-1 bg-green-50 text-green-700 border border-green-200 text-[10px] font-bold rounded-lg cursor-pointer">✓ אשר תור</button>
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={async () => {
+                                                                                const previousApp = app;
+                                                                                setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? { ...item, status: 'CONFIRMED' } : item));
+                                                                                try {
+                                                                                    const res = await axiosClient.put(`/appointments/${app.id}/approve`);
+                                                                                    setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? { ...item, ...(res.data?.appointment || {}), status: 'CONFIRMED' } : item));
+                                                                                    showToast('התור אושר ביומן.');
+                                                                                } catch (err: any) {
+                                                                                    setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? previousApp : item));
+                                                                                    showToast(err.response?.data?.error || 'לא הצלחנו לאשר את התור.');
+                                                                                }
+                                                                            }}
+                                                                            className="px-2.5 py-1 bg-green-50 text-green-700 border border-green-200 text-[10px] font-bold rounded-lg cursor-pointer"
+                                                                        >
+                                                                            ✓ אשר תור
+                                                                        </button>
                                                                         <button
                                                                             type="button"
                                                                             onClick={async () => {
@@ -1106,11 +1123,13 @@ const Dashboard: React.FC = () => {
                                                                                     isDanger: true,
                                                                                 });
                                                                                 if (!ok) return;
+                                                                                const previousApp = app;
+                                                                                setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? { ...item, status: 'CANCELED' } : item));
                                                                                 try {
                                                                                     await axiosClient.put(`/appointments/${app.id}/reject`);
-                                                                                    setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? { ...item, status: 'CANCELED' } : item));
                                                                                     showToast('התור נדחה.');
                                                                                 } catch (err: any) {
+                                                                                    setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? previousApp : item));
                                                                                     showToast(err.response?.data?.error || 'לא הצלחנו לדחות את התור.');
                                                                                 }
                                                                             }}
@@ -1180,12 +1199,16 @@ const Dashboard: React.FC = () => {
                                                                             type="button"
                                                                             aria-pressed={Boolean(app.isUnpaid)}
                                                                             onClick={async () => {
+                                                                                const previousApp = app;
+                                                                                const optimisticUnpaid = !app.isUnpaid;
+                                                                                setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? { ...item, isUnpaid: optimisticUnpaid } : item));
                                                                                 try {
-                                                                                    const res = await axiosClient.put(`/appointments/${app.id}/unpaid`, { isUnpaid: !app.isUnpaid });
+                                                                                    const res = await axiosClient.put(`/appointments/${app.id}/unpaid`, { isUnpaid: optimisticUnpaid });
                                                                                     const nextUnpaid = Boolean(res.data?.appointment?.isUnpaid);
                                                                                     setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? { ...item, ...(res.data?.appointment || {}), isUnpaid: nextUnpaid } : item));
                                                                                     showToast(nextUnpaid ? 'התור סומן כלא שולם.' : 'סימון לא שילם הוסר.');
                                                                                 } catch (err: any) {
+                                                                                    setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? previousApp : item));
                                                                                     showToast(err.response?.data?.error || 'לא הצלחנו לעדכן את סימון התשלום.');
                                                                                 }
                                                                             }}
@@ -1205,11 +1228,13 @@ const Dashboard: React.FC = () => {
                                                                                     isDanger: true,
                                                                                 });
                                                                                 if (!ok) return;
+                                                                                const previousApp = app;
+                                                                                setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? { ...item, status: 'CANCELED' } : item));
                                                                                 try {
                                                                                     await axiosClient.put(`/appointments/${app.id}/reject`);
-                                                                                    setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? { ...item, status: 'CANCELED' } : item));
                                                                                     showToast('התור בוטל והסכום עודכן.');
                                                                                 } catch (err: any) {
+                                                                                    setAppointments((prev: any[]) => prev.map((item) => item.id === app.id ? previousApp : item));
                                                                                     showToast(err.response?.data?.error || 'לא הצלחנו לבטל את התור.');
                                                                                 }
                                                                             }}
@@ -1529,21 +1554,32 @@ const Dashboard: React.FC = () => {
                                 onClick={async () => {
                                     const targetApp = noShowConfirmApp;
                                     setNoShowConfirmApp(null);
+                                    setAppointments((prev: any[]) =>
+                                        prev.map((item) =>
+                                            item.id === targetApp.id ? { ...item, status: 'NO_SHOW', isUnpaid: false } : item
+                                        )
+                                    );
                                     try {
                                         const res = await axiosClient.post(`/smart-bi/no-show/${targetApp.id}`);
                                         const updatedClient = res.data?.client;
-                                        setAppointments((prev: any[]) =>
-                                            prev.map((item) =>
-                                                item.id === targetApp.id
-                                                    ? {
-                                                        ...item,
-                                                        status: 'NO_SHOW',
-                                                        client: updatedClient ? { ...item.client, ...updatedClient } : item.client,
-                                                    }
-                                                    : item
-                                            )
-                                        );
+                                        if (updatedClient) {
+                                            setAppointments((prev: any[]) =>
+                                                prev.map((item) =>
+                                                    item.id === targetApp.id
+                                                        ? {
+                                                            ...item,
+                                                            status: 'NO_SHOW',
+                                                            isUnpaid: false,
+                                                            client: { ...item.client, ...updatedClient },
+                                                        }
+                                                        : item
+                                                )
+                                            );
+                                        }
                                     } catch (err: any) {
+                                        setAppointments((prev: any[]) =>
+                                            prev.map((item) => (item.id === targetApp.id ? targetApp : item))
+                                        );
                                         showToast(err.response?.data?.error || 'נכשלנו בעדכון התור.');
                                     }
                                 }}

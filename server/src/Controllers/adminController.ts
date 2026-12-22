@@ -51,7 +51,18 @@ import {
   parseExpenseBody,
 } from '../Services/systemExpenseService';
 import { loadTrafficStats } from '../Services/siteTraffic';
-import { setCachedMaintenanceMode } from '../Services/systemMode';
+import {
+  getCachedPublicSettings,
+  invalidatePublicSettingsCache,
+  setCachedMaintenanceMode,
+} from '../Services/systemMode';
+
+const JERUSALEM_SHORT_DATE_FORMATTER = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Jerusalem',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+});
 
 const BUSINESS_CATEGORIES = ['HAIR_SALON', 'CLINIC', 'BEAUTY_SALON', 'SPA', 'FITNESS_STUDIO'];
 
@@ -132,7 +143,32 @@ export class AdminController {
       const adminId = Number((req as any).user?.userId || (req as any).user?.id);
       const [businesses, totalClients, totalAppointments, totalStaff, supportMessages, supportUnread] = await Promise.all([
         prisma.business.findMany({
-          include: {
+          select: {
+            id: true,
+            name: true,
+            category: true,
+            address: true,
+            contactPhone: true,
+            imageUrl: true,
+            ownerId: true,
+            subscriptionStatus: true,
+            trialEndsAt: true,
+            subscriptionPaidUntil: true,
+            smsQuota: true,
+            smsUsedThisMonth: true,
+            monthlyFee: true,
+            feeSource: true,
+            hasWaitingRoomAddon: true,
+            hasKioskAddon: true,
+            paidWaitingRoomAddon: true,
+            paidKioskAddon: true,
+            paidMonthlySmsQuota: true,
+            pendingDowngradeJson: true,
+            violationReason: true,
+            clearingApiKey: true,
+            clearingPageCode: true,
+            clearingSandbox: true,
+            createdAt: true,
             owner: { select: { id: true, name: true, email: true, phone: true } },
             _count: { select: { appointments: true, staff: true, services: true } }
           },
@@ -270,13 +306,6 @@ export class AdminController {
     try {
       if (!AdminController.verifySuperAdmin(req, res)) return;
 
-      const businesses = await prisma.business.findMany({
-        include: {
-          owner: { select: { id: true, name: true, email: true, phone: true } }
-        },
-        orderBy: { createdAt: 'asc' }
-      });
-
       // 1. גבייה בפועל לפי חודש ולפי עסק, ואז רווחיות החודש הנוכחי
       const now = new Date();
       const jerusalemNow = jerusalemMonthKey(now);
@@ -312,7 +341,20 @@ export class AdminController {
       const historyStart = new Date(now.getFullYear(), now.getMonth() - (monthCount - 1), 1);
       historyStart.setDate(historyStart.getDate() - 2);
       const monthKeys = monthSlots.map((slot) => slot.key);
-      const [paidPayments, reminders] = await Promise.all([
+      const [businesses, paidPayments, reminders, systemExpenses] = await Promise.all([
+        prisma.business.findMany({
+          select: {
+            id: true,
+            name: true,
+            subscriptionStatus: true,
+            subscriptionPaidUntil: true,
+            monthlyFee: true,
+            smsUsedThisMonth: true,
+            createdAt: true,
+            owner: { select: { name: true } },
+          },
+          orderBy: { createdAt: 'asc' },
+        }),
         prisma.platformPayment.findMany({
           where: {
             status: 'PAID',
@@ -324,6 +366,7 @@ export class AdminController {
           where: { type: 'REMINDER', createdAt: { gte: historyStart } },
           select: { createdAt: true },
         }),
+        prisma.systemExpense.findMany(),
       ]);
       const paidByMonth = new Map<string, number>();
       const payersByMonth = new Map<string, Set<number>>();
@@ -379,7 +422,7 @@ export class AdminController {
         businessBreakdown.reduce((sum, b) => sum + b.smsCost, 0).toFixed(2)
       );
 
-      const systemExpenses = await prisma.systemExpense.findMany();
+      const jerusalemToday = JERUSALEM_SHORT_DATE_FORMATTER.format(now);
       const monthlyHistory = [];
       let usesCollectedRevenue = false;
       for (const slot of monthSlots) {
@@ -394,12 +437,6 @@ export class AdminController {
         if (isCurrent && collected > 0) usesCollectedRevenue = true;
         const payers = payersByMonth.get(slot.key) || new Set<number>();
         const activeIds = isCurrent ? new Set<number>([...paidActiveIds, ...payers]) : payers;
-        const jerusalemToday = new Intl.DateTimeFormat('en-GB', {
-          timeZone: 'Asia/Jerusalem',
-          day: '2-digit',
-          month: '2-digit',
-          year: 'numeric',
-        }).format(now);
         monthlyHistory.push({
           monthKey: slot.key,
           monthLabel: slot.label,
@@ -452,16 +489,17 @@ export class AdminController {
    */
     public static async getSystemSettings(req: Request, res: Response, next: NextFunction): Promise<void> {
         try {
-          let settings = await prisma.systemSettings.findUnique({ where: { id: 1 } });
-          if (!settings) {
-            settings = await prisma.systemSettings.create({
+          const settings = await getCachedPublicSettings(async () => {
+            const [existingSettings, contact] = await Promise.all([
+              prisma.systemSettings.findUnique({ where: { id: 1 } }),
+              resolvePlatformSupportContact(),
+            ]);
+            const resolved = existingSettings || await prisma.systemSettings.create({
               data: { id: 1, supportPhone: '972500000000' },
             });
-          }
-          const contact = await resolvePlatformSupportContact();
-          res.status(200).json({
-            settings: toPublicSettings(settings as unknown as Record<string, unknown>, contact),
+            return toPublicSettings(resolved as unknown as Record<string, unknown>, contact);
           });
+          res.status(200).json({ settings });
         } catch (error) {
           next(error);
         }
@@ -616,6 +654,8 @@ export class AdminController {
 
           if (data.maintenanceMode !== undefined) {
             setCachedMaintenanceMode(Boolean(settings.maintenanceMode));
+          } else {
+            invalidatePublicSettingsCache();
           }
 
           let syncedBusinesses = 0;
@@ -706,6 +746,7 @@ export class AdminController {
             },
           });
 
+          invalidatePublicSettingsCache();
           const contact = await resolvePlatformSupportContact();
 
           res.status(200).json({

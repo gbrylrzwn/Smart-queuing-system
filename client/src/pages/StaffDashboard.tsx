@@ -219,18 +219,29 @@ const StaffDashboard: React.FC = () => {
   };
 
   const changeAppointmentStatus = async (app: any, status: 'IN_PROGRESS' | 'COMPLETED' | 'NO_SHOW') => {
+    const previousApp = app;
+    const optimisticNext = {
+      ...app,
+      status: status === 'COMPLETED' ? 'PAID' : status === 'IN_PROGRESS' ? 'CONFIRMED' : status,
+      calledAt: status === 'NO_SHOW' ? null : app.calledAt || new Date().toISOString(),
+      ...(status === 'NO_SHOW' ? { isUnpaid: false } : {}),
+    };
+    setAppointments((prev) => prev.map((item) => item.id === app.id ? optimisticNext : item));
+    setSelectedAppointment((current: any) => current?.id === app.id ? optimisticNext : current);
     try {
       const res = await axiosClient.patch(`/staff/appointments/${app.id}/status`, { status });
-      const updated = res.data?.appointment || { status: status === 'COMPLETED' ? 'PAID' : status === 'IN_PROGRESS' ? 'CONFIRMED' : status };
+      const updated = res.data?.appointment || { status: optimisticNext.status };
       const next = {
-        ...app,
+        ...optimisticNext,
         ...updated,
-        calledAt: status === 'NO_SHOW' ? null : updated.calledAt || new Date().toISOString(),
+        calledAt: status === 'NO_SHOW' ? null : updated.calledAt || optimisticNext.calledAt,
       };
       setAppointments((prev) => prev.map((item) => item.id === app.id ? { ...item, ...next } : item));
       setSelectedAppointment((current: any) => current?.id === app.id ? { ...current, ...next } : current);
       showToast(status === 'NO_SHOW' ? 'התור סומן כאי-הגעה.' : status === 'COMPLETED' ? 'הטיפול הושלם.' : 'התור בטיפול.');
     } catch (err: any) {
+      setAppointments((prev) => prev.map((item) => item.id === app.id ? previousApp : item));
+      setSelectedAppointment((current: any) => current?.id === app.id ? previousApp : current);
       showToast(err.response?.data?.error || 'לא הצלחנו לעדכן את סטטוס התור.');
     }
   };
@@ -269,15 +280,7 @@ const StaffDashboard: React.FC = () => {
     }
   }, [searchParams, navigate]);
 
-  useEffect(() => {
-    if (accessSuspended) return;
-    const timerId = window.setInterval(() => {
-      axiosClient.get('/staff/my-dashboard?access=1').catch((err: any) => {
-        if (err?.response?.data?.code === 'BUSINESS_SUSPENDED') setAccessSuspended(true);
-      });
-    }, 15000);
-    return () => window.clearInterval(timerId);
-  }, [accessSuspended]);
+  // בדיקת השעיית העסק מנוהלת באופן מרכזי ב-ProtectedRoute (מונע polling כפול לאותו Endpoint)
 
   useEffect(() => {
     if (accessSuspended || (!staff?.business?.hasWaitingRoomAddon && !staff?.business?.hasKioskAddon)) return;
@@ -572,13 +575,19 @@ const StaffDashboard: React.FC = () => {
                                 aria-pressed={Boolean(app.isUnpaid)}
                                 onClick={async (event) => {
                                   event.stopPropagation();
+                                  const previousApp = app;
+                                  const optimisticUnpaid = !app.isUnpaid;
+                                  setAppointments((prev) => prev.map((item) => item.id === app.id ? { ...item, isUnpaid: optimisticUnpaid } : item));
+                                  setSelectedAppointment((current: any) => current?.id === app.id ? { ...current, isUnpaid: optimisticUnpaid } : current);
                                   try {
-                                    const res = await axiosClient.patch(`/staff/appointments/${app.id}/unpaid`, { isUnpaid: !app.isUnpaid });
+                                    const res = await axiosClient.patch(`/staff/appointments/${app.id}/unpaid`, { isUnpaid: optimisticUnpaid });
                                     const nextUnpaid = Boolean(res.data?.appointment?.isUnpaid);
                                     setAppointments((prev) => prev.map((item) => item.id === app.id ? { ...item, ...(res.data?.appointment || {}), isUnpaid: nextUnpaid } : item));
                                     setSelectedAppointment((current: any) => current?.id === app.id ? { ...current, ...(res.data?.appointment || {}), isUnpaid: nextUnpaid } : current);
                                     showToast(nextUnpaid ? 'התור סומן כלא שולם.' : 'סימון לא שילם הוסר.');
                                   } catch (err: any) {
+                                    setAppointments((prev) => prev.map((item) => item.id === app.id ? previousApp : item));
+                                    setSelectedAppointment((current: any) => current?.id === app.id ? previousApp : current);
                                     showToast(err.response?.data?.error || 'אין הרשאה לעדכן את התור.');
                                   }
                                 }}

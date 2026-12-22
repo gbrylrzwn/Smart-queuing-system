@@ -1,15 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
 import { showConfirm, showToast } from '../components/common/GlobalAlertModal';
 import { SupportImageButton, SupportImagePreview, SupportMessageImage } from '../components/support/SupportImageAttachment';
-import InfrastructureQuickLinks from '../components/admin/InfrastructureQuickLinks';
-import UserAdminPanel from '../components/admin/UserAdminPanel';
-import TrafficPanel from '../components/admin/TrafficPanel';
 import HebrewDatePicker from '../components/common/HebrewDatePicker';
 import { formatHebrewFullDate } from '../utils/hebrewCalendar';
+
+const InfrastructureQuickLinks = lazy(() => import('../components/admin/InfrastructureQuickLinks'));
+const UserAdminPanel = lazy(() => import('../components/admin/UserAdminPanel'));
+const TrafficPanel = lazy(() => import('../components/admin/TrafficPanel'));
+
+const AdminTabFallback: React.FC = () => (
+    <div className="py-12 text-center text-sm font-bold text-slate-500">טוען מודול...</div>
+);
 
 const toInternationalPhone = (raw?: string | null) => {
     const digits = String(raw || '').replace(/\D/g, '');
@@ -290,9 +295,11 @@ const AdminDashboard: React.FC = () => {
     const fetchAllAdminData = async () => {
         try {
             setLoading(true);
-            const [overviewRes, financeRes] = await Promise.all([
+            const [overviewRes, financeRes, settingsRes, smsAlertRes] = await Promise.all([
                 axiosClient.get('/admin/overview'),
                 axiosClient.get('/admin/financial-report', { params: { months: Math.min(36, Math.max(1, Math.floor(Number(historyMonths) || 1))) } }),
+                axiosClient.get('/admin/settings'),
+                axiosClient.get('/admin/sms-provider-alert').catch(() => ({ data: { exhausted: false } })),
             ]);
 
             const bizList = overviewRes.data.businesses || [];
@@ -301,6 +308,7 @@ const AdminDashboard: React.FC = () => {
             setSupportMessages(overviewRes.data.supportMessages || []);
             setSupportUnread(Number(overviewRes.data.stats?.supportUnread || 0));
             setFinancialData(financeRes.data);
+            setSmsProviderAlert(Boolean(smsAlertRes.data?.exhausted));
             loadSupportConversations().catch(() => undefined);
 
             const initialFees: { [id: number]: string } = {};
@@ -314,7 +322,6 @@ const AdminDashboard: React.FC = () => {
             });
             setQuotaEdits(initialQuotas);
 
-            const settingsRes = await axiosClient.get('/admin/settings');
             if (settingsRes.data?.settings) {
                 const s = settingsRes.data.settings;
                 setIsMaintenanceMode(Boolean(s.isMaintenanceMode ?? s.maintenanceMode));
@@ -325,13 +332,7 @@ const AdminDashboard: React.FC = () => {
                 if (s.defaultTrialDays !== undefined) {
                     setDefaultTrialDays(String(s.defaultTrialDays));
                 }
-
             }
-
-
-
-
-
         } catch (err: any) {
             showToast(err.response?.data?.error || 'אין לך הרשאה לצפות במסך זה.');
             navigate('/');
@@ -347,7 +348,6 @@ const AdminDashboard: React.FC = () => {
             return;
         }
         fetchAllAdminData();
-        axiosClient.get('/admin/sms-provider-alert').then((res) => setSmsProviderAlert(Boolean(res.data?.exhausted))).catch(() => undefined);
     }, [user?.id, user?.role]);
 
     useEffect(() => {
@@ -899,7 +899,11 @@ const AdminDashboard: React.FC = () => {
                                 </p>
                             </div>
                     </div>
-                    {activeTab === 'LINKS' && <InfrastructureQuickLinks />}
+                    {activeTab === 'LINKS' && (
+                        <Suspense fallback={<AdminTabFallback />}>
+                            <InfrastructureQuickLinks />
+                        </Suspense>
+                    )}
                     {activeTab === 'BUSINESSES' && (
                     <>
                     <div className={`p-5 sm:px-6 rounded-2xl border shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 min-w-0 transition-colors ${isMaintenanceMode ? 'bg-red-50 border-red-200' : 'bg-white border-gray-100'}`}>
@@ -943,7 +947,11 @@ const AdminDashboard: React.FC = () => {
                     </>
                     )}
 
-                    {activeTab === 'USERS' && <UserAdminPanel currentUserId={user?.id} />}
+                    {activeTab === 'USERS' && (
+                        <Suspense fallback={<AdminTabFallback />}>
+                            <UserAdminPanel currentUserId={user?.id} />
+                        </Suspense>
+                    )}
 
                     {activeTab === 'SUPPORT' && (() => {
                         const query = supportQuery.trim().toLowerCase();
@@ -2087,7 +2095,11 @@ const AdminDashboard: React.FC = () => {
                             </div>
                         </div>
                     )}
-                    {activeTab === 'TRAFFIC' && <TrafficPanel />}
+                    {activeTab === 'TRAFFIC' && (
+                        <Suspense fallback={<AdminTabFallback />}>
+                            <TrafficPanel />
+                        </Suspense>
+                    )}
                     {activeTab === 'HISTORY' && (
                         <div className="bg-white rounded-3xl border border-gray-100 shadow-xs overflow-hidden">
                             <form

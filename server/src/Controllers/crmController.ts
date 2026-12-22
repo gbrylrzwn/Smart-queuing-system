@@ -12,7 +12,10 @@ export class CrmController {
       const clientId = Number(req.params.clientId);
       const userId = Number((req as any).user?.userId || (req as any).user?.id);
 
-      const business = await prisma.business.findUnique({ where: { id: businessId } });
+      const business = await prisma.business.findUnique({
+        where: { id: businessId },
+        select: { id: true, ownerId: true },
+      });
       if (!business || business.ownerId !== userId) {
         res.status(403).json({ error: 'אין לך הרשאה לצפות בתיק לקוח של עסק זה.' });
         return;
@@ -33,10 +36,18 @@ export class CrmController {
         }),
         prisma.appointment.findMany({
           where: { businessId, clientId },
-          include: {
-            service: true,
-            staff: true,
-            clientPackage: true,
+          select: {
+            id: true,
+            date: true,
+            startTime: true,
+            endTime: true,
+            status: true,
+            staffName: true,
+            isUnpaid: true,
+            clientPackageId: true,
+            service: { select: { id: true, name: true, price: true, durationMinutes: true } },
+            staff: { select: { id: true, name: true } },
+            clientPackage: { select: { id: true, title: true, remainingSessions: true, totalSessions: true } },
           },
           orderBy: [{ date: 'desc' }, { startTime: 'desc' }],
           take: 200,
@@ -139,7 +150,7 @@ export class CrmController {
 
       const note = await prisma.clientNote.findUnique({
         where: { id: noteId },
-        include: { business: true },
+        select: { id: true, business: { select: { ownerId: true } } },
       });
 
       if (!note || note.business.ownerId !== userId) {

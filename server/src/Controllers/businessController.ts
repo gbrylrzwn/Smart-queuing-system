@@ -41,6 +41,13 @@ import {
   mobilePhoneError,
 } from '../Utils/inputValidation';
 
+const JERUSALEM_DATE_KEY_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Jerusalem',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
 export class BusinessController {
 
 
@@ -105,17 +112,16 @@ export class BusinessController {
         businessProfile = await prisma.business.findUnique({
           where: { id: businessId },
           include: {
+            owner: { select: { phone: true } },
             services: true,
             workingHours: true,
             staff: {
               include: {
                 workingHours: true,
                 breaks: true,
-                services: true
+                services: { select: { id: true, name: true, price: true, durationMinutes: true } }
               }
             }
-
-
           }
         });
       } catch (prismaError) {
@@ -124,6 +130,7 @@ export class BusinessController {
         const basicProfile = await prisma.business.findUnique({
           where: { id: businessId },
           include: {
+            owner: { select: { phone: true } },
             services: true,
             workingHours: true
           }
@@ -142,16 +149,11 @@ export class BusinessController {
         return;
       }
 
-      let contactPhone = String(businessProfile.contactPhone || '').trim();
-      if (!contactPhone && businessProfile.ownerId) {
-        const owner = await prisma.user.findUnique({
-          where: { id: businessProfile.ownerId },
-          select: { phone: true },
-        });
-        contactPhone = String(owner?.phone || '').trim();
-      }
+      const ownerPhone = String((businessProfile as any).owner?.phone || '').trim();
+      const contactPhone = String(businessProfile.contactPhone || '').trim() || ownerPhone;
 
       const publicBusiness = { ...businessProfile, contactPhone: contactPhone || null } as any;
+      delete publicBusiness.owner;
       delete publicBusiness.clearingApiKey;
       delete publicBusiness.clearingPageCode;
       delete publicBusiness.googleRefreshToken;
@@ -222,7 +224,12 @@ export class BusinessController {
         businessProfile.kioskDisplayPin = kioskDisplayPin;
       }
 
-      if (businessProfile?.id) {
+      if (
+        businessProfile?.id &&
+        businessProfile.subscriptionPaidUntil &&
+        businessProfile.pendingDowngradeJson &&
+        new Date(businessProfile.subscriptionPaidUntil).getTime() <= Date.now()
+      ) {
         const settled = await settleExpiredPaidCycle(businessProfile.id);
         if (settled) businessProfile = { ...businessProfile, ...settled };
       }
@@ -1333,36 +1340,48 @@ export class BusinessController {
 
     if (affected.length === 0) return 0;
 
+    const packageRefunds = new Map<number, number>();
+    for (const appointment of affected) {
+      if (appointment.clientPackageId) {
+        packageRefunds.set(appointment.clientPackageId, (packageRefunds.get(appointment.clientPackageId) || 0) + 1);
+      }
+    }
+
     await prisma.$transaction(async (tx) => {
-      for (const appointment of affected) {
-        await tx.appointment.update({
-          where: { id: appointment.id },
-          data: { status: 'CANCELED' },
-        });
-        if (appointment.clientPackageId) {
-          await tx.clientPackage.update({
-            where: { id: appointment.clientPackageId },
-            data: { remainingSessions: { increment: 1 } },
-          });
-        }
+      await tx.appointment.updateMany({
+        where: { id: { in: affected.map((appointment) => appointment.id) } },
+        data: { status: 'CANCELED' },
+      });
+      if (packageRefunds.size > 0) {
+        await Promise.all(
+          Array.from(packageRefunds.entries()).map(([packageId, count]) =>
+            tx.clientPackage.update({
+              where: { id: packageId },
+              data: { remainingSessions: { increment: count } },
+            }),
+          ),
+        );
       }
     });
 
     const reasonLine = reason ? ` סיבת הסגירה: ${reason}.` : '';
-    for (const appointment of affected) {
-      if (!appointment.clientId) continue;
-      const dateLabel = QueueService.formatJerusalemDotted(new Date(appointment.date));
-      const serviceName = appointment.service?.name || 'טיפול';
-      await NotificationService.notifyUser({
-        userId: appointment.clientId,
-        businessId: business.id,
-        phone: appointment.client?.phone,
-        email: appointment.client?.email,
-        title: 'התור בוטל — העסק סגור',
-        message: `שלום ${appointment.client?.name || ''}, התור שלך ב-${business.name} ל-${serviceName} בתאריך ${dateLabel} בשעה ${appointment.startTime} בוטל כי העסק סגור בתאריך זה.${reasonLine} הביטול אינו נספר נגד ציון האמינות שלך.`,
-        type: 'CANCEL',
-      });
-    }
+    await Promise.allSettled(
+      affected
+        .filter((appointment) => Boolean(appointment.clientId))
+        .map((appointment) => {
+          const dateLabel = QueueService.formatJerusalemDotted(new Date(appointment.date));
+          const serviceName = appointment.service?.name || 'טיפול';
+          return NotificationService.notifyUser({
+            userId: appointment.clientId!,
+            businessId: business.id,
+            phone: appointment.client?.phone,
+            email: appointment.client?.email,
+            title: 'התור בוטל — העסק סגור',
+            message: `שלום ${appointment.client?.name || ''}, התור שלך ב-${business.name} ל-${serviceName} בתאריך ${dateLabel} בשעה ${appointment.startTime} בוטל כי העסק סגור בתאריך זה.${reasonLine} הביטול אינו נספר נגד ציון האמינות שלך.`,
+            type: 'CANCEL',
+          });
+        }),
+    );
 
     return affected.length;
   }
@@ -2485,7 +2504,16 @@ export class BusinessController {
       const [appointments, totalHistory] = await Promise.all([
         prisma.appointment.findMany({
           where: historyWhere,
-          include: {
+          select: {
+            id: true,
+            clientId: true,
+            walkInName: true,
+            staffName: true,
+            status: true,
+            isUnpaid: true,
+            date: true,
+            startTime: true,
+            endTime: true,
             client: { select: { id: true, name: true, phone: true } },
             service: { select: { id: true, name: true, price: true } },
             staff: { select: { id: true, name: true } },
@@ -2512,12 +2540,7 @@ export class BusinessController {
         const serviceName = appointment.service?.name || 'שירות';
         const price = Number(appointment.service?.price || 0);
         const spend = kind === 'COMPLETED' ? price : 0;
-        const dateKey = new Intl.DateTimeFormat('en-CA', {
-          timeZone: 'Asia/Jerusalem',
-          year: 'numeric',
-          month: '2-digit',
-          day: '2-digit',
-        }).format(appointment.date);
+        const dateKey = JERUSALEM_DATE_KEY_FORMATTER.format(appointment.date);
         return {
           id: appointment.id,
           clientId: appointment.clientId,

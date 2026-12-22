@@ -229,15 +229,35 @@ export async function syncTierPrices(pricing: GatewayPricing): Promise<number> {
     select: { id: true, clearingApiKey: true, clearingPageCode: true, monthlyFee: true },
   });
 
-  let updated = 0;
+  const ownIds: number[] = [];
+  const managedIds: number[] = [];
   for (const business of businesses) {
-    const nextFee = tierMonthlyPrice(hasOwnClearing(business), pricing);
+    const own = hasOwnClearing(business);
+    const nextFee = tierMonthlyPrice(own, pricing);
     if (Number(business.monthlyFee) === nextFee) continue;
-    await prisma.business.update({
-      where: { id: business.id },
-      data: { monthlyFee: nextFee, feeSource: 'TIER' },
-    });
-    updated += 1;
+    if (own) ownIds.push(business.id);
+    else managedIds.push(business.id);
   }
-  return updated;
+
+  const updates: Array<Promise<{ count: number }>> = [];
+  if (ownIds.length > 0) {
+    updates.push(
+      prisma.business.updateMany({
+        where: { id: { in: ownIds } },
+        data: { monthlyFee: pricing.ownGatewayMonthlyPrice, feeSource: 'TIER' },
+      }),
+    );
+  }
+  if (managedIds.length > 0) {
+    updates.push(
+      prisma.business.updateMany({
+        where: { id: { in: managedIds } },
+        data: { monthlyFee: pricing.managedGatewayMonthlyPrice, feeSource: 'TIER' },
+      }),
+    );
+  }
+
+  if (updates.length === 0) return 0;
+  const results = await Promise.all(updates);
+  return results.reduce((sum, result) => sum + result.count, 0);
 }

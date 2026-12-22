@@ -154,7 +154,7 @@ const AppRouterContent: React.FC<{ shellAssistant: boolean }> = ({ shellAssistan
     return () => {
       active = false;
     };
-  }, [user?.role, pathname]);
+  }, [user?.role]);
 
   useEffect(() => {
     const onSettingsUpdated = (event: Event) => {

@@ -1,5 +1,6 @@
 import { clearClientStorage } from '../utils/clearClientStorage';
 import { getOrCreateDeviceId } from '../utils/deviceId';
+import { getCachedOrLoad, invalidateCacheForMutation } from './requestCache';
 
 const baseURL = (process.env.REACT_APP_API_URL || 'http://localhost:5000/api').replace(/\/$/, '');
 
@@ -81,8 +82,20 @@ async function request(method: string, path: string, body?: unknown, attempt = 0
 }
 
 export const http = {
-  get: (path: string) => request('GET', path),
-  post: (path: string, body?: unknown) => request('POST', path, body),
-  put: (path: string, body?: unknown) => request('PUT', path, body),
-  delete: (path: string, body?: unknown) => request('DELETE', path, body),
+  get: (path: string) => getCachedOrLoad(path, () => request('GET', path)),
+  post: async (path: string, body?: unknown) => {
+    const res = await request('POST', path, body);
+    invalidateCacheForMutation(path);
+    return res;
+  },
+  put: async (path: string, body?: unknown) => {
+    const res = await request('PUT', path, body);
+    invalidateCacheForMutation(path);
+    return res;
+  },
+  delete: async (path: string, body?: unknown) => {
+    const res = await request('DELETE', path, body);
+    invalidateCacheForMutation(path);
+    return res;
+  },
 };

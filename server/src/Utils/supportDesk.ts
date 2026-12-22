@@ -403,33 +403,35 @@ export async function suggestAdminReply(businessId: number): Promise<string> {
 }
 
 export async function listSupportConversations() {
-  const threads = await prisma.supportThread.findMany({
-    orderBy: { updatedAt: 'desc' },
-    include: {
-      business: {
-        select: {
-          id: true,
-          name: true,
-          subscriptionStatus: true,
-          owner: { select: { id: true, name: true, phone: true, email: true } },
+  const [threads, unreadRows] = await Promise.all([
+    prisma.supportThread.findMany({
+      orderBy: { updatedAt: 'desc' },
+      include: {
+        business: {
+          select: {
+            id: true,
+            name: true,
+            subscriptionStatus: true,
+            owner: { select: { id: true, name: true, phone: true, email: true } },
+          },
+        },
+        messages: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: { body: true, imageUrl: true, createdAt: true },
         },
       },
-      messages: {
-        orderBy: { createdAt: 'desc' },
-        take: 1,
+    }),
+    prisma.supportMessage.findMany({
+      where: {
+        readByAdmin: false,
+        isAutoReply: false,
+        fromPlatform: false,
+        sender: { role: { not: 'SUPER_ADMIN' } },
       },
-    },
-  });
-
-  const unreadRows = await prisma.supportMessage.findMany({
-    where: {
-      readByAdmin: false,
-      isAutoReply: false,
-      fromPlatform: false,
-      sender: { role: { not: 'SUPER_ADMIN' } },
-    },
-    select: { thread: { select: { businessId: true } } },
-  });
+      select: { thread: { select: { businessId: true } } },
+    }),
+  ]);
   const unreadByBusiness = new Map<number, number>();
   for (const row of unreadRows) {
     const businessId = row.thread.businessId;

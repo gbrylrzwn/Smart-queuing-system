@@ -1,6 +1,7 @@
-import axios, { AxiosInstance, InternalAxiosRequestConfig, AxiosResponse, AxiosError } from 'axios';
+import axios, { AxiosInstance, InternalAxiosRequestConfig, AxiosResponse, AxiosError, AxiosRequestConfig } from 'axios';
 import { clearClientStorage } from '../utils/clearClientStorage';
 import { getOrCreateDeviceId } from '../utils/deviceId';
+import { getCachedOrLoad, getCacheTtlMs, invalidateCacheForMutation } from './requestCache';
 
 interface RetryAxiosRequestConfig extends InternalAxiosRequestConfig {
   _retryCount?: number;
@@ -33,6 +34,10 @@ axiosClient.interceptors.request.use(
 
 axiosClient.interceptors.response.use(
   (response: AxiosResponse): AxiosResponse => {
+    const method = String(response.config?.method || 'get').toLowerCase();
+    if (method !== 'get' && response.config?.url) {
+      invalidateCacheForMutation(response.config.url);
+    }
     return response;
   },
   async (error: AxiosError) => {
@@ -74,5 +79,27 @@ axiosClient.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+const rawAxiosGet = axiosClient.get.bind(axiosClient);
+axiosClient.get = (async (
+  url: string,
+  config?: AxiosRequestConfig<any>,
+): Promise<any> => {
+  const hasParams = Boolean(config?.params && Object.keys(config.params).length > 0);
+  if (!hasParams && getCacheTtlMs(url) > 0) {
+    const payload = await getCachedOrLoad(url, async () => {
+      const response = await rawAxiosGet(url, config);
+      return { data: response.data, status: response.status };
+    });
+    return {
+      data: payload.data,
+      status: payload.status,
+      statusText: 'OK',
+      headers: {},
+      config: (config || {}) as InternalAxiosRequestConfig<any>,
+    };
+  }
+  return rawAxiosGet(url, config);
+}) as typeof axiosClient.get;
 
 export default axiosClient;

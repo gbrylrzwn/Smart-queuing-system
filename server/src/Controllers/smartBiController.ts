@@ -9,7 +9,14 @@ export class SmartBiController {
 
       const appointment = await prisma.appointment.findUnique({
         where: { id: appointmentId },
-        include: { business: true, client: true },
+        select: {
+          id: true,
+          date: true,
+          startTime: true,
+          clientId: true,
+          business: { select: { ownerId: true } },
+          client: { select: { noShowCount: true } },
+        },
       });
 
       if (!appointment || appointment.business.ownerId !== ownerId) {
@@ -98,7 +105,7 @@ export class SmartBiController {
 
       const business = await prisma.business.findFirst({
         where: { ownerId },
-        include: { services: true },
+        select: { id: true, name: true, flashDiscountPercent: true },
       });
 
       if (!business) {
@@ -120,8 +127,10 @@ export class SmartBiController {
           isDeleted: false,
           date: { gte: lookbackStart },
         },
-
-        include: {
+        select: {
+          clientId: true,
+          date: true,
+          status: true,
           client: {
             select: { id: true, name: true, phone: true, email: true, reliabilityScore: true, noShowCount: true },
           },

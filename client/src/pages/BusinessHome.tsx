@@ -20,16 +20,16 @@ const BusinessHome: React.FC = () => {
             setLoading(true);
             setError(null);
 
-            // 1. שליפת פרופיל העסק המעודכן
-            const businessRes = await axiosClient.get('/business/my-business');
+            // 1. שליפת פרופיל העסק והדוח הפיננסי במקביל (פרופיל העסק מנוצל מה-Cache המשותף של ProtectedRoute)
+            const [businessRes, financeRes] = await Promise.all([
+                axiosClient.get('/business/my-business'),
+                axiosClient.get('/appointments/financial-report'),
+            ]);
             const bData = businessRes.data.business;
             setBusinessBusiness(bData);
-
-            // 2. שליפת הדוח הכספי מה-Endpoint הפיננסי
-            const financeRes = await axiosClient.get('/appointments/financial-report');
             setFinancialData(financeRes.data);
 
-            // 3. הגדרת תאריך היום ושליפת התורים בסדר הכרונולוגי הנכון עם העברת Token מאובטח
+            // 2. שליפת התורים של היום עבור העסק
             if (bData) {
                 const todayStr = new Date().toISOString().split('T')[0];
 

@@ -67,7 +67,8 @@ model User {
     staffProfile     Staff?         @relation("StaffUserAccount")
   supportMessages  SupportMessage[] @relation("SupportMessageSender")
 
-
+  @@index([role, createdAt])
+  @@index([isBlocked])
 }
 
 // טבלת העסקים במערכת
@@ -135,6 +136,9 @@ clientPackages  ClientPackage[]
 
   @@index([ownerId])
   @@index([subscriptionStatus])
+  @@index([category])
+  @@index([subscriptionStatus, trialEndsAt])
+  @@index([createdAt])
 }
 
 enum SupportStatus {
@@ -175,6 +179,8 @@ model SupportMessage {
 
   @@index([threadId, createdAt])
   @@index([readByAdmin])
+  @@index([threadId, readByAdmin])
+  @@index([threadId, readByOwner])
 }
 
 model Staff {
@@ -216,6 +222,8 @@ model StaffBreak {
   day       Int
   startTime String
   endTime   String
+
+  @@index([staffId, day])
 }
 
 // טבלת השירותים שהעסק מציע - מעודכן עם Cascade
@@ -273,10 +281,15 @@ clientPackage   ClientPackage?    @relation(fields: [clientPackageId], reference
 
   @@unique([businessId, ticketDayKey, queueTicketNumber], map: "appointment_daily_ticket")
   @@index([businessId, date])
+  @@index([businessId, date, startTime])
   @@index([businessId, status, date])
   @@index([businessId, staffId, date])
   @@index([businessId, isDeleted, date])
+  @@index([staffId, date])
+  @@index([status, date])
   @@index([clientId, date])
+  @@index([clientId, status, date])
+  @@index([serviceId])
 }
 
 model Favorite {
@@ -290,6 +303,7 @@ model Favorite {
   business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
 
   @@unique([userId, businessId]) // מונע שמירה כפולה של אותו עסק על ידי אותו משתמש
+  @@index([businessId])
 }
 
 // טבלת שעות הפעילות והאילוצים של העסק - מעודכן עם Cascade
@@ -322,6 +336,7 @@ model BlockedTime {
   createdAt  DateTime @default(now())
 
   @@index([businessId, date])
+  @@index([businessId, staffId, date])
 }
 
 // טבלת התראות ותזכורות חיות למשתמשים (בעלי עסקים ולקוחות)
@@ -336,6 +351,8 @@ model Notification {
   createdAt DateTime @default(now())
 
   @@index([userId, createdAt])
+  @@index([userId, isRead])
+  @@index([type, createdAt])
 }
 
 // הגדרות פלטפורמה ראשיות (מנהל מערכת)
@@ -402,6 +419,9 @@ model PlatformPayment {
 
   @@index([businessId, createdAt])
   @@index([status])
+  @@index([billingMonth])
+  @@index([status, billingMonth])
+  @@index([status, createdAt])
 }
 
 // הערות מטפל פרטיות בתיק הלקוח (CRM)
@@ -441,6 +461,8 @@ model Passkey {
   createdAt  DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model Review {
@@ -456,6 +478,7 @@ model Review {
   createdAt     DateTime    @default(now())
 
   @@index([businessId, createdAt])
+  @@index([clientId])
 }
 // טבלת חשבוניות וקבלות דיגיטליות לבעלי עסקים (מופרדת ומאובטחת לכל עסק)
 model Invoice {
@@ -483,6 +506,8 @@ model Invoice {
   @@index([gatewayProcessId])
   @@index([businessId, issuedAt])
   @@index([businessId, appointmentId])
+  @@index([businessId, paymentStatus])
+  @@index([clientPhone])
 }
 model ServicePackage {
   id             Int             @id @default(autoincrement())
@@ -520,6 +545,7 @@ model ClientPackage {
   appointments      Appointment[]
 
   @@index([clientId, businessId])
+  @@index([businessId])
 }
 
 // רשימת המתנה ליום מלא — נשמרת עד שיבוץ אוטומטי או עד סוף היום
@@ -538,6 +564,8 @@ model Waitlist {
 
   @@unique([clientId, businessId, serviceId, date])
   @@index([businessId, date])
+  @@index([businessId, staffId, date])
+  @@index([clientId, date])
 }
 
 // יומן פעילות פלטפורמה למנהל המערכת. מחיקה מסמנת dismissed כדי שסנכרון היסטורי לא יחזיר את הרשומה.
@@ -566,6 +594,7 @@ model StaffHistoryHide {
   purged        Boolean  @default(false)
 
   @@unique([staffId, appointmentId], map: "StaffHistoryHide_staff_appointment_key")
+  @@index([appointmentId])
 }
 
 // שיחות עוזר ה-AI נוצרות גם בזמן ריצה. המודל כאן מונע מ-prisma db push למחוק את הטבלה.

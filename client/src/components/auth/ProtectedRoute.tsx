@@ -96,6 +96,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, enforceCl
     }
 
     const timerId = window.setInterval(() => {
+      if (document.hidden) return;
       checkStaffAccess(true);
     }, 15000);
 
