@@ -548,7 +548,7 @@ const Home: React.FC = () => {
       </header>
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-12">
-        <form onSubmit={handleSearchSubmit} className="sq-search bg-white p-5 rounded-2xl shadow-xl border border-gray-100 -mt-24 relative z-10 flex flex-col md:flex-row gap-4 items-center justify-between min-h-[14rem] md:min-h-[5.625rem]" dir="rtl">
+        <form onSubmit={handleSearchSubmit} className="sq-search sq-card p-5 -mt-24 relative z-10 flex flex-col md:flex-row gap-4 items-center justify-between min-h-[14rem] md:min-h-[5.625rem]" dir="rtl">
           <div className="w-full md:flex-1 relative text-right" dir="rtl">
             <div className="absolute inset-y-0 right-0 pr-3.5 flex items-center pointer-events-none text-gray-600">
               <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">

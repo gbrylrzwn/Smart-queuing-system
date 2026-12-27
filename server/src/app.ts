@@ -29,6 +29,7 @@ import path from 'path';
 import staffRoutes from './Routes/staffRoutes';
 import queueRoutes from './Routes/queueRoutes';
 import analyticsRoutes from './Routes/analyticsRoutes';
+import receiptRoutes from './Routes/receiptRoutes';
 
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
@@ -111,7 +112,7 @@ const corsOptions: cors.CorsOptions = {
     }
   },
   credentials: true,
-  allowedHeaders: ['Content-Type', 'Authorization', 'x-display-access', 'x-device-id'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-display-access', 'x-device-id', 'x-gateway-signature'],
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
 };
 
@@ -214,6 +215,7 @@ app.use('/api/invoices', invoiceRoutes);
 app.use('/api/staff', staffRoutes);
 app.use('/api/queue', queueRoutes);
 app.use('/api/analytics', analyticsRoutes);
+app.use('/api/receipts', receiptRoutes);
 
 app.use('/api', (_req: Request, res: Response) => {
   res.status(404).json({ error: 'הנתיב המבוקש לא נמצא.' });

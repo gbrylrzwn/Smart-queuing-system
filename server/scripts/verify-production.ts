@@ -647,11 +647,25 @@ async function main() {
     });
     record(
       'Features',
-      'SMS Quota Request Endpoint',
-      smsQuotaRes.status === 200 && Array.isArray(smsQuotaRes.data?.messages),
-      `HTTP ${smsQuotaRes.status}, threadMessages=${smsQuotaRes.data?.messages?.length ?? 0}`
+      'SMS Quota Manual Request Disabled',
+      smsQuotaRes.status === 410,
+      `HTTP ${smsQuotaRes.status}`
     );
 
+    const smsInventoryRes = await apiRequest(baseUrl, 'GET', '/business/sms-inventory?qty=1', {
+      token: ownerAToken,
+    });
+    record(
+      'Features',
+      'SMS Inventory Check Endpoint',
+      smsInventoryRes.status === 200 && typeof smsInventoryRes.data?.availableQty === 'number',
+      `HTTP ${smsInventoryRes.status}, available=${smsInventoryRes.data?.availableQty}`
+    );
+
+    const supportPostRes = await apiRequest(baseUrl, 'POST', '/business/contact-admin', {
+      token: ownerAToken,
+      body: { message: 'בדיקת בידוד פניות תמיכה' },
+    });
     const supportThreadRes = await apiRequest(baseUrl, 'GET', '/business/support-thread', {
       token: ownerAToken,
     });
@@ -659,6 +673,7 @@ async function main() {
       token: ownerBToken,
     });
     const supportIsolated =
+      supportPostRes.status === 200 &&
       supportThreadRes.status === 200 &&
       (supportThreadRes.data?.messages?.length || 0) > 0 &&
       supportOtherRes.status === 200 &&

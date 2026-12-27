@@ -26,6 +26,7 @@ router.delete('/activity/trash', authMiddleware, roleMiddleware(['SUPER_ADMIN'])
 router.post('/activity/:id/restore', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.restoreActivityEntry);
 router.delete('/activity/:id', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.deleteActivityEntry);
 router.get('/sms-provider-alert', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.getSmsProviderAlert);
+router.get('/sms-demand-alerts', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.listSmsDemandAlerts);
 router.get('/sms-provider-balance', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.getSmsProviderBalance);
 router.put('/sms-manual-pool', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.updateManualSmsPool);
 router.post('/sms-provider-alert/reset', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.resetSmsProviderAlert);
@@ -53,5 +54,6 @@ router.put('/settings/launch-freeze', authMiddleware, roleMiddleware(['SUPER_ADM
 router.get('/billing', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.getBillingHistory);
 router.post('/billing', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.createPlatformPayment);
 router.put('/billing/:id/status', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.updatePaymentStatus);
+router.post('/billing/:id/resend-receipt', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.resendBillingReceipt);
 
 export default router;

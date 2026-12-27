@@ -4,6 +4,7 @@ import axiosClient from '../api/axiosClient';
 import Navbar from '../components/layout/Navbar';
 import { showToast } from '../components/common/GlobalAlertModal';
 import { bankAccountError, bankBranchError, cardNumberError, checkNumberError, cvvError, expiryError, israeliIdError, mobilePhoneError } from '../utils/validation';
+import { downloadReceipt, printReceiptPdf as printReceipt, whatsappReceiptLink } from '../utils/digitalReceipt';
 
 type PayMethod = 'CREDIT' | 'BIT_PAYBOX' | 'BANK_TRANSFER' | 'CHECK';
 type SmsBundle = 'NONE' | 'SMS_100' | 'SMS_500';
@@ -31,40 +32,7 @@ const formatExpiry = (value: string) => {
   return `${digits.slice(0, 2)}/${digits.slice(2)}`;
 };
 
-const receiptHtml = (currentReceipt: any) => {
-  const rows = (currentReceipt.lines || []).map((line: any) => (
-    `<tr><td style="padding:6px 0">${line.label || ''}</td><td dir="ltr" style="padding:6px 0;text-align:left">${formatIls(Number(line.amount || 0))}</td></tr>`
-  )).join('');
-  return `<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><title>קבלה ${currentReceipt.number || ''}</title></head><body style="font-family:Arial,sans-serif;padding:24px"><h1>קבלה ${currentReceipt.number || ''}</h1><p>${currentReceipt.businessName || ''}</p><p>מנוי משולם ומוגן עד ${formatPaidUntil(currentReceipt.paidUntil)}</p><table style="width:100%;border-collapse:collapse">${rows}</table><p dir="ltr"><strong>סה״כ ${formatIls(Number(currentReceipt.amount || 0))}</strong></p></body></html>`;
-};
-
-const downloadReceipt = (currentReceipt: any) => {
-  if (!currentReceipt) return;
-  const blob = new Blob([receiptHtml(currentReceipt)], { type: 'text/html;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `receipt-${currentReceipt.number || 'smartqueue'}.html`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-};
-
-const printReceipt = (currentReceipt: any) => {
-  if (!currentReceipt) return;
-  const win = window.open('', '_blank', 'noopener,noreferrer');
-  if (!win) {
-    downloadReceipt(currentReceipt);
-    return;
-  }
-  win.document.write(receiptHtml(currentReceipt));
-  win.document.close();
-  win.focus();
-  win.print();
-};
-
-const fieldClass = 'mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm font-bold text-gray-900 bg-gray-50 focus:outline-none focus:border-indigo-500';
+const fieldClass = 'mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-base font-bold text-gray-900 bg-gray-50 focus:outline-none focus:border-blue-500';
 
 const BusinessCheckout: React.FC = () => {
   const navigate = useNavigate();
@@ -82,7 +50,7 @@ const BusinessCheckout: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [payWaiting, setPayWaiting] = useState(waitingParam === '1');
   const [payKiosk, setPayKiosk] = useState(kioskParam === '1');
-  const [smsBundle, setSmsBundle] = useState<SmsBundle>(smsOnly ? 'NONE' : smsParam === 'SMS_100' || smsParam === 'SMS_500' ? smsParam : 'NONE');
+  const [smsBundle] = useState<SmsBundle>(smsOnly ? 'NONE' : smsParam === 'SMS_100' || smsParam === 'SMS_500' ? smsParam : 'NONE');
   const [smsQuantity] = useState(smsOnly ? smsQtyParam : 0);
   const [method, setMethod] = useState<PayMethod>('CREDIT');
   const [paying, setPaying] = useState(false);
@@ -90,7 +58,9 @@ const BusinessCheckout: React.FC = () => {
   const [receipt, setReceipt] = useState<any>(null);
 
   const [payerName, setPayerName] = useState('');
+  const [payerEmail, setPayerEmail] = useState('');
   const [payerBusinessId, setPayerBusinessId] = useState('');
+  const [inventoryNotice, setInventoryNotice] = useState('');
   const [cardNumber, setCardNumber] = useState('');
   const [expiry, setExpiry] = useState('');
   const [cvv, setCvv] = useState('');
@@ -125,10 +95,12 @@ const BusinessCheckout: React.FC = () => {
         if (kioskParam === null) setPayKiosk(Boolean(loaded?.hasKioskAddon));
       }
       const ownerName = loaded?.owner?.name || '';
+      const ownerEmail = loaded?.owner?.email || '';
       if (ownerName) {
         setPayerName((current) => current || ownerName);
         setCheckDrawer((current) => current || ownerName);
       }
+      if (ownerEmail) setPayerEmail((current) => current || ownerEmail);
     }).catch(() => setBusiness(null))
       .finally(() => setLoading(false));
   }, [waitingParam, kioskParam]);
@@ -296,6 +268,7 @@ const BusinessCheckout: React.FC = () => {
     const nextErrors: Record<string, string> = {};
     if (method === 'CREDIT') {
       if (payerName.trim().length < 2) nextErrors.payerName = 'יש להזין שם מלא של בעל הכרטיס.';
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payerEmail.trim())) nextErrors.payerEmail = 'יש להזין כתובת אימייל תקינה.';
       const idProblem = israeliIdError(idDigits);
       const cardProblem = cardNumberError(cardDigits);
       const expiryProblem = expiryError(expiry);
@@ -344,6 +317,7 @@ const BusinessCheckout: React.FC = () => {
     };
     if (method === 'CREDIT') {
       payload.payerName = payerName.trim();
+      payload.payerEmail = payerEmail.trim();
       payload.payerBusinessId = idDigits;
       payload.cardNumber = cardDigits;
       payload.expiry = expiry;
@@ -369,6 +343,23 @@ const BusinessCheckout: React.FC = () => {
       payload.checkDueDate = checkDueDate;
     }
 
+    const smsQtyNeeded = smsQuantity > 0 ? smsQuantity : smsBundle === 'SMS_100' ? 100 : smsBundle === 'SMS_500' ? 500 : 0;
+    if (smsQtyNeeded > 0) {
+      try {
+        const inventoryRes = await axiosClient.get('/business/sms-inventory', { params: { qty: smsQtyNeeded } });
+        if (!inventoryRes.data?.sufficient) {
+          const message = `אין כרגע מספיק הודעות SMS במלאי המרכזי. במאגר נותרו ${Number(inventoryRes.data?.availableQty || 0)} הודעות.`;
+          setInventoryNotice(message);
+          showToast(message);
+          return;
+        }
+        setInventoryNotice('');
+      } catch (err: any) {
+        showToast(err.response?.data?.error || 'לא הצלחנו לבדוק את מלאי ה-SMS.');
+        return;
+      }
+    }
+
     try {
       setPaying(true);
       const res = await axiosClient.post('/business/subscription-payment', payload);
@@ -384,7 +375,9 @@ const BusinessCheckout: React.FC = () => {
       setReceipt(res.data?.receipt || null);
       showToast(res.data?.message || 'התשלום עודכן.');
     } catch (err: any) {
-      showToast(err.response?.data?.error || 'לא הצלחנו לשלוח את התשלום.');
+      const message = err.response?.data?.error || 'לא הצלחנו לשלוח את התשלום.';
+      if (err.response?.status === 409) setInventoryNotice(message);
+      showToast(message);
     } finally {
       setPaying(false);
     }
@@ -406,9 +399,9 @@ const BusinessCheckout: React.FC = () => {
         </button>
         <div className="mt-3 mb-6 flex flex-wrap items-end justify-between gap-3">
           <div>
-            <p className="text-[11px] font-black text-indigo-700">תשלום מאובטח</p>
-            <h1 className="text-2xl font-black text-gray-900 mt-1">קופת תשלום מאובטחת</h1>
-            <p className="text-xs text-gray-500 mt-1">{smsOnly ? `${business?.name || 'העסק'} • רכישת ${smsQuantity} הודעות SMS. אפשר לשלם בכרטיס אשראי, ביט, העברה בנקאית או צ׳ק.` : `${business?.name || 'מנוי SmartQueue'} • אישור התשלום נועל מחזור של 30 יום`}</p>
+            <p className="text-base font-black text-blue-700">תשלום מאובטח PCI-DSS</p>
+            <h1 className="text-2xl sm:text-3xl font-black text-gray-900 mt-1">קופת תשלום מאובטחת</h1>
+            <p className="text-base text-gray-600 mt-1">{smsOnly ? `${business?.name || 'העסק'} • רכישת ${smsQuantity} הודעות SMS. החיוב עובר לסליקה המאובטחת ומועבר אוטומטית לחשבון מנהל המערכת.` : `${business?.name || 'מנוי SmartQueue'} • אישור התשלום נועל מחזור של 30 יום ומפיק קבלה דיגיטלית.`}</p>
           </div>
         </div>
 
@@ -457,13 +450,14 @@ const BusinessCheckout: React.FC = () => {
                 <div className="space-y-4">
                   <div className="rounded-2xl bg-emerald-50 border border-emerald-100 p-5 space-y-2">
                     <p className="text-lg font-black text-emerald-800">התשלום אושר</p>
-                    <p className="text-sm font-black text-emerald-800">מנוי משולם ומוגן עד {formatPaidUntil(business?.subscriptionPaidUntil || receipt?.paidUntil)}</p>
-                    <p className="text-xs text-emerald-700">קבלה {receipt?.number || paymentState?.receiptNumber || ''}</p>
+                    <p className="text-base font-black text-emerald-800">מנוי משולם ומוגן עד {formatPaidUntil(business?.subscriptionPaidUntil || receipt?.paidUntil)}</p>
+                    <p className="text-base text-emerald-700">קבלה {receipt?.number || paymentState?.receiptNumber || ''}</p>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <button type="button" onClick={() => printReceipt(receipt || { number: paymentState?.receiptNumber, businessName: business?.name, amount: paymentState?.amount, paidUntil: business?.subscriptionPaidUntil, lines: summaryLines })} className="px-4 py-2.5 bg-emerald-700 text-white text-xs font-black rounded-xl cursor-pointer">הדפסת קבלה</button>
-                    <button type="button" onClick={() => downloadReceipt(receipt || { number: paymentState?.receiptNumber, businessName: business?.name, amount: paymentState?.amount, paidUntil: business?.subscriptionPaidUntil, lines: summaryLines })} className="px-4 py-2.5 bg-white border border-emerald-200 text-emerald-800 text-xs font-black rounded-xl cursor-pointer">הורדת קבלה</button>
-                    <button type="button" onClick={() => navigate('/business-subscription')} className="px-4 py-2.5 bg-gray-100 text-gray-800 text-xs font-black rounded-xl cursor-pointer">חזרה למנוי</button>
+                    <button type="button" onClick={() => printReceipt(receipt || { number: paymentState?.receiptNumber, businessName: business?.name, amount: paymentState?.amount, paidUntil: business?.subscriptionPaidUntil, lines: summaryLines })} className="px-4 py-2.5 bg-emerald-700 text-white text-base font-black rounded-xl cursor-pointer">הורדת PDF</button>
+                    <button type="button" onClick={() => downloadReceipt(receipt || { number: paymentState?.receiptNumber, businessName: business?.name, amount: paymentState?.amount, paidUntil: business?.subscriptionPaidUntil, lines: summaryLines })} className="px-4 py-2.5 bg-white border border-emerald-200 text-emerald-800 text-base font-black rounded-xl cursor-pointer">הורדת קבלה</button>
+                    <a href={whatsappReceiptLink(receipt || { number: paymentState?.receiptNumber, amount: paymentState?.amount }, business?.owner?.phone)} target="_blank" rel="noopener noreferrer" className="px-4 py-2.5 bg-emerald-600 text-white text-base font-black rounded-xl">שליחה בוואטסאפ</a>
+                    <button type="button" onClick={() => navigate('/business-subscription')} className="px-4 py-2.5 bg-gray-100 text-gray-800 text-base font-black rounded-xl cursor-pointer">חזרה למנוי</button>
                   </div>
                 </div>
               ) : paymentState && (paymentState.status === 'PENDING_APPROVAL' || paymentState.status === 'PENDING') ? (
@@ -476,9 +470,15 @@ const BusinessCheckout: React.FC = () => {
               ) : (
                 <>
                   <div>
-                    <h2 className="text-base font-black text-gray-900">בחירת אמצעי תשלום</h2>
-                    <p className="text-xs text-gray-500 mt-1">כרטיס אשראי נסלק מיד. ביט, העברה וצ׳ק נשמרים לאישור מנהל המערכת.</p>
+                    <h2 className="text-base font-black text-gray-900">דף תשלום מאובטח</h2>
+                    <p className="text-base text-gray-600 mt-1">פרטי החבילה, הסכום, השם המלא, האימייל ופרטי האשראי מוצגים כאן. מספר הכרטיס המלא וקוד ה-CVV לא נשמרים במערכת, והכסף מועבר אוטומטית לחשבון מנהל המערכת דרך ספק הסליקה.</p>
                   </div>
+                  {inventoryNotice && (
+                    <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
+                      <p className="text-base font-black text-amber-900">חוסר זמני במלאי SMS</p>
+                      <p className="text-base text-amber-800 mt-1">{inventoryNotice}</p>
+                    </div>
+                  )}
                   <div className="grid grid-cols-2 gap-2">
                     {methods.map((option) => (
                       <button
@@ -487,8 +487,8 @@ const BusinessCheckout: React.FC = () => {
                         onClick={() => selectMethod(option.id)}
                         className={`px-3 py-3 rounded-2xl text-right cursor-pointer border ${method === option.id ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-gray-50 border-gray-100 text-gray-800'}`}
                       >
-                        <span className="block text-xs font-black">{option.title}</span>
-                        <span className={`block text-[10px] mt-1 ${method === option.id ? 'text-indigo-100' : 'text-gray-500'}`}>{option.hint}</span>
+                        <span className="block text-sm font-black">{option.title}</span>
+                        <span className={`block text-sm mt-1 ${method === option.id ? 'text-indigo-100' : 'text-gray-500'}`}>{option.hint}</span>
                       </button>
                     ))}
                   </div>
@@ -496,30 +496,34 @@ const BusinessCheckout: React.FC = () => {
                   {method === 'CREDIT' && (
                     <div className="space-y-3">
                       <div className="grid sm:grid-cols-2 gap-3">
-                        <label className="block text-[11px] font-black text-gray-700">שם מלא של בעל הכרטיס
+                        <label className="block text-sm font-black text-gray-700">שם מלא של בעל הכרטיס
                           <input value={payerName} onChange={(e) => setPayerName(e.target.value)} autoComplete="cc-name" className={fieldClass} />
-                          {fieldErrors.payerName && <span className="mt-1 block text-[11px] font-bold text-red-600">{fieldErrors.payerName}</span>}
+                          {fieldErrors.payerName && <span className="mt-1 block text-sm font-bold text-red-600">{fieldErrors.payerName}</span>}
                         </label>
-                        <label className="block text-[11px] font-black text-gray-700">ת.ז / ח.פ
+                        <label className="block text-sm font-black text-gray-700">ת.ז / ח.פ
                           <input value={payerBusinessId} onChange={(e) => setPayerBusinessId(e.target.value.replace(/\D/g, '').slice(0, 9))} inputMode="numeric" autoComplete="off" className={fieldClass} dir="ltr" />
-                          {fieldErrors.payerBusinessId && <span className="mt-1 block text-[11px] font-bold text-red-600">{fieldErrors.payerBusinessId}</span>}
+                          {fieldErrors.payerBusinessId && <span className="mt-1 block text-sm font-bold text-red-600">{fieldErrors.payerBusinessId}</span>}
                         </label>
                       </div>
-                      <label className="block text-[11px] font-black text-gray-700">מספר כרטיס
+                      <label className="block text-sm font-black text-gray-700">אימייל לקבלת הקבלה
+                        <input value={payerEmail} onChange={(e) => setPayerEmail(e.target.value)} autoComplete="email" className={fieldClass} dir="ltr" />
+                        {fieldErrors.payerEmail && <span className="mt-1 block text-sm font-bold text-red-600">{fieldErrors.payerEmail}</span>}
+                      </label>
+                      <label className="block text-sm font-black text-gray-700">מספר כרטיס
                         <input value={cardNumber} onChange={(e) => setCardNumber(formatCardNumber(e.target.value))} inputMode="numeric" autoComplete="cc-number" placeholder="0000 0000 0000 0000" className={fieldClass} dir="ltr" />
-                        {fieldErrors.cardNumber && <span className="mt-1 block text-[11px] font-bold text-red-600">{fieldErrors.cardNumber}</span>}
+                        {fieldErrors.cardNumber && <span className="mt-1 block text-sm font-bold text-red-600">{fieldErrors.cardNumber}</span>}
                       </label>
                       <div className="grid grid-cols-2 gap-3">
-                        <label className="block text-[11px] font-black text-gray-700">תוקף
+                        <label className="block text-sm font-black text-gray-700">תוקף
                           <input value={expiry} onChange={(e) => setExpiry(formatExpiry(e.target.value))} inputMode="numeric" autoComplete="cc-exp" placeholder="MM/YY" className={fieldClass} dir="ltr" />
-                          {fieldErrors.expiry && <span className="mt-1 block text-[11px] font-bold text-red-600">{fieldErrors.expiry}</span>}
+                          {fieldErrors.expiry && <span className="mt-1 block text-sm font-bold text-red-600">{fieldErrors.expiry}</span>}
                         </label>
-                        <label className="block text-[11px] font-black text-gray-700">CVV
+                        <label className="block text-sm font-black text-gray-700">CVV
                           <input value={cvv} onChange={(e) => setCvv(e.target.value.replace(/\D/g, '').slice(0, 4))} inputMode="numeric" autoComplete="cc-csc" placeholder="000" className={fieldClass} dir="ltr" />
-                          {fieldErrors.cvv && <span className="mt-1 block text-[11px] font-bold text-red-600">{fieldErrors.cvv}</span>}
+                          {fieldErrors.cvv && <span className="mt-1 block text-sm font-bold text-red-600">{fieldErrors.cvv}</span>}
                         </label>
                       </div>
-                      <label className="block text-[11px] font-black text-gray-700">תשלומים
+                      <label className="block text-sm font-black text-gray-700">תשלומים
                         <select value={installments} onChange={(e) => setInstallments(Number(e.target.value))} className={fieldClass}>
                           {Array.from({ length: 12 }, (_, index) => index + 1).map((count) => (
                             <option key={count} value={count}>
@@ -636,7 +640,7 @@ const BusinessCheckout: React.FC = () => {
                     type="button"
                     disabled={paying || dueTotal <= 0}
                     onClick={submit}
-                    className="w-full px-5 py-3.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 text-white text-sm font-black rounded-2xl cursor-pointer"
+                    className="w-full px-5 py-3.5 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 text-white text-base font-black rounded-2xl cursor-pointer"
                   >
                     {paying ? 'מעבד תשלום...' : method === 'CREDIT' ? 'תשלום מאובטח' : 'שליחת דיווח לאימות'}
                   </button>

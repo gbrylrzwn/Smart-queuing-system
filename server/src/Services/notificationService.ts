@@ -35,7 +35,7 @@ export class NotificationService {
   }
 
 
-  private static async sendEmailMessage(toEmail: string, subject: string, text: string): Promise<boolean> {
+  private static async sendEmailMessage(toEmail: string, subject: string, text: string, html?: string): Promise<boolean> {
     if (!toEmail) return false;
 
     const smtpHost = process.env.SMTP_HOST;
@@ -60,6 +60,7 @@ export class NotificationService {
         to: toEmail,
         subject,
         text,
+        ...(html ? { html } : {}),
       });
       console.log(`✅ [אימייל נשלח בהצלחה אל ${toEmail}]`);
       return true;
@@ -70,8 +71,8 @@ export class NotificationService {
   }
 
   /** שליחת אימייל ישירה (למשל קוד אימות). true רק כשההודעה נמסרה בפועל. */
-  public static async sendUserEmail(toEmail: string, subject: string, text: string): Promise<boolean> {
-    return this.sendEmailMessage(toEmail, subject, text);
+  public static async sendUserEmail(toEmail: string, subject: string, text: string, html?: string): Promise<boolean> {
+    return this.sendEmailMessage(toEmail, subject, text, html);
   }
   public static async notifyUser(params: {
     userId: number;
@@ -131,6 +132,8 @@ export class NotificationService {
             where: { id: businessId },
             data: { smsUsedThisMonth: { increment: 1 } },
           });
+          const { maybeSendSms80PercentAlert } = await import('./smsQuotaAlert');
+          await maybeSendSms80PercentAlert(businessId);
         }
       } else {
         await this.sendExternalMessage(phone, `${title}\n${message}`);

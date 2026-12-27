@@ -1,5 +1,8 @@
+import { Prisma } from '@prisma/client';
 import prisma from '../Config/db';
 import { getGatewayPricing, hasOwnClearing, tierMonthlyPrice } from './paymentGatewayService';
+
+type DbClient = Prisma.TransactionClient | typeof prisma;
 
 export const PAID_CYCLE_DAYS = 30;
 export const SMS_BUNDLE_100_PRICE = 29;
@@ -294,11 +297,12 @@ export function paidCyclePatch(
     smsQuota: Math.max(currentQuota, paidMonthlySmsQuota),
     pendingDowngradeJson: Object.keys(pending).length > 0 ? JSON.stringify(pending) : null,
     violationReason: null as string | null,
+    ...(smsCredits > 0 ? { sms80PercentAlertSent: false } : {}),
   };
 }
 
-export async function applySmsCredits(businessId: number, credits: number) {
-  const business = await prisma.business.findUnique({ where: { id: businessId } });
+export async function applySmsCredits(businessId: number, credits: number, db: DbClient = prisma) {
+  const business = await db.business.findUnique({ where: { id: businessId } });
   if (!business) {
     throw new Error('העסק לא נמצא.');
   }
@@ -306,17 +310,23 @@ export async function applySmsCredits(businessId: number, credits: number) {
   if (!amount) return business;
   const currentQuota = Number(business.smsQuota || 0);
   const currentPaid = business.paidMonthlySmsQuota == null ? currentQuota : Number(business.paidMonthlySmsQuota || 0);
-  return prisma.business.update({
+  return db.business.update({
     where: { id: businessId },
     data: {
       smsQuota: currentQuota + amount,
       paidMonthlySmsQuota: currentPaid + amount,
+      sms80PercentAlertSent: false,
     },
   });
 }
 
-export async function activateBusinessPaidCycle(businessId: number, selection?: QuoteSelection, forceRenewal = false) {
-  const business = await prisma.business.findUnique({ where: { id: businessId } });
+export async function activateBusinessPaidCycle(
+  businessId: number,
+  selection?: QuoteSelection,
+  forceRenewal = false,
+  db: DbClient = prisma,
+) {
+  const business = await db.business.findUnique({ where: { id: businessId } });
   if (!business) {
     throw new Error('העסק לא נמצא.');
   }
@@ -327,18 +337,23 @@ export async function activateBusinessPaidCycle(businessId: number, selection?: 
   };
   if (resolved.smsOnly) {
     const credits = Math.max(0, Math.floor(Number(resolved.smsQuantity || 0))) + smsBundleCredits(resolved.smsBundle);
-    return applySmsCredits(businessId, credits);
+    return applySmsCredits(businessId, credits, db);
   }
   const quote = await buildSubscriptionQuote(business, resolved);
   const patch = paidCyclePatch(business, resolved, {
     upgradeOnly: forceRenewal ? false : quote.upgradeOnly,
     scheduledRemoval: quote.scheduledRemoval,
   });
-  return prisma.business.update({
+  return db.business.update({
     where: { id: businessId },
     data: patch,
   });
 }
+
+export const purchasedSmsQuantity = (selection?: QuoteSelection | null) => {
+  if (!selection) return 0;
+  return Math.max(0, Math.floor(Number(selection.smsQuantity || 0))) + smsBundleCredits(selection.smsBundle || 'NONE');
+};
 
 export const selectionFromPayment = (payment: any, business: any): QuoteSelection | undefined => {
   if (payment?.submittedBy !== 'OWNER' && !payment?.lineItemsJson && !payment?.smsBundle) return undefined;
@@ -427,5 +442,9 @@ export const buildPaymentReceipt = (payment: any, business: any) => {
     lines,
     paidUntil: business?.subscriptionPaidUntil || null,
     status: payment?.status || '',
+    payerName: payment?.payerName || business?.owner?.name || '',
+    payerEmail: payment?.payerEmail || business?.owner?.email || '',
+    gatewayTransactionId: payment?.gatewayTransactionId || payment?.referenceNumber || '',
+    issuedAt: payment?.updatedAt || payment?.createdAt || null,
   };
 };

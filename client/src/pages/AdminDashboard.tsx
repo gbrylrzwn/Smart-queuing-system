@@ -9,6 +9,7 @@ import HebrewDatePicker from '../components/common/HebrewDatePicker';
 import { formatHebrewFullDate } from '../utils/hebrewCalendar';
 
 const InfrastructureQuickLinks = lazy(() => import('../components/admin/InfrastructureQuickLinks'));
+const SmsProviderCards = lazy(() => import('../components/admin/SmsProviderCards'));
 const UserAdminPanel = lazy(() => import('../components/admin/UserAdminPanel'));
 const TrafficPanel = lazy(() => import('../components/admin/TrafficPanel'));
 
@@ -165,23 +166,6 @@ const legacyBusinessId = (message?: string | null) => {
     return match ? Number(match[1]) : null;
 };
 
-const pendingSmsAmount = (messages?: any[]) => {
-    let pending: number | null = null;
-    for (const message of messages || []) {
-        const body = String(message?.body || '');
-        const request = body.match(/בקשת תוספת מכסת SMS:\s*\+(\d+)/);
-        if (request && !message.fromPlatform && !message.fromAdmin && !message.isAutoReply) {
-            const amount = Number(request[1]);
-            if (Number.isInteger(amount) && amount >= 1 && amount <= 10000) pending = amount;
-        }
-        const approved = body.match(/אושרה תוספת של\s+(\d+)\s+הודעות SMS/);
-        if (approved && message.fromPlatform && !message.isAutoReply && pending === Number(approved[1])) {
-            pending = null;
-        }
-    }
-    return pending;
-};
-
 const activityTypeLabel = (type?: string) => {
     if (type === 'REGISTRATION') return 'הרשמה';
     if (type === 'PAYMENT') return 'תשלום';
@@ -281,8 +265,6 @@ const AdminDashboard: React.FC = () => {
     const [activityTrashLoading, setActivityTrashLoading] = useState(false);
     const [smsProviderAlert, setSmsProviderAlert] = useState(false);
     const [resettingSmsAlert, setResettingSmsAlert] = useState(false);
-    const [approvingSms, setApprovingSms] = useState(false);
-    const [detailPendingSms, setDetailPendingSms] = useState<number | null>(null);
     const [replyDraft, setReplyDraft] = useState<string>('');
     const [replyImage, setReplyImage] = useState<string | null>(null);
     const [replySending, setReplySending] = useState<boolean>(false);
@@ -430,7 +412,6 @@ const AdminDashboard: React.FC = () => {
 
     const openBusinessDetails = (biz: any) => {
         setSelectedSubBiz(biz);
-        setDetailPendingSms(null);
         setDetailDraft({
             name: biz.name || '',
             category: biz.category || 'HAIR_SALON',
@@ -440,9 +421,6 @@ const AdminDashboard: React.FC = () => {
         axiosClient.get(`/admin/businesses/${biz.id}/packages`)
             .then((res) => setBizPackages(res.data.packages || []))
             .catch(() => setBizPackages([]));
-        axiosClient.get(`/admin/support/businesses/${biz.id}`)
-            .then((res) => setDetailPendingSms(pendingSmsAmount(res.data?.conversation?.messages)))
-            .catch(() => setDetailPendingSms(null));
     };
 
     const saveBusinessDetails = async () => {
@@ -674,30 +652,6 @@ const AdminDashboard: React.FC = () => {
         }
     };
 
-    const approveSmsQuota = async (amount: number, businessId?: number | null) => {
-        const targetId = businessId ?? selectedBusinessId;
-        if (!targetId || approvingSms) return;
-        try {
-            setApprovingSms(true);
-            const res = await axiosClient.post(`/admin/support/businesses/${targetId}/approve-sms-quota`, { amount });
-            const nextConversation = res.data?.conversation || null;
-            if (nextConversation && targetId === selectedBusinessId) setActiveConversation(nextConversation);
-            setDetailPendingSms((prev) => (selectedSubBiz?.id === targetId ? pendingSmsAmount(nextConversation?.messages) : prev));
-            if (res.data?.business?.id) {
-                const updated = res.data.business;
-                setBusinesses((prev) => prev.map((biz) => biz.id === updated.id ? { ...biz, smsQuota: updated.smsQuota, paidMonthlySmsQuota: updated.paidMonthlySmsQuota, smsUsedThisMonth: updated.smsUsedThisMonth ?? biz.smsUsedThisMonth } : biz));
-                setQuotaEdits((prev) => ({ ...prev, [updated.id]: String(updated.smsQuota ?? prev[updated.id] ?? 150) }));
-                setSelectedSubBiz((prev: any) => prev && prev.id === updated.id ? { ...prev, smsQuota: updated.smsQuota, paidMonthlySmsQuota: updated.paidMonthlySmsQuota } : prev);
-            }
-            await loadSupportConversations();
-            showToast(res.data?.message || 'מכסת ה-SMS עודכנה.');
-        } catch (err: any) {
-            showToast(err.response?.data?.error || 'אישור מכסת ה-SMS נכשל.');
-        } finally {
-            setApprovingSms(false);
-        }
-    };
-
     const updateConversationStatus = async (businessId: number, status: string) => {
         const previousList = supportConversations;
         const previousActive = activeConversation;
@@ -901,7 +855,10 @@ const AdminDashboard: React.FC = () => {
                     </div>
                     {activeTab === 'LINKS' && (
                         <Suspense fallback={<AdminTabFallback />}>
-                            <InfrastructureQuickLinks />
+                            <div className="space-y-6">
+                                <SmsProviderCards />
+                                <InfrastructureQuickLinks />
+                            </div>
                         </Suspense>
                     )}
                     {activeTab === 'BUSINESSES' && (
@@ -981,7 +938,6 @@ const AdminDashboard: React.FC = () => {
                         const selectedLegacy = supportMessages.find((item) => item.id === selectedLegacyId) || null;
                         const selectedBusiness = activeConversation?.business || null;
                         const ownerEmail = selectedBusiness?.owner?.email || '';
-                        const pendingQuota = pendingSmsAmount(activeConversation?.messages);
                         const filters: { id: SupportListFilter; label: string }[] = [
                             { id: 'ALL', label: 'הכל' },
                             ...SUPPORT_STATUS_OPTIONS.map((item) => ({ id: item.id, label: item.id === 'RESOLVED' ? 'טופלו' : item.label })),
@@ -1120,23 +1076,6 @@ const AdminDashboard: React.FC = () => {
                                                     </select>
                                                     </div>
                                                 </div>
-
-                                                {pendingQuota ? (
-                                                    <div className="px-4 py-3 bg-blue-50 border-b border-blue-100 flex flex-col sm:flex-row sm:items-center gap-3">
-                                                        <div className="min-w-0 flex-1">
-                                                            <p className="text-[11px] font-black text-blue-900">ניהול מנוי — בקשת מכסת SMS</p>
-                                                            <p className="text-[11px] text-blue-800 mt-0.5">בעל העסק ביקש להוסיף {pendingQuota} הודעות למכסת המנוי.</p>
-                                                        </div>
-                                                        <button
-                                                            type="button"
-                                                            disabled={approvingSms}
-                                                            onClick={() => approveSmsQuota(pendingQuota)}
-                                                            className="px-4 py-2.5 bg-blue-700 hover:bg-blue-800 disabled:bg-gray-300 text-white text-xs font-black rounded-xl cursor-pointer shrink-0"
-                                                        >
-                                                            {approvingSms ? 'מוסיף מכסה...' : 'אשר והוסף מכסת SMS לעסק'}
-                                                        </button>
-                                                    </div>
-                                                ) : null}
 
                                                 <div className="flex-1 overflow-y-auto min-h-0 px-4 py-5 space-y-3 bg-slate-50">
                                                     {(activeConversation.messages || []).map((item: any, index: number) => {
@@ -1555,23 +1494,6 @@ const AdminDashboard: React.FC = () => {
                                                     ✕
                                                 </button>
                                             </div>
-
-                                            {detailPendingSms ? (
-                                                <div className="rounded-2xl border border-blue-200 bg-blue-50 p-3 flex flex-col sm:flex-row sm:items-center gap-3">
-                                                    <div className="min-w-0 flex-1">
-                                                        <p className="text-xs font-black text-blue-900">בקשת תוספת מכסת SMS</p>
-                                                        <p className="text-[11px] text-blue-800 mt-0.5">בעל העסק ביקש להוסיף {detailPendingSms} הודעות למנוי.</p>
-                                                    </div>
-                                                    <button
-                                                        type="button"
-                                                        disabled={approvingSms}
-                                                        onClick={() => approveSmsQuota(detailPendingSms, selectedSubBiz.id)}
-                                                        className="px-4 py-2.5 bg-blue-700 hover:bg-blue-800 disabled:bg-gray-300 text-white text-xs font-black rounded-xl cursor-pointer shrink-0"
-                                                    >
-                                                        {approvingSms ? 'מוסיף מכסה...' : 'אשר והוסף מכסת SMS לעסק'}
-                                                    </button>
-                                                </div>
-                                            ) : null}
 
                                             <section className="space-y-3">
                                                 <div>

@@ -199,10 +199,10 @@ const MyAppointments: React.FC = () => {
               <div key={`wait-${item.id}`} className="bg-amber-50 rounded-2xl border border-amber-200 shadow-sm p-5 text-right w-full" dir="rtl">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <h4 className="text-sm font-black text-gray-900">{item.business?.name}</h4>
-                    <p className="text-xs font-bold text-gray-600 mt-1">{item.service?.name}</p>
+                    <h4 className="text-base font-black text-gray-900">{item.business?.name}</h4>
+                    <p className="text-sm font-bold text-gray-600 mt-1">{item.service?.name}</p>
                   </div>
-                  <span className="px-2.5 py-1 rounded-lg text-[9px] font-black bg-amber-500 text-white">⏳ ברשימת המתנה</span>
+                  <span className="px-2.5 py-1 rounded-lg text-sm font-black bg-amber-500 text-white">ברשימת המתנה</span>
                 </div>
                 <p className="text-xs font-bold text-gray-700 mt-3">
                   תאריך: {new Date(item.date).toLocaleDateString('he-IL')}

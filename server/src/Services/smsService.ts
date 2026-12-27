@@ -62,6 +62,20 @@ export class SmsService {
     return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
   }
 
+  static async getAvailableInventory(): Promise<number> {
+    const manual = await this.getManualSmsPool();
+    try {
+      const live = await this.getExternalProviderBalance();
+      const estimated = Number(live.estimatedRemainingSms);
+      if (live.configured && Number.isFinite(estimated) && estimated > 0) {
+        return Math.max(manual, Math.floor(estimated));
+      }
+    } catch {
+      /* המאגר הידני נשאר מקור האמת אם קריאת הספק נכשלה */
+    }
+    return manual;
+  }
+
   static async setManualSmsPool(count: number): Promise<number> {
     await ensureRuntimeColumns();
     const pool = Math.max(0, Math.floor(count));

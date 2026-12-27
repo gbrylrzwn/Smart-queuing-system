@@ -9,6 +9,7 @@ const SmsProviderCards: React.FC = () => {
   const [smsBalanceLoading, setSmsBalanceLoading] = useState(false);
   const [manualSmsPool, setManualSmsPool] = useState('0');
   const [savingSmsPool, setSavingSmsPool] = useState(false);
+  const [demandAlerts, setDemandAlerts] = useState<any[]>([]);
 
   const refreshSmsBalance = async (quiet = false) => {
     try {
@@ -41,6 +42,13 @@ const SmsProviderCards: React.FC = () => {
       .catch((err) => {
         if (!active) return;
         setSmsBalance({ error: err.response?.data?.error || 'לא הצלחנו לקרוא את יתרת ספק ה-SMS.' });
+      });
+    axiosClient.get('/admin/sms-demand-alerts')
+      .then((res) => {
+        if (active) setDemandAlerts(Array.isArray(res.data?.alerts) ? res.data.alerts : []);
+      })
+      .catch(() => {
+        if (active) setDemandAlerts([]);
       });
     return () => {
       active = false;
@@ -125,9 +133,19 @@ const SmsProviderCards: React.FC = () => {
       {visibleError && (
         <p className="text-xs font-bold text-red-600 mt-3">{visibleError}</p>
       )}
+      {demandAlerts.length > 0 && (
+        <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 space-y-2">
+          <p className="text-sm font-black text-amber-900">התראות ביקוש למלאי SMS</p>
+          {demandAlerts.map((alert) => (
+            <p key={alert.id} className="text-sm text-amber-800">
+              {alert.businessName} ביקש {alert.requestedQty} הודעות, ובמאגר היו {alert.availableQty}. כדאי לרכוש חבילה נוספת.
+            </p>
+          ))}
+        </div>
+      )}
       <div className="mt-4 rounded-2xl border border-slate-100 bg-slate-50 p-4">
-        <p className="text-xs font-black text-slate-800">מאגר הודעות SMS של הפלטפורמה</p>
-        <p className="text-[11px] text-slate-500 mt-1">אפשר לעדכן כאן חבילות SMS שנרכשו, גם לפני חיבור מפתחות Twilio.</p>
+        <p className="text-sm font-black text-slate-800">מאגר הודעות SMS של הפלטפורמה</p>
+        <p className="text-sm text-slate-500 mt-1">אפשר לעדכן כאן חבילות SMS שנרכשו, גם לפני חיבור מפתחות Twilio.</p>
         <div className="mt-3 flex flex-col sm:flex-row gap-2 sm:items-end">
           <label className="block text-[11px] font-black text-slate-600 flex-1">
             מספר הודעות במאגר

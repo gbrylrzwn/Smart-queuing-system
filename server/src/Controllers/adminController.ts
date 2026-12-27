@@ -12,17 +12,17 @@ import {
 import { syncTierPrices } from '../Services/paymentGatewayService';
 import { NotificationService } from '../Services/notificationService';
 import {
-  activateBusinessPaidCycle,
   applySmsCredits,
   formatPaidUntil,
   isPaidCycleActive,
   jerusalemMonthKey,
   paidCycleViolation,
   paymentMonthKey,
-  selectionFromPayment,
   settleAllExpiredPaidCycles,
   unpackPaymentNotes,
 } from '../Services/subscriptionCycle';
+import { emailDigitalReceipt, serializeReceipt } from '../Services/digitalReceiptService';
+import { settleSuccessfulPayment } from '../Services/platformBillingService';
 import {
   appendAdminMessage,
   countAdminUnread,
@@ -260,7 +260,10 @@ export class AdminController {
         dataToUpdate.violationReason = String(req.body.violationReason).trim();
       }
       if (typeof smsQuota === 'number' && smsQuota >= 0) dataToUpdate.smsQuota = smsQuota;
-      if (resetSmsCounter === true) dataToUpdate.smsUsedThisMonth = 0;
+      if (resetSmsCounter === true) {
+        dataToUpdate.smsUsedThisMonth = 0;
+        dataToUpdate.sms80PercentAlertSent = false;
+      }
       if (typeof monthlyFee === 'number' && monthlyFee >= 0) {
         dataToUpdate.monthlyFee = monthlyFee;
         dataToUpdate.feeSource = 'ADMIN';
@@ -801,6 +804,10 @@ export class AdminController {
       };
       const realPayments = payments.filter((payment) => !payment.business?.clearingSandbox && !dummyPayment(payment));
       const clearedPayments = realPayments.filter(clearedToBank);
+      const receipts = await prisma.digitalReceipt.findMany({
+        where: { paymentId: { in: realPayments.map((payment) => payment.id) } },
+      });
+      const receiptByPayment = new Map(receipts.map((receipt) => [receipt.paymentId, receipt]));
 
       const totalCollected = Number(
         clearedPayments.reduce((sum, p) => sum + p.amount, 0).toFixed(2)
@@ -815,12 +822,27 @@ export class AdminController {
 
       res.status(200).json({
         summary: { totalCollected, totalPending, totalFailed },
-        payments: clearedPayments.map((payment) => {
+        payments: realPayments.map((payment) => {
           const unpacked = unpackPaymentNotes(payment.notes);
+          const receipt = receiptByPayment.get(payment.id);
+          let purchased = payment.smsQuantity > 0 ? `חבילת ${payment.smsQuantity} הודעות SMS` : 'מנוי חודשי';
+          try {
+            const lines = payment.lineItemsJson ? JSON.parse(payment.lineItemsJson) : [];
+            const labels = (Array.isArray(lines) ? lines : [])
+              .filter((line: any) => Number(line?.amount) > 0 || line?.key === 'smsTopUp' || line?.key === 'sms')
+              .map((line: any) => line.label)
+              .filter(Boolean);
+            if (labels.length) purchased = labels.join(' + ');
+          } catch {
+            /* נשארים עם תיאור ברירת המחדל */
+          }
           return {
             ...payment,
             methodDetails: unpacked.details,
             notesHeadline: unpacked.headline,
+            purchased,
+            settledToAccount: clearedToBank(payment),
+            receipt: receipt ? serializeReceipt(receipt, payment.business) : null,
           };
         }),
       });
@@ -863,14 +885,8 @@ export class AdminController {
 
       // אם התשלום שולם/אושר — הפעל אוטומטית את המנוי ונעל מחזור של 30 יום
       if (paymentStatus === 'PAID') {
-        const locked = await activateBusinessPaidCycle(Number(businessId), undefined, true);
-        const receiptNumber = `SQ-${defaultMonth.replace('-', '')}-${String(payment.id).padStart(5, '0')}`;
-        await prisma.platformPayment.update({
-          where: { id: payment.id },
-          data: { receiptNumber },
-        });
-        payment.receiptNumber = receiptNumber;
-        void locked;
+        const settled = await settleSuccessfulPayment(payment.id, { forceRenewal: true, gatewayVerified: true });
+        payment.receiptNumber = settled.payment.receiptNumber;
       }
 
       res.status(201).json({
@@ -909,14 +925,8 @@ export class AdminController {
 
       let updatedPayment = currentPayment;
       if (status === 'PAID') {
-        const business = await prisma.business.findUnique({ where: { id: currentPayment.businessId } });
-        const selection = selectionFromPayment(currentPayment, business);
-        await activateBusinessPaidCycle(currentPayment.businessId, selection, !selection);
-        const receiptNumber = currentPayment.receiptNumber || `SQ-${jerusalemMonthKey(new Date()).replace('-', '')}-${String(currentPayment.id).padStart(5, '0')}`;
-        updatedPayment = await prisma.platformPayment.update({
-          where: { id: paymentId },
-          data: { status: 'PAID', receiptNumber },
-        });
+        const settled = await settleSuccessfulPayment(paymentId, { gatewayVerified: true });
+        updatedPayment = settled.payment;
       } else {
         updatedPayment = await prisma.platformPayment.update({
           where: { id: paymentId },
@@ -1463,6 +1473,40 @@ export class AdminController {
     }
   }
 
+  public static async listSmsDemandAlerts(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const alerts = await prisma.smsDemandAlert.findMany({
+        where: { resolved: false },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+      });
+      res.status(200).json({ alerts });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async resendBillingReceipt(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const paymentId = Number(req.params.id);
+      const receipt = await prisma.digitalReceipt.findUnique({ where: { paymentId } });
+      if (!receipt) {
+        res.status(404).json({ error: 'לא נמצאה קבלה לתשלום הזה.' });
+        return;
+      }
+      const sent = await emailDigitalReceipt(receipt);
+      res.status(200).json({
+        message: sent ? 'הקבלה נשלחה מחדש לאימייל.' : 'הקבלה זמינה, אך שליחת האימייל לא הושלמה.',
+        sent,
+        receipt: serializeReceipt(receipt),
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   public static async getSmsProviderAlert(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       if (!AdminController.verifySuperAdmin(req, res)) return;
@@ -1510,6 +1554,10 @@ export class AdminController {
         return;
       }
       const manualSmsPool = await SmsService.setManualSmsPool(pool);
+      await prisma.smsDemandAlert.updateMany({
+        where: { resolved: false, requestedQty: { lte: manualSmsPool } },
+        data: { resolved: true },
+      });
       res.status(200).json({ message: 'מאגר ה-SMS הידני עודכן.', manualSmsPool });
     } catch (error) {
       next(error);

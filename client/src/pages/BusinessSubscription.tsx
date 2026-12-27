@@ -18,6 +18,7 @@ import axiosClient from '../api/axiosClient';
 import Navbar from '../components/layout/Navbar';
 import { showToast } from '../components/common/GlobalAlertModal';
 import { formatHebrewFullDate } from '../utils/hebrewCalendar';
+import { printReceiptPdf, whatsappReceiptLink } from '../utils/digitalReceipt';
 
 type SubscriptionTab = 'subscription' | 'integrations' | 'support';
 
@@ -89,7 +90,9 @@ const BusinessSubscription: React.FC = () => {
   const [requestingTrial, setRequestingTrial] = useState(false);
   const [smsTopUp, setSmsTopUp] = useState<number>(100);
   const [customSmsQty, setCustomSmsQty] = useState('');
-  const [requestingSms, setRequestingSms] = useState(false);
+  const [checkingInventory, setCheckingInventory] = useState(false);
+  const [inventoryNotice, setInventoryNotice] = useState('');
+  const [receipts, setReceipts] = useState<any[]>([]);
   const [supportContact, setSupportContact] = useState<{
     phone: string;
     email: string;
@@ -120,6 +123,7 @@ const BusinessSubscription: React.FC = () => {
         const loaded = businessRes.data?.business || null;
         setBusiness(loaded);
         setBillingConfig(billingRes.data || null);
+        setReceipts(Array.isArray(billingRes.data?.receipts) ? billingRes.data.receipts : []);
         const data = clearingRes.data || {};
         setClearing({
           clearingApiKey: data.clearingApiKey || '',
@@ -265,37 +269,42 @@ const BusinessSubscription: React.FC = () => {
   const smsDue = smsBundle === 'SMS_100' ? sms100Price : smsBundle === 'SMS_500' ? sms500Price : 0;
   const dueTotal = Number((baseDue + smsDue).toFixed(2));
 
-  const goToCheckout = () => {
+  const ensureSmsInventory = async (qty: number) => {
+    if (qty <= 0) return true;
+    try {
+      setCheckingInventory(true);
+      const res = await axiosClient.get('/business/sms-inventory', { params: { qty } });
+      if (res.data?.sufficient) {
+        setInventoryNotice('');
+        return true;
+      }
+      const message = `אין כרגע מספיק הודעות SMS במלאי המרכזי. ביקשתם ${qty} הודעות, ובמאגר נותרו ${Number(res.data?.availableQty || 0)}. התשלום נעצר ונשלחה התראת ביקוש למנהל המערכת.`;
+      setInventoryNotice(message);
+      showToast(message);
+      return false;
+    } catch (err: any) {
+      const message = err.response?.data?.error || 'לא הצלחנו לבדוק את מלאי ה-SMS.';
+      setInventoryNotice(message);
+      showToast(message);
+      return false;
+    } finally {
+      setCheckingInventory(false);
+    }
+  };
+
+  const goToCheckout = async () => {
     if (dueTotal <= 0) {
       showToast('אין סכום לתשלום במחזור הנוכחי.');
       return;
     }
+    const bundleQty = smsBundle === 'SMS_100' ? 100 : smsBundle === 'SMS_500' ? 500 : 0;
+    if (!(await ensureSmsInventory(bundleQty))) return;
     const params = new URLSearchParams({
       waiting: waitingOn ? '1' : '0',
       kiosk: kioskOn ? '1' : '0',
       sms: smsBundle,
     });
     navigate(`/business-checkout?${params.toString()}`);
-  };
-
-  const downloadReceipt = (currentReceipt: any) => {
-    if (!currentReceipt) return;
-    const rows = (currentReceipt.lines || [])
-      .map(
-        (line: any) =>
-          `<tr><td>${line.label || ''}</td><td dir="ltr">${formatIls(Number(line.amount || 0))}</td></tr>`
-      )
-      .join('');
-    const html = `<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><title>קבלה ${currentReceipt.number || ''}</title></head><body style="font-family:Arial,sans-serif;padding:24px"><h1>קבלה ${currentReceipt.number || ''}</h1><p>${currentReceipt.businessName || ''}</p><p>מנוי משולם ומוגן עד ${formatPaidUntil(currentReceipt.paidUntil)}</p><table>${rows}</table><p dir="ltr">סה״כ ${formatIls(Number(currentReceipt.amount || 0))}</p></body></html>`;
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `receipt-${currentReceipt.number || 'smartqueue'}.html`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
   };
 
   const toggleAddon = async (key: 'hasWaitingRoomAddon' | 'hasKioskAddon', next: boolean) => {
@@ -394,30 +403,13 @@ const BusinessSubscription: React.FC = () => {
   })();
   const purchasePrice = Number.isFinite(purchaseQty) ? Number((purchaseQty * smsUnitPrice).toFixed(2)) : 0;
 
-  const buySmsTopUp = () => {
+  const buySmsTopUp = async () => {
     if (!Number.isInteger(purchaseQty) || purchaseQty < 1 || purchaseQty > 10000) {
       showToast('יש להזין כמות הודעות בין 1 ל-10000.');
       return;
     }
+    if (!(await ensureSmsInventory(purchaseQty))) return;
     navigate(`/business-checkout?smsOnly=1&smsQty=${purchaseQty}`);
-  };
-
-  const requestSmsTopUp = async () => {
-    if (!business || requestingSms) return;
-    if (!Number.isInteger(purchaseQty) || purchaseQty < 1 || purchaseQty > 10000) {
-      showToast('יש להזין כמות הודעות בין 1 ל-10000.');
-      return;
-    }
-    try {
-      setRequestingSms(true);
-      const res = await axiosClient.post('/business/sms-quota-request', { amount: purchaseQty });
-      applySupportPayload(res.data);
-      showToast(res.data?.message || 'הבקשה לתוספת מכסת SMS נשלחה למנהל המערכת.');
-    } catch (err: any) {
-      showToast(err.response?.data?.error || 'לא הצלחנו לשלוח את בקשת המכסה.');
-    } finally {
-      setRequestingSms(false);
-    }
   };
 
   const supportEmail = supportContact?.supportEmail || supportContact?.email || '';
@@ -601,10 +593,10 @@ const BusinessSubscription: React.FC = () => {
                   <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-5 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <h3 className="text-sm font-black text-slate-900">רכישה או בקשת תוספת מכסת SMS</h3>
-                        <p className="text-xs text-slate-500 mt-0.5">בחרו חבילה מוכנה או הזינו כמות מותאמת אישית.</p>
+                        <h3 className="text-base font-black text-slate-900">רכישת תוספת מכסת SMS</h3>
+                        <p className="text-base text-slate-500 mt-0.5">בחרו חבילה מוכנה או הזינו כמות ידנית. המחיר מחושב בזמן אמת והתשלום מתבצע בקופה מאובטחת.</p>
                       </div>
-                      <span className="px-3 py-1 rounded-xl bg-white border border-slate-200 text-xs font-black text-slate-800 tabular-nums">
+                      <span className="px-3 py-1 rounded-xl bg-white border border-slate-200 text-base font-black text-slate-800 tabular-nums">
                         {Number.isFinite(purchaseQty) && purchaseQty > 0
                           ? `${purchaseQty} הודעות • ${formatIls(purchasePrice)}`
                           : 'הזינו כמות תקינה'}
@@ -621,7 +613,7 @@ const BusinessSubscription: React.FC = () => {
                               setSmsTopUp(amount);
                               setCustomSmsQty('');
                             }}
-                            className={`flex-1 min-w-[80px] px-3 py-2.5 rounded-xl text-xs font-black cursor-pointer border transition-colors ${
+                            className={`flex-1 min-w-[80px] px-3 py-2.5 rounded-xl text-base font-black cursor-pointer border transition-colors ${
                               !customSmsQty && smsTopUp === amount
                                 ? 'bg-slate-900 text-white border-slate-900'
                                 : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
@@ -631,7 +623,7 @@ const BusinessSubscription: React.FC = () => {
                           </button>
                         ))}
                       </div>
-                      <label className="md:col-span-3 block text-[11px] font-black text-slate-600">
+                      <label className="md:col-span-3 block text-base font-black text-slate-600">
                         כמות מותאמת
                         <input
                           type="number"
@@ -640,27 +632,26 @@ const BusinessSubscription: React.FC = () => {
                           value={customSmsQty}
                           onChange={(event) => setCustomSmsQty(event.target.value.replace(/\D/g, '').slice(0, 5))}
                           placeholder="למשל 750"
-                          className="mt-1 w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-black"
+                          className="mt-1 w-full px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-base font-black"
                         />
                       </label>
                       <div className="md:col-span-5 flex flex-col sm:flex-row gap-2">
                         <button
                           type="button"
                           onClick={buySmsTopUp}
-                          className="flex-1 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-black rounded-xl cursor-pointer transition-colors"
+                          disabled={checkingInventory}
+                          className="flex-1 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-base font-black rounded-xl cursor-pointer transition-colors"
                         >
-                          רכישה בקופה
-                        </button>
-                        <button
-                          type="button"
-                          onClick={requestSmsTopUp}
-                          disabled={requestingSms}
-                          className="flex-1 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-xs font-black rounded-xl cursor-pointer transition-colors"
-                        >
-                          {requestingSms ? 'שולח בקשה...' : 'בקשה מהמנהל'}
+                          {checkingInventory ? 'בודק מלאי...' : 'רכישה בקופה מאובטחת'}
                         </button>
                       </div>
                     </div>
+                    {inventoryNotice && (
+                      <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
+                        <p className="text-base font-black text-amber-900">חוסר זמני במלאי SMS</p>
+                        <p className="text-base text-amber-800 mt-1">{inventoryNotice}</p>
+                      </div>
+                    )}
                   </div>
                 </section>
 
@@ -677,36 +668,46 @@ const BusinessSubscription: React.FC = () => {
                     (paymentState?.status === 'PAID' || receipt ? (
                       <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 flex flex-wrap items-center justify-between gap-3">
                         <div>
-                          <p className="text-sm font-black text-emerald-800">
+                          <p className="text-base font-black text-emerald-800">
                             מנוי משולם ומוגן עד {formatPaidUntil(business?.subscriptionPaidUntil || receipt?.paidUntil)}
                           </p>
-                          <p className="text-xs text-emerald-700 mt-0.5">
+                          <p className="text-base text-emerald-700 mt-0.5">
                             קבלה {receipt?.number || paymentState?.receiptNumber || ''}
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            downloadReceipt(
-                              receipt || {
-                                number: paymentState?.receiptNumber,
-                                businessName: business?.name,
-                                amount: paymentState?.amount,
-                                paidUntil: business?.subscriptionPaidUntil,
-                                lines: [],
-                              }
-                            )
-                          }
-                          className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black rounded-xl cursor-pointer transition-colors"
-                        >
-                          הורדת קבלה
-                        </button>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              printReceiptPdf(
+                                receipt || {
+                                  number: paymentState?.receiptNumber,
+                                  businessName: business?.name,
+                                  amount: paymentState?.amount,
+                                  paidUntil: business?.subscriptionPaidUntil,
+                                  lines: [],
+                                }
+                              )
+                            }
+                            className="px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-base font-black rounded-xl cursor-pointer transition-colors"
+                          >
+                            הורדת PDF
+                          </button>
+                          <a
+                            href={whatsappReceiptLink(receipt || { number: paymentState?.receiptNumber, amount: paymentState?.amount }, business?.owner?.phone)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-4 py-2.5 bg-white border border-emerald-200 text-emerald-800 text-base font-black rounded-xl"
+                          >
+                            שליחה בוואטסאפ
+                          </a>
+                        </div>
                       </div>
                     ) : (
                       <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4">
                         <p className="text-sm font-black text-amber-800">ממתין לאימות קופה</p>
-                        <p className="text-xs text-amber-700 mt-1">
-                          הדיווח נשמר. המנוי יינעל ל-30 יום אחרי אישור מנהל המערכת.
+                        <p className="text-sm text-amber-700 mt-1">
+                          הדיווח נשמר. המנוי יינעל ל-30 יום אחרי אישור הסליקה.
                         </p>
                         {paymentState?.referenceNumber && (
                           <p className="text-xs font-bold text-amber-900 mt-2">אסמכתא: {paymentState.referenceNumber}</p>
@@ -769,12 +770,46 @@ const BusinessSubscription: React.FC = () => {
                     <button
                       type="button"
                       onClick={goToCheckout}
-                      disabled={dueTotal <= 0}
+                      disabled={dueTotal <= 0 || checkingInventory}
                       className="px-6 py-3 bg-blue-600 hover:bg-blue-500 disabled:bg-slate-700 disabled:text-slate-400 text-white text-sm font-black rounded-xl shadow-md cursor-pointer transition-colors"
                     >
-                      מעבר לקופת תשלום מאובטחת
+                      {checkingInventory ? 'בודק מלאי...' : 'מעבר לקופת תשלום מאובטחת'}
                     </button>
                   </div>
+                </section>
+
+                <section className="bg-white rounded-3xl border border-slate-100 shadow-xs p-6 space-y-4">
+                  <div>
+                    <h2 className="text-base font-black text-slate-900">היסטוריית תשלומים וקבלות</h2>
+                    <p className="text-base text-slate-500 mt-1">כל קבלה דיגיטלית זמינה לצפייה, להורדת PDF ולשליחה בוואטסאפ.</p>
+                  </div>
+                  {receipts.length === 0 ? (
+                    <p className="text-base font-bold text-slate-500">עדיין לא הופקו קבלות דיגיטליות.</p>
+                  ) : (
+                    <div className="space-y-3">
+                      {receipts.map((item) => (
+                        <div key={item.id || item.number} className="rounded-2xl border border-slate-100 bg-slate-50 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                          <div>
+                            <p className="text-base font-black text-slate-900">קבלה {item.number}</p>
+                            <p className="text-base text-slate-600 mt-0.5">
+                              {item.issuedAt ? new Date(item.issuedAt).toLocaleString('he-IL') : ''} · {formatIls(Number(item.amount || 0))}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <button type="button" onClick={() => navigate(`/receipt/${encodeURIComponent(item.number)}?token=${encodeURIComponent(item.viewToken || '')}`)} className="px-3 py-2.5 bg-white border border-slate-200 text-slate-800 text-base font-black rounded-xl cursor-pointer">
+                              צפייה
+                            </button>
+                            <button type="button" onClick={() => printReceiptPdf(item)} className="px-3 py-2.5 bg-blue-600 text-white text-base font-black rounded-xl cursor-pointer">
+                              PDF
+                            </button>
+                            <a href={whatsappReceiptLink(item, business?.owner?.phone)} target="_blank" rel="noopener noreferrer" className="px-3 py-2.5 bg-emerald-600 text-white text-base font-black rounded-xl">
+                              וואטסאפ
+                            </a>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </section>
               </div>
             )}

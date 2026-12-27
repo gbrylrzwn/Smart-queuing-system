@@ -65,3 +65,26 @@ img, video, canvas, svg {
 .animate-toast-in {
   animation: toastSlideIn 0.25s ease-out forwards;
 }
+
+.sq-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 1.5rem;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.04);
+  transition: box-shadow 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+}
+
+.sq-card:hover {
+  border-color: #cbd5e1;
+  box-shadow: 0 10px 24px rgb(15 23 42 / 0.06);
+}
+
+.sq-btn {
+  min-height: 2.75rem;
+  border-radius: 0.75rem;
+  transition: background-color 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
+}
+
+.sq-btn:hover {
+  transform: translateY(-1px);
+}

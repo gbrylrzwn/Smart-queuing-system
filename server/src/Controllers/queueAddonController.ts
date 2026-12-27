@@ -251,6 +251,8 @@ const sendBusinessSms = async (businessId: number, phone: string, text: string):
     where: { id: businessId },
     data: { smsUsedThisMonth: { increment: 1 } },
   });
+  const { maybeSendSms80PercentAlert } = await import('../Services/smsQuotaAlert');
+  await maybeSendSms80PercentAlert(businessId);
   return 'sent';
 };
 

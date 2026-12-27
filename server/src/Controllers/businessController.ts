@@ -4,7 +4,6 @@ import { Request, Response, NextFunction } from 'express';
 import prisma from '../Config/db';
 import { createPlatformSubscriptionLink, getGatewayPricing, hasOwnClearing, tierMonthlyPrice } from '../Services/paymentGatewayService';
 import {
-  activateBusinessPaidCycle,
   buildPaymentReceipt,
   buildSubscriptionQuote,
   isPaidCycleActive,
@@ -12,10 +11,17 @@ import {
   packPaymentNotes,
   parsePendingDowngrade,
   parseSmsBundle,
-  selectionFromPayment,
+  purchasedSmsQuantity,
   settleExpiredPaidCycle,
   type QuoteSelection,
 } from '../Services/subscriptionCycle';
+import {
+  assertSmsInventoryOrAlert,
+  inspectSmsInventory,
+  listBusinessReceipts,
+  settleSuccessfulPayment,
+} from '../Services/platformBillingService';
+import { serializeReceipt } from '../Services/digitalReceiptService';
 import { CloudinaryService } from '../Services/cloudinaryService';
 import { ensureRuntimeColumns } from '../Services/schemaEnsure';
 import { NotificationService } from '../Services/notificationService';
@@ -2007,8 +2013,8 @@ export class BusinessController {
     const payment = await prisma.platformPayment.findUnique({ where: { id: paymentId } });
     if (!payment) throw new Error('התקבול לא נמצא.');
     if (payment.status === 'PAID') {
-      const business = await prisma.business.findUnique({ where: { id: payment.businessId } });
-      return { payment, business, receipt: buildPaymentReceipt(payment, business) };
+      const settled = await settleSuccessfulPayment(payment.id);
+      return { payment: settled.payment, business: settled.business, receipt: settled.receipt };
     }
     const ownerReport = payment.submittedBy === 'OWNER';
     const manualMethod = ['BANK_TRANSFER', 'BIT_PAYBOX', 'CHECK'].includes(payment.paymentMethod);
@@ -2022,15 +2028,11 @@ export class BusinessController {
       blocked.statusCode = 403;
       throw blocked;
     }
-    const businessBefore = await prisma.business.findUnique({ where: { id: payment.businessId } });
-    const selection = selectionFromPayment(payment, businessBefore);
-    const business = await activateBusinessPaidCycle(payment.businessId, selection, false);
-    const receiptNumber = payment.receiptNumber || `SQ-${jerusalemMonthKey(new Date()).replace('-', '')}-${String(payment.id).padStart(5, '0')}`;
-    const updated = await prisma.platformPayment.update({
-      where: { id: payment.id },
-      data: { status: 'PAID', receiptNumber },
+    const settled = await settleSuccessfulPayment(payment.id, {
+      gatewayVerified: payment.gatewayVerified || process.env.NODE_ENV !== 'production',
+      gatewayTransactionId: payment.gatewayTransactionId || payment.referenceNumber,
     });
-    return { payment: updated, business, receipt: buildPaymentReceipt(updated, business) };
+    return { payment: settled.payment, business: settled.business, receipt: settled.receipt };
   }
 
   /**
@@ -2051,11 +2053,15 @@ export class BusinessController {
         where: { businessId: business.id, submittedBy: 'OWNER' },
         orderBy: { createdAt: 'desc' },
       });
+      const receipts = await listBusinessReceipts(business.id);
+      const inventory = await inspectSmsInventory(0);
       res.status(200).json({
         quote,
         receiving: quote.receiving,
         business: BusinessController.subscriptionView(business),
         latestPayment,
+        receipts,
+        smsInventory: inventory.availableQty,
       });
     } catch (error) {
       next(error);
@@ -2096,8 +2102,20 @@ export class BusinessController {
         smsOnly,
       };
       const quote = await buildSubscriptionQuote(business, selection);
+      const smsQty = purchasedSmsQuantity(selection);
+      if (smsQty > 0) {
+        try {
+          await assertSmsInventoryOrAlert(business, smsQty);
+        } catch (inventoryError: any) {
+          res.status(inventoryError.statusCode || 409).json({
+            error: inventoryError.message,
+            inventory: inventoryError.inventory || null,
+          });
+          return;
+        }
+      }
       if (smsOnly && quote.total <= 0) {
-        res.status(400).json({ error: 'מחיר הודעת SMS לא הוגדר במחירון. פנו למנהל המערכת.' });
+        res.status(400).json({ error: 'מחיר הודעת SMS לא הוגדר במחירון.' });
         return;
       }
       if (quote.total <= 0) {
@@ -2261,6 +2279,8 @@ export class BusinessController {
           payerBusinessId,
           proofUrl,
           smsBundle: selection.smsBundle,
+          smsQuantity: smsQty,
+          payerEmail: String(req.body?.payerEmail || business.owner?.email || '').trim() || null,
           lineItemsJson: JSON.stringify(quote.lines),
           submittedBy: 'OWNER',
           notes,
@@ -2402,7 +2422,10 @@ export class BusinessController {
         res.status(404).json({ error: 'לא נמצאה קבלה לתשלום הזה.' });
         return;
       }
-      res.status(200).json({ receipt: buildPaymentReceipt(payment, business) });
+      const stored = await prisma.digitalReceipt.findUnique({ where: { paymentId: payment.id } });
+      res.status(200).json({
+        receipt: stored ? serializeReceipt(stored, business) : buildPaymentReceipt(payment, business),
+      });
     } catch (error) {
       next(error);
     }
@@ -2417,13 +2440,23 @@ export class BusinessController {
       const body = req.body || {};
       const data = body.data || {};
       const processId = String(body.processId || data.processId || body['data[processId]'] || '');
+      const transactionId = String(
+        body.transactionId || data.transactionId || body.asmachta || data.asmachta || processId || '',
+      );
+      const paymentHint = Number(body.cField1 || data.cField1 || body['data[cField1]'] || 0);
       const statusCode = String(body.statusCode || data.statusCode || body.status || data.status || '');
-      if (!processId) {
+      if (!processId && !transactionId && !paymentHint) {
         res.status(400).json({ error: 'חסר מזהה עסקה.' });
         return;
       }
       const payment = await prisma.platformPayment.findFirst({
-        where: { referenceNumber: processId, status: 'PENDING_GATEWAY' },
+        where: {
+          OR: [
+            ...(transactionId ? [{ gatewayTransactionId: transactionId }] : []),
+            ...(processId ? [{ referenceNumber: processId }] : []),
+            ...(paymentHint ? [{ id: paymentHint }] : []),
+          ],
+        },
       });
       if (!payment) {
         res.status(404).json({ error: 'לא נמצא תשלום לעסקה זו.' });
@@ -2433,7 +2466,7 @@ export class BusinessController {
       const provided = String(req.headers['x-gateway-signature'] || body.signature || data.signature || '');
       let trusted = false;
       if (secret) {
-        const expected = crypto.createHmac('sha256', secret).update(`${processId}|${statusCode}`).digest('hex');
+        const expected = crypto.createHmac('sha256', secret).update(`${processId || transactionId}|${statusCode}`).digest('hex');
         const left = Buffer.from(provided);
         const right = Buffer.from(expected);
         trusted = left.length === right.length && crypto.timingSafeEqual(left, right);
@@ -2444,14 +2477,26 @@ export class BusinessController {
         res.status(401).json({ error: 'חתימת אישור הסליקה חסרה או אינה תקינה.' });
         return;
       }
+      if (payment.status === 'PAID') {
+        await settleSuccessfulPayment(payment.id, {
+          gatewayVerified: true,
+          gatewayTransactionId: transactionId || processId || payment.gatewayTransactionId,
+        });
+        res.status(200).json({ ok: true, idempotent: true });
+        return;
+      }
       const paid = statusCode === '2' || statusCode === '1' || statusCode.toLowerCase() === 'paid';
       if (!paid) {
-        await prisma.platformPayment.update({ where: { id: payment.id }, data: { status: 'FAILED' } });
+        if (payment.status !== 'PAID') {
+          await prisma.platformPayment.update({ where: { id: payment.id }, data: { status: 'FAILED' } });
+        }
         res.status(200).json({ ok: true });
         return;
       }
-      await prisma.platformPayment.update({ where: { id: payment.id }, data: { gatewayVerified: true } });
-      await BusinessController.finalizeOwnerPayment(payment.id);
+      await settleSuccessfulPayment(payment.id, {
+        gatewayVerified: true,
+        gatewayTransactionId: transactionId || processId,
+      });
       res.status(200).json({ ok: true });
     } catch (error) {
       next(error);
@@ -2737,64 +2782,43 @@ export class BusinessController {
    */
   public static async requestSmsQuota(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const ownerId = Number((req as any).user?.userId || (req as any).user?.id);
-      const amount = Number(req.body?.amount);
-      if (!ownerId || Number.isNaN(ownerId)) {
-        res.status(401).json({ error: 'יש להתחבר כדי לשלוח בקשה.' });
-        return;
-      }
-      if (!Number.isInteger(amount) || amount < 1 || amount > 10000) {
-        res.status(400).json({ error: 'יש לבחור תוספת בין 1 ל-10000 הודעות.' });
-        return;
-      }
-
-      const business = await prisma.business.findFirst({
-        where: { ownerId },
-        include: { owner: { select: { name: true, phone: true, email: true } } },
+      res.status(410).json({
+        error: 'רכישת מכסת SMS מתבצעת בתשלום מאובטח מעמוד המנוי. אין צורך בבקשה ידנית למנהל המערכת.',
       });
-      if (!business) {
-        res.status(404).json({ error: 'לא נמצא עסק משויך לחשבון.' });
-        return;
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * בדיקת מלאי SMS מרכזי לפני מעבר לקופה.
+   * GET /api/business/sms-inventory?qty=
+   */
+  public static async getSmsInventory(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const business = await BusinessController.ownerBusiness(req, res);
+      if (!business) return;
+      const qty = Math.max(0, Math.floor(Number(req.query.qty || 0)));
+      const inspection = await inspectSmsInventory(qty);
+      if (qty > 0 && !inspection.sufficient) {
+        await assertSmsInventoryOrAlert(business, qty).catch(() => undefined);
       }
+      res.status(200).json(inspection);
+    } catch (error) {
+      next(error);
+    }
+  }
 
-      const message = [
-        `בקשת תוספת מכסת SMS: +${amount}`,
-        `עסק: ${business.name} (#${business.id})`,
-        `מכסה נוכחית: ${business.smsQuota}`,
-        `נוצלו החודש: ${business.smsUsedThisMonth}`,
-        `נותרו: ${Math.max(0, Number(business.smsQuota || 0) - Number(business.smsUsedThisMonth || 0))}`,
-      ].join('\n');
-
-      const admins = await prisma.user.findMany({
-        where: { role: 'SUPER_ADMIN' },
-        select: { id: true, phone: true, secondaryPhone: true, secondaryEmail: true },
-      });
-
-      await appendOwnerMessage(business.id, ownerId, message);
-      await createOwnerSupportAutoReply(business.id, message);
-      const [conversation, contact] = await Promise.all([
-        loadBusinessConversation(business.id),
-        resolvePlatformSupportContact(),
-      ]);
-
-      await Promise.all(
-        admins.map((admin) =>
-          NotificationService.notifyUser({
-            userId: admin.id,
-            title: 'בקשת תוספת מכסת SMS',
-            message,
-            type: 'SUPPORT',
-            email: admin.secondaryEmail || undefined,
-            phone: admin.secondaryPhone || admin.phone,
-          })
-        )
-      );
-
-      res.status(200).json({
-        message: 'הבקשה לתוספת מכסת SMS נשלחה למנהל המערכת.',
-        contact: publicSupportContact(contact),
-        ...conversation,
-      });
+  /**
+   * היסטוריית קבלות דיגיטליות של בעל העסק.
+   * GET /api/business/subscription-receipts
+   */
+  public static async listOwnerReceipts(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const business = await BusinessController.ownerBusiness(req, res);
+      if (!business) return;
+      const receipts = await listBusinessReceipts(business.id);
+      res.status(200).json({ receipts });
     } catch (error) {
       next(error);
     }

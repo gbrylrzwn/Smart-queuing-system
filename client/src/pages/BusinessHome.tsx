@@ -118,7 +118,7 @@ const BusinessHome: React.FC = () => {
             <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 space-y-6" dir="rtl">
 
                 {/* כותרת ברוכים הבאים יוקרתית */}
-                <div className="text-right bg-white p-6 rounded-2xl border border-slate-100 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="sq-card text-right p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div>
                         <h1 className="text-2xl sm:text-3xl font-black text-slate-900">מרכז ניהול עסקי פרימיום</h1>
                         <p className="text-base text-slate-600 mt-1.5">
@@ -145,19 +145,19 @@ const BusinessHome: React.FC = () => {
                         </div>
                     </div>
 
-                    <div className="h-full flex flex-col justify-between bg-white p-5 rounded-2xl border border-slate-100 shadow-xs relative text-right">
+                    <div className="sq-card h-full flex flex-col justify-between p-5 relative text-right">
                         <span className="text-sm font-black tracking-wide text-slate-500 block">📈 צפי הכנסות משוער</span>
                         <span className="text-3xl font-black block my-3 text-slate-800 tabular-nums">₪{(financialData?.estimatedRevenue || 0).toLocaleString('he-IL')}</span>
                         <span className="text-sm text-slate-500 font-medium block">פוטנציאל מכלל התורים ביומן</span>
                     </div>
 
-                    <div className="h-full flex flex-col justify-between bg-white p-5 rounded-2xl border border-slate-100 shadow-xs relative text-right">
+                    <div className="sq-card h-full flex flex-col justify-between p-5 relative text-right">
                         <span className="text-sm font-black tracking-wide text-slate-500 block">📅 סך הכל תורים</span>
                         <span className="text-3xl font-black block my-3 text-blue-600 tabular-nums">{financialData?.totalAppointments || 0}</span>
                         <span className="text-sm text-slate-500 font-medium block">תורים משוריינים במערכת</span>
                     </div>
 
-                    <div className="h-full flex flex-col justify-between bg-white p-5 rounded-2xl border border-slate-100 shadow-xs relative text-right">
+                    <div className="sq-card h-full flex flex-col justify-between p-5 relative text-right">
                         <span className="text-sm font-black tracking-wide text-slate-500 block">👥 אנשי צוות פעילים</span>
                         <span className="text-3xl font-black block my-3 text-purple-600 tabular-nums">{businessInfo.staff?.length || 0}</span>
                         <span className="text-sm text-slate-500 font-medium block">עובדים מסונכרנים ביומן</span>

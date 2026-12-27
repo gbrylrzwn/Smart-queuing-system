@@ -412,7 +412,7 @@ const StaffDashboard: React.FC = () => {
               </div>
             </div>
 
-            <section className="bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-4">
+            <section className="sq-card p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
                 <div className="flex items-center gap-2">
                   <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
@@ -521,7 +521,7 @@ const StaffDashboard: React.FC = () => {
             </section>
 
             <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              <div className="lg:col-span-7 bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-4">
+              <div className="lg:col-span-7 sq-card p-6 space-y-4">
                 <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
                   <h2 className="text-base font-black text-slate-900">
                     תורים ל-{calendarSystem === 'hebrew' ? `${hebrewDayInfo(selectedDate).dateLabel}${hebrewDayInfo(selectedDate).holiday ? ` · ${hebrewDayInfo(selectedDate).holiday}` : ''}` : selectedDate.split('-').reverse().join('/')}
@@ -622,7 +622,7 @@ const StaffDashboard: React.FC = () => {
                 )}
               </div>
 
-              <div className="lg:col-span-5 lg:sticky lg:top-20 bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-4">
+              <div className="lg:col-span-5 lg:sticky lg:top-20 sq-card p-6 space-y-4">
                 <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
                   <div className="w-8 h-8 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center">
                     <User className="w-4 h-4" aria-hidden="true" />
@@ -714,7 +714,7 @@ const StaffDashboard: React.FC = () => {
               </div>
             </section>
 
-            <section className="bg-white p-6 rounded-3xl border border-slate-100 shadow-xs space-y-4">
+            <section className="sq-card p-6 space-y-4">
               <div className="pb-3 border-b border-slate-100">
                 <h2 className="text-base font-black text-slate-900">המשמרות וההפסקות שלי</h2>
                 <p className="text-xs text-slate-500 mt-0.5">השעות מוגבלות לשעות הפתיחה של העסק. שמירה מעדכנת מיד את המשבצות ללקוחות.</p>

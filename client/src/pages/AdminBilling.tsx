@@ -4,6 +4,7 @@ import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
 import { showToast } from '../components/common/GlobalAlertModal';
+import { printReceiptPdf, whatsappReceiptLink } from '../utils/digitalReceipt';
 
 const DETAIL_FIELDS: { key: string; label: string }[] = [
   { key: 'payerName', label: 'שם בעל הכרטיס' },
@@ -58,9 +59,9 @@ const AdminBilling: React.FC = () => {
   const [receiving, setReceiving] = useState({ bankName: '', branch: '', account: '', beneficiary: '', bitPhone: '' });
   const [showManual, setShowManual] = useState(false);
 
-  const fetchBillingAndBusinesses = async () => {
+  const fetchBillingAndBusinesses = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const [overviewRes, billingRes, settingsRes] = await Promise.all([
         axiosClient.get('/admin/overview'),
         axiosClient.get('/admin/billing'),
@@ -91,7 +92,7 @@ const AdminBilling: React.FC = () => {
       showToast(err.response?.data?.error || 'אין לך הרשאה לצפות בעמוד הגבייה.');
       navigate('/');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -102,6 +103,10 @@ const AdminBilling: React.FC = () => {
       return;
     }
     fetchBillingAndBusinesses();
+    const timer = window.setInterval(() => {
+      fetchBillingAndBusinesses(true);
+    }, 15000);
+    return () => window.clearInterval(timer);
   }, [user?.id, user?.role]);
 
   const handleSavePriceList = async (e: React.FormEvent) => {
@@ -158,6 +163,15 @@ const AdminBilling: React.FC = () => {
     }
   };
 
+  const handleResendReceipt = async (paymentId: number) => {
+    try {
+      const res = await axiosClient.post(`/admin/billing/${paymentId}/resend-receipt`);
+      showToast(res.data?.message || 'הקבלה נשלחה מחדש.');
+    } catch (err: any) {
+      showToast(err.response?.data?.error || 'שליחת הקבלה מחדש נכשלה.');
+    }
+  };
+
   const handleMarkStatus = async (paymentId: number, status: 'PAID' | 'FAILED') => {
     try {
       const res = await axiosClient.put(`/admin/billing/${paymentId}/status`, { status });
@@ -187,7 +201,7 @@ const AdminBilling: React.FC = () => {
                 מרכז גבייה, תקבולים והסדרת מנויים
               </h1>
               <p className="text-base text-gray-600 mt-1.5">
-                תיעוד העברות בנקאיות, צ׳קים, ביט/פייבוקס, שליחת דרישות תשלום והפעלת מנויים אוטומטית.
+                כל רכישת מנוי או חבילת SMS מוצגת כאן עם פרטי המשלם, הקבלה הדיגיטלית וסטטוס ההעברה לחשבון.
               </p>
             </div>
 
@@ -425,20 +439,20 @@ const AdminBilling: React.FC = () => {
             <div className="p-5 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div>
                 <h2 className="text-base font-black text-gray-900">
-                  יומן תקבולים והפקדות ({billingData.payments.length})
+                  יומן רכישות, תקבולים וקבלות ({billingData.payments.length})
                 </h2>
-                <p className="text-[11px] text-gray-500 mt-1">מוצגים רק תקבולים שהכסף נפרע בהם בפועל לחשבון. בדיקות, דמה וחיובים שלא נפרעו לא מופיעים.</p>
+                <p className="text-base text-gray-500 mt-1">מוצגות כל הרכישות שבוצעו: מנוי, חבילת SMS, סכום, מזהה עסקה, מספר קבלה וסטטוס פירעון.</p>
               </div>
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-right text-xs">
+              <table className="w-full text-right text-base">
                 <thead className="bg-gray-50 text-gray-500 font-black border-b">
                   <tr>
-                    <th className="py-3.5 px-4">תאריך</th>
-                    <th className="py-3.5 px-4">שם העסק</th>
-                    <th className="py-3.5 px-4">אמצעי תשלום</th>
-                    <th className="py-3.5 px-4">אסמכתא / צ׳ק</th>
+                    <th className="py-3.5 px-4">תאריך ושעה</th>
+                    <th className="py-3.5 px-4">עסק ומשלם</th>
+                    <th className="py-3.5 px-4">מה נרכש</th>
+                    <th className="py-3.5 px-4">עסקה וקבלה</th>
                     <th className="py-3.5 px-4">סכום (₪)</th>
                     <th className="py-3.5 px-4">סטטוס פירעון</th>
                     <th className="py-3.5 px-4">פעולות</th>
@@ -448,29 +462,29 @@ const AdminBilling: React.FC = () => {
                   {billingData.payments.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="py-8 text-center text-gray-400 font-bold">
-                        אין עדיין תקבול שנפרע בפועל לחשבון.
+                        אין עדיין רכישות מתועדות.
                       </td>
                     </tr>
                   ) : (
                     billingData.payments.map((p: any) => (
                       <tr key={p.id} className="hover:bg-gray-50/70 transition-colors">
                         <td className="py-3.5 px-4 text-gray-600 font-bold">
-                          {new Date(p.createdAt).toLocaleDateString('he-IL')}
+                          {new Date(p.createdAt).toLocaleString('he-IL')}
                         </td>
-                        <td className="py-3.5 px-4 font-black text-gray-900">{p.business?.name}</td>
+                        <td className="py-3.5 px-4 font-black text-gray-900">
+                          {p.business?.name}
+                          <span className="block text-base font-bold text-gray-500 mt-1">
+                            {p.payerName || p.business?.owner?.name || 'משלם'}
+                            {p.payerEmail || p.business?.owner?.email ? ` · ${p.payerEmail || p.business?.owner?.email}` : ''}
+                          </span>
+                        </td>
                         <td className="py-3.5 px-4 font-bold text-gray-700">
-                          {p.paymentMethod === 'BANK_TRANSFER'
-                            ? '🏦 העברה בנקאית'
-                            : p.paymentMethod === 'CHECK'
-                            ? '🧾 צ׳ק'
-                            : p.paymentMethod === 'BIT_PAYBOX'
-                            ? '📱 ביט / פייבוקס'
-                            : '💳 אשראי'}
+                          {p.purchased || (p.smsQuantity > 0 ? `חבילת ${p.smsQuantity} הודעות SMS` : 'מנוי חודשי')}
                         </td>
                         <td className="py-3.5 px-4 text-gray-600 font-bold align-top">
-                          {p.referenceNumber || '-'}
+                          {p.gatewayTransactionId || p.referenceNumber || '-'}
                           {p.receiptNumber && (
-                            <span className="block text-[10px] text-emerald-700 mt-1">קבלה: {p.receiptNumber}</span>
+                            <span className="block text-base text-emerald-700 mt-1">קבלה: {p.receiptNumber}</span>
                           )}
                           {p.dueDate && (
                             <span className="block text-[10px] text-amber-700">
@@ -503,12 +517,12 @@ const AdminBilling: React.FC = () => {
                             </a>
                           )}
                         </td>
-                        <td className="py-3.5 px-4 font-black text-blue-600 text-sm">
+                        <td className="py-3.5 px-4 font-black text-blue-600 text-base">
                           ₪{p.amount.toLocaleString()}
                         </td>
                         <td className="py-3.5 px-4">
                           <span
-                            className={`px-2.5 py-1 rounded-full text-[10px] font-black ${
+                            className={`px-2.5 py-1 rounded-full text-base font-black ${
                               p.status === 'PAID'
                                 ? 'bg-emerald-100 text-emerald-800'
                                 : p.status === 'PENDING' || p.status === 'PENDING_APPROVAL' || p.status === 'PENDING_GATEWAY'
@@ -516,32 +530,60 @@ const AdminBilling: React.FC = () => {
                                 : 'bg-red-100 text-red-800'
                             }`}
                           >
-                            {p.status === 'PAID'
-                              ? '✅ נפרע לחשבון'
-                              : p.status === 'PENDING' || p.status === 'PENDING_APPROVAL' || p.status === 'PENDING_GATEWAY'
-                              ? '⏳ ממתין לאישור'
-                              : '❌ נכשל / חזר'}
+                            {                              p.status === 'PAID'
+                                ? p.settledToAccount ? 'נפרע והועבר לחשבון' : 'שולם וממתין לפירעון בנקאי'
+                                : p.status === 'PENDING' || p.status === 'PENDING_APPROVAL' || p.status === 'PENDING_GATEWAY'
+                                ? 'ממתין לאישור'
+                                : 'נכשל / חזר'}
                           </span>
                         </td>
                         <td className="py-3.5 px-4">
-                          {(p.status === 'PENDING' || p.status === 'PENDING_APPROVAL' || p.status === 'PENDING_GATEWAY') && (
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => handleMarkStatus(p.id, 'PAID')}
-                                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-black text-[10px] cursor-pointer"
-                              >
-                                אשר תקבול והפעל מנוי
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleMarkStatus(p.id, 'FAILED')}
-                                className="px-2.5 py-1 bg-red-50 hover:bg-red-100 text-red-700 rounded-lg font-black text-[10px] cursor-pointer"
-                              >
-                                חזר
-                              </button>
-                            </div>
-                          )}
+                          <div className="flex flex-wrap items-center gap-2">
+                            {(p.receipt || p.receiptNumber) && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => printReceiptPdf(p.receipt || { number: p.receiptNumber, businessName: p.business?.name, amount: p.amount, lines: [] })}
+                                  className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-black text-base cursor-pointer"
+                                >
+                                  צפייה בקבלה
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleResendReceipt(p.id)}
+                                  className="px-2.5 py-1.5 bg-white border border-slate-200 text-slate-800 rounded-lg font-black text-base cursor-pointer"
+                                >
+                                  שליחה במייל
+                                </button>
+                                <a
+                                  href={whatsappReceiptLink(p.receipt || { number: p.receiptNumber, amount: p.amount }, p.business?.owner?.phone)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-2.5 py-1.5 bg-emerald-600 text-white rounded-lg font-black text-base"
+                                >
+                                  וואטסאפ
+                                </a>
+                              </>
+                            )}
+                            {(p.status === 'PENDING' || p.status === 'PENDING_APPROVAL' || p.status === 'PENDING_GATEWAY') && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleMarkStatus(p.id, 'PAID')}
+                                  className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-black text-sm cursor-pointer"
+                                >
+                                  אשר תקבול והפעל מנוי
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleMarkStatus(p.id, 'FAILED')}
+                                  className="px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 rounded-lg font-black text-sm cursor-pointer"
+                                >
+                                  חזר
+                                </button>
+                              </>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))

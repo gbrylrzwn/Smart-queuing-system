@@ -29,6 +29,7 @@ const StatusPage = lazy(() => import('../pages/StatusPage'));
 const DisplayLogin = lazy(() => import('../pages/DisplayLogin'));
 
 const PrivacyPolicy = lazy(() => import('../pages/PrivacyPolicy'));
+const DigitalReceiptPage = lazy(() => import('../pages/DigitalReceiptPage'));
 const WaitingRoomDisplay = lazy(() => import('../pages/WaitingRoomDisplay'));
 const KioskCheckIn = lazy(() => import('../pages/KioskCheckIn'));
 
@@ -214,6 +215,7 @@ const AppRouterContent: React.FC<{ shellAssistant: boolean }> = ({ shellAssistan
             <Route path="/register" element={<Register />} />
             <Route path="/privacy" element={<PrivacyPolicy />} />
             <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+            <Route path="/receipt/:receiptNumber" element={<ErrorBoundary scopeName="קבלה דיגיטלית" resetKey={pathname}><DigitalReceiptPage /></ErrorBoundary>} />
             <Route path="/about" element={<SystemGuide />} />
             <Route path="/status" element={<StatusPage />} />
 

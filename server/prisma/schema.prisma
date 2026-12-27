@@ -98,6 +98,7 @@ model Business {
   trialEndsAt          DateTime? // תאריך סיום תקופת הניסיון
   smsQuota             Int               @default(150) // מכסת הודעות SMS/WhatsApp חודשית
   smsUsedThisMonth     Int               @default(0) // כמות הודעות שנוצלו החודש
+  sms80PercentAlertSent Boolean          @default(false) // התראת 80% נשלחה במחזור המכסה הנוכחי
   cancellationHours    Int               @default(0) // מינימום שעות מראש לביטול תור עצמי ע"י לקוח (0 = ללא הגבלה)
   reminderLeadHours    Int               @default(2) // כמה שעות לפני התור נשלחת תזכורת אוטומטית: 1, 2 או 3
   minAdvanceMinutes     Int               @default(0) // מינימום דקות מראש לקביעת תור (0 = ללא הגבלה)
@@ -121,6 +122,8 @@ model Business {
   clearingSandbox      Boolean           @default(true) // בדיקות מול סביבת ה-sandbox של הסליקה
   feeSource            String            @default("TIER") // TIER = תעריף אוטומטי לפי סליקה, ADMIN = תעריף שקבע המנהל
   platformPayments     PlatformPayment[]
+  digitalReceipts      DigitalReceipt[]
+  smsDemandAlerts      SmsDemandAlert[]
   clientNotes          ClientNote[]
   signedForms          SignedForm[]
   smartBiEnabled       Boolean           @default(true)
@@ -377,6 +380,7 @@ model SystemSettings {
   smsProviderExhausted       Boolean  @default(false) // ספק ה-SMS החיצוני החזיר מכסה/יתרה שנגמרה
   smsProviderExhaustedAt     DateTime?
   platformSmsPool            Int      @default(0) // מאגר הודעות SMS ידני של הפלטפורמה, גם לפני חיבור Twilio
+  receiptSequence            Int      @default(0) // מספר קבלה דיגיטלית רץ
   updatedBy                  String? // שם מנהל המערכת שעדכן לאחרונה את פרטי קבלת התשלום
   receivingUpdatedAt         DateTime? // חותמת העדכון האחרון של חשבון הקבלה, בנפרד משמירת מחירון
   updatedAt             DateTime @updatedAt
@@ -414,14 +418,58 @@ model PlatformPayment {
   receiptNumber   String?
   submittedBy     String    @default("ADMIN") // ADMIN או OWNER
   gatewayVerified Boolean   @default(false) // אושר בחתימת שער הסליקה, לא בדיווח עצמי של בעל העסק
+  gatewayTransactionId String? @unique // מזהה עסקה ייחודי מספק הסליקה, לאידמפוטנטיות Webhook
+  payerEmail      String?
+  smsQuantity     Int       @default(0) // כמות הודעות SMS שנרכשה בטרנזקציה
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
+  digitalReceipt  DigitalReceipt?
 
   @@index([businessId, createdAt])
   @@index([status])
   @@index([billingMonth])
   @@index([status, billingMonth])
   @@index([status, createdAt])
+}
+
+// קבלה דיגיטלית ממוספרת לתשלומי מנוי ורכישת SMS של בעלי עסקים
+model DigitalReceipt {
+  id                    Int       @id @default(autoincrement())
+  receiptNumber         String    @unique
+  paymentId             Int       @unique
+  payment               PlatformPayment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  businessId            Int
+  business              Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  amount                Float
+  payerName             String?
+  payerEmail            String?
+  payerPhone            String?
+  businessName          String
+  platformName          String    @default("SmartQueue")
+  platformDetailsJson   String?   @db.Text
+  lineItemsJson         String?   @db.Text
+  gatewayTransactionId  String?
+  viewToken             String    @unique
+  htmlSnapshot          String    @db.Text
+  emailedAt             DateTime?
+  issuedAt              DateTime  @default(now())
+
+  @@index([businessId, issuedAt])
+}
+
+// התראת ביקוש כשבעל עסק ביקש SMS ואין מספיק מלאי במאגר המרכזי
+model SmsDemandAlert {
+  id            Int      @id @default(autoincrement())
+  businessId    Int
+  business      Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  businessName  String
+  requestedQty  Int
+  availableQty  Int
+  resolved      Boolean  @default(false)
+  createdAt     DateTime @default(now())
+
+  @@index([resolved, createdAt])
+  @@index([businessId, createdAt])
 }
 
 // הערות מטפל פרטיות בתיק הלקוח (CRM)

@@ -125,6 +125,20 @@ router.get(
   BusinessController.getSubscriptionBilling
 );
 
+router.get(
+  '/sms-inventory',
+  authMiddleware,
+  roleMiddleware(['BUSINESS_OWNER']),
+  BusinessController.getSmsInventory
+);
+
+router.get(
+  '/subscription-receipts',
+  authMiddleware,
+  roleMiddleware(['BUSINESS_OWNER']),
+  BusinessController.listOwnerReceipts
+);
+
 router.post(
   '/subscription-payment',
   authMiddleware,
