@@ -16,6 +16,7 @@ export const apiLimiter = rateLimit({
       req.path === '/health' ||
       req.path === '/status' ||
       req.path === '/admin/settings' ||
+      req.path === '/admin/notifications' ||
       req.path.startsWith('/queue/waiting-room/') ||
       req.path.startsWith('/queue/kiosk/')
     );

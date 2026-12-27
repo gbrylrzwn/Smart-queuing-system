@@ -118,6 +118,7 @@ export function ensureRuntimeColumns(): Promise<void> {
         `CREATE INDEX IF NOT EXISTS "Appointment_businessId_isDeleted_date_idx" ON "Appointment" ("businessId", "isDeleted", "date")`,
         `CREATE INDEX IF NOT EXISTS "Appointment_clientId_date_idx" ON "Appointment" ("clientId", "date")`,
         `CREATE INDEX IF NOT EXISTS "BlockedTime_businessId_date_idx" ON "BlockedTime" ("businessId", "date")`,
+        `ALTER TABLE "Notification" ADD COLUMN IF NOT EXISTS "link" TEXT`,
         `CREATE INDEX IF NOT EXISTS "Notification_userId_createdAt_idx" ON "Notification" ("userId", "createdAt")`,
         `CREATE INDEX IF NOT EXISTS "PlatformPayment_businessId_createdAt_idx" ON "PlatformPayment" ("businessId", "createdAt")`,
         `CREATE INDEX IF NOT EXISTS "PlatformPayment_status_idx" ON "PlatformPayment" ("status")`,

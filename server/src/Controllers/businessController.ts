@@ -25,6 +25,7 @@ import { serializeReceipt } from '../Services/digitalReceiptService';
 import { CloudinaryService } from '../Services/cloudinaryService';
 import { ensureRuntimeColumns } from '../Services/schemaEnsure';
 import { NotificationService } from '../Services/notificationService';
+import { notifySuperAdmins } from '../Services/adminNotificationService';
 import { AvailabilityCache } from '../Services/availabilityCache';
 import { QueueService } from '../Services/queueService';
 import {
@@ -584,6 +585,17 @@ export class BusinessController {
         where: { id: ownerId },
         select: { id: true, name: true, email: true, phone: true, role: true }
       });
+
+      if (result?.name) {
+        void notifySuperAdmins({
+          title: 'עסק חדש נרשם לפלטפורמה',
+          message: `העסק "${result.name}" נרשם למערכת.`,
+          type: 'REGISTRATION',
+          link: '/admin',
+          skipExternal: true,
+          dedupeMinutes: 30,
+        });
+      }
 
       res.status(201).json({
         message: 'Business profile created successfully with working hours constraints.',
@@ -1709,11 +1721,6 @@ export class BusinessController {
         return;
       }
 
-      const admins = await prisma.user.findMany({
-        where: { role: 'SUPER_ADMIN' },
-        select: { id: true, phone: true, secondaryPhone: true, secondaryEmail: true },
-      });
-
       const body = [
         `עסק: ${business.name} (#${business.id})`,
         `סטטוס מנוי: ${business.subscriptionStatus}`,
@@ -1731,18 +1738,15 @@ export class BusinessController {
         resolvePlatformSupportContact(),
       ]);
 
-      await Promise.all(
-        admins.map((admin) =>
-          NotificationService.notifyUser({
-            userId: admin.id,
-            title: '📩 פנייה מבעל עסק',
-            message: body,
-            type: 'SUPPORT',
-            email: admin.secondaryEmail || undefined,
-            phone: admin.secondaryPhone || admin.phone,
-          })
-        )
-      );
+      await notifySuperAdmins({
+        title: '📩 פנייה מבעל עסק',
+        message: `העסק "${business.name}" שלח פנייה חדשה למרכז התמיכה.\n${body}`,
+        type: 'SUPPORT',
+        link: '/admin?tab=support',
+        skipExternal: false,
+        sendSms: true,
+        dedupeMinutes: 1,
+      });
 
       res.status(200).json({
         message: 'הפנייה נשלחה למנהל המערכת.',

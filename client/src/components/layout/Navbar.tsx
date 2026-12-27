@@ -11,6 +11,7 @@ import OwnerNav from './OwnerNav';
 const loadNavbarDrawer = () => import('./NavbarDrawer');
 const NavbarDrawer = lazy(loadNavbarDrawer);
 const NavbarNotifications = lazy(() => import('./NavbarNotifications'));
+const AdminNotificationsBell = lazy(() => import('./AdminNotificationsBell'));
 
 interface NavbarProps {
     minimal?: boolean;
@@ -155,8 +156,11 @@ const Navbar: React.FC<NavbarProps> = ({ minimal = false }) => {
                         )}
 
                         {showAdminNav ? (
-                            <div className="hidden lg:flex items-center shrink-0">
-                                <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm font-bold text-slate-700">
+                            <div className="ms-auto lg:ms-0 flex items-center gap-2 shrink-0">
+                                <Suspense fallback={null}>
+                                    <AdminNotificationsBell />
+                                </Suspense>
+                                <span className="hidden lg:inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm font-bold text-slate-700">
                                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
                                     ניהול מערכת
                                     {supportUnread > 0 && (

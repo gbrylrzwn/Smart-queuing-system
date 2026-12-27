@@ -6,6 +6,9 @@ import { roleMiddleware } from '../Middlewares/roleMiddleware';
 const router = Router();
 
 router.get('/overview', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.getSystemOverview);
+router.get('/notifications', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.listNotifications);
+router.put('/notifications/read-all', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.markNotificationsReadAll);
+router.put('/notifications/:id/read', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.markNotificationRead);
 router.put('/businesses/:id/subscription', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.updateBusinessSubscription);
 router.put('/businesses/:id', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.updateBusinessDetails);
 router.get('/businesses/:id/packages', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.getBusinessPackages);

@@ -1,5 +1,6 @@
 import prisma from '../Config/db';
 import { NotificationService } from './notificationService';
+import { notifySuperAdmins } from './adminNotificationService';
 import { SmsService } from './smsService';
 import {
   activateBusinessPaidCycle,
@@ -43,22 +44,14 @@ export async function createSmsDemandAlert(business: { id: number; name: string;
   }
 
   const title = 'התראת ביקוש למלאי SMS';
-  const message = `העסק "${business.name}" ביקש לרכוש ${requestedQty} הודעות SMS, אך במאגר המרכזי נותרו ${availableQty}. יש לרכוש חבילת SMS נוספת בפורטל התשתיות.`;
-  const admins = await prisma.user.findMany({
-    where: { role: 'SUPER_ADMIN' },
-    select: { id: true, email: true, secondaryEmail: true },
+  const message = `העסק "${business.name}" ביקש לרכוש ${requestedQty} הודעות SMS, אך במאגר המרכזי נותרו ${availableQty}. יש לעדכן את מלאי ה-SMS בפורטל התשתיות.`;
+  await notifySuperAdmins({
+    title,
+    message,
+    type: 'SMS_DEMAND',
+    link: '/admin?tab=links',
+    skipExternal: false,
   });
-  await Promise.all(
-    admins.map((admin) =>
-      NotificationService.notifyUser({
-        userId: admin.id,
-        title,
-        message,
-        type: 'INFO',
-        email: admin.secondaryEmail || admin.email,
-      }),
-    ),
-  );
 }
 
 export async function assertSmsInventoryOrAlert(
@@ -164,6 +157,17 @@ export async function settleSuccessfulPayment(
         skipExternal: true,
       });
     }
+
+    const amountLabel = `₪${Number(settled.payment.amount || 0).toLocaleString('he-IL')}`;
+    const businessName = owner?.name || settled.business?.name || 'עסק';
+    await notifySuperAdmins({
+      title: 'עסקה נסלקה בהצלחה',
+      message: `העסק "${businessName}" השלים תשלום בסך ${amountLabel}.`,
+      type: 'PAYMENT',
+      link: '/admin/billing',
+      skipExternal: true,
+      dedupeMinutes: 2,
+    });
   }
 
   return {

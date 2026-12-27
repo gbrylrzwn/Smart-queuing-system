@@ -81,16 +81,17 @@ export class NotificationService {
     email?: string | null;
     title: string;
     message: string;
-    type?: 'BOOKING' | 'CANCEL' | 'REMINDER' | 'WAITLIST' | 'INFO' | 'SUPPORT';
+    type?: 'BOOKING' | 'CANCEL' | 'REMINDER' | 'WAITLIST' | 'INFO' | 'SUPPORT' | 'SMS_DEMAND' | 'PAYMENT' | 'REGISTRATION';
     skipExternal?: boolean;
+    link?: string | null;
   }): Promise<void> {
     try {
-      const { userId, businessId, phone, email, title, message, type = 'INFO', skipExternal = false } = params;
+      const { userId, businessId, phone, email, title, message, type = 'INFO', skipExternal = false, link = null } = params;
 
       console.log(`\n🔔 [התראה חדשה למשתמש #${userId} | טלפון: ${phone || 'ללא'}]\n   כותרת: ${title}\n   תוכן: ${message}\n`);
 
       await prisma.notification.create({
-        data: { userId, title, message, type },
+        data: { userId, title, message, type, link: link || null },
       });
 
       let targetEmail = email;
@@ -149,7 +150,10 @@ export class NotificationService {
    */
   public static async purgeExpiredNotifications(userId?: number): Promise<number> {
     const rows = await prisma.notification.findMany({
-      where: userId ? { userId } : {},
+      where: {
+        ...(userId ? { userId } : {}),
+        type: { notIn: ['SMS_DEMAND', 'PAYMENT', 'REGISTRATION', 'SUPPORT'] },
+      },
       select: { id: true, userId: true, title: true, message: true, type: true, createdAt: true },
     });
 

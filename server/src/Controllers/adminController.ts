@@ -52,6 +52,11 @@ import {
 } from '../Services/systemExpenseService';
 import { loadTrafficStats } from '../Services/siteTraffic';
 import {
+  listAdminNotifications,
+  markAdminNotificationRead,
+  markAllAdminNotificationsRead,
+} from '../Services/adminNotificationService';
+import {
   getCachedPublicSettings,
   invalidatePublicSettingsCache,
   setCachedMaintenanceMode,
@@ -1898,6 +1903,71 @@ export class AdminController {
         to: queryText(req.query.to),
       });
       res.status(200).json(stats);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * GET /api/admin/notifications
+   * רשימת התראות מערכת למנהל, כולל מונה לא נקראו.
+   */
+  public static async listNotifications(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const userId = Number((req as any).user?.userId || (req as any).user?.id);
+      if (!userId || Number.isNaN(userId)) {
+        res.status(401).json({ error: 'משתמש לא מורשה במערכת.' });
+        return;
+      }
+      const payload = await listAdminNotifications(userId);
+      res.status(200).json(payload);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * PUT /api/admin/notifications/read-all
+   */
+  public static async markNotificationsReadAll(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const userId = Number((req as any).user?.userId || (req as any).user?.id);
+      if (!userId || Number.isNaN(userId)) {
+        res.status(401).json({ error: 'משתמש לא מורשה במערכת.' });
+        return;
+      }
+      await markAllAdminNotificationsRead(userId);
+      res.status(200).json({ message: 'כל ההתראות סומנו כנקראו.', unreadCount: 0 });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * PUT /api/admin/notifications/:id/read
+   */
+  public static async markNotificationRead(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const userId = Number((req as any).user?.userId || (req as any).user?.id);
+      const notificationId = Number(req.params.id);
+      if (!userId || Number.isNaN(userId)) {
+        res.status(401).json({ error: 'משתמש לא מורשה במערכת.' });
+        return;
+      }
+      if (!notificationId || Number.isNaN(notificationId)) {
+        res.status(400).json({ error: 'מזהה התראה לא תקין.' });
+        return;
+      }
+      const updated = await markAdminNotificationRead(userId, notificationId);
+      if (!updated) {
+        res.status(404).json({ error: 'ההתראה לא נמצאה.' });
+        return;
+      }
+      const payload = await listAdminNotifications(userId);
+      res.status(200).json({ message: 'ההתראה סומנה כנקראה.', unreadCount: payload.unreadCount });
     } catch (error) {
       next(error);
     }

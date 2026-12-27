@@ -349,7 +349,8 @@ model Notification {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   title     String // כותרת קצרה להתראה
   message   String // תוכן ההודעה המלא
-  type      String   @default("INFO") // BOOKING, CANCEL, REMINDER, WAITLIST
+  type      String   @default("INFO") // BOOKING, CANCEL, REMINDER, WAITLIST, SUPPORT, SMS_DEMAND, PAYMENT, REGISTRATION
+  link      String? // נתיב פנימי לניווט בלחיצה על ההתראה, למשל /admin/billing
   isRead    Boolean  @default(false)
   createdAt DateTime @default(now())
 
