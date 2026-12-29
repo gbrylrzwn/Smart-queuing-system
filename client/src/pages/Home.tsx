@@ -705,7 +705,7 @@ const Home: React.FC = () => {
                     tabIndex={0}
                     onClick={() => handleOpenBusiness(b.id)}
                     onKeyDown={(event) => {
-                      if (event.key === 'Enter') handleOpenBusiness(b.id);
+                      if (event.key === 'Enter' && event.target === event.currentTarget) handleOpenBusiness(b.id);
                     }}
                     className="bg-white rounded-3xl border border-gray-100 shadow-md hover:shadow-xl transition-all overflow-hidden flex flex-col justify-between cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                   >
@@ -734,7 +734,7 @@ const Home: React.FC = () => {
                         <h3 className="text-base font-black text-gray-900 group-hover:text-blue-700 transition-colors">
                           {b.name}
                         </h3>
-                        <BusinessRating averageRating={b.averageRating} totalReviews={b.totalReviews} className="mt-1.5" />
+                        <BusinessRating averageRating={b.averageRating} totalReviews={b.totalReviews} businessId={b.id} businessName={b.name} className="mt-1.5" />
                         <p className="text-xs text-gray-600 font-semibold mt-1 flex items-center gap-1.5 flex-wrap">
                           <svg className="w-3.5 h-3.5 text-slate-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                             <path strokeLinecap="round" strokeLinejoin="round" d="M12 21s-6-5.686-6-10a6 6 0 1112 0c0 4.314-6 10-6 10z" />

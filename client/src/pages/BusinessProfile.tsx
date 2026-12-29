@@ -605,7 +605,7 @@ const BusinessProfile: React.FC = () => {
             <div className="pt-10 pb-4 text-center bg-white border-b border-gray-100">
                 <h1 className="text-xl font-black text-gray-900">{business.name}</h1>
                 <div className="mt-1.5 flex justify-center">
-                    <BusinessRating averageRating={business.averageRating} totalReviews={business.totalReviews} />
+                    <BusinessRating averageRating={business.averageRating} totalReviews={business.totalReviews} businessId={business.id} businessName={business.name} />
                 </div>
                 <p className="text-gray-400 text-xs mt-0.5"> {business.address}</p>
                 {business.contactPhone && (

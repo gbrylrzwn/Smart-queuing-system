@@ -86,6 +86,26 @@ export interface Business {
   totalReviews?: number;
 }
 
+export interface BusinessReview {
+  id: number;
+  rating: number;
+  comment?: string | null;
+  createdAt: string;
+  client?: { id: number; name: string } | null;
+}
+
+export interface BusinessReviewsResponse {
+  averageRating: number;
+  totalReviews: number;
+  reviews: BusinessReview[];
+  pagination?: {
+    page: number;
+    limit: number;
+    total: number;
+    hasMore: boolean;
+  };
+}
+
 /**
  * 8. ממשק המייצג תור ביומן (Appointment)
  */

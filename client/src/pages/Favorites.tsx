@@ -188,7 +188,7 @@ const Favorites: React.FC = () => {
                         <h4 className="text-base font-black text-gray-900 group-hover:text-blue-600 transition-colors">
                           {b.name}
                         </h4>
-                        <BusinessRating averageRating={b.averageRating} totalReviews={b.totalReviews} className="mt-1.5" />
+                        <BusinessRating averageRating={b.averageRating} totalReviews={b.totalReviews} businessId={b.id} businessName={b.name} className="mt-1.5" />
                         <p className="text-xs text-gray-400 font-semibold mt-1 flex items-center gap-1">
                           <span>📍</span> <span>{b.address}</span>
                         </p>

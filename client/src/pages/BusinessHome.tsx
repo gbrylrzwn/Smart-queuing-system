@@ -3,6 +3,7 @@ import { Navigate, useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/layout/Navbar';
+import BusinessReviewsPanel from '../components/business/BusinessReviewsPanel';
 
 const BusinessHome: React.FC = () => {
     const navigate = useNavigate();
@@ -201,6 +202,8 @@ const BusinessHome: React.FC = () => {
                         </div>
                     </div>
                 </div>
+
+                <BusinessReviewsPanel businessId={businessInfo.id} />
 
             </main>
         </div>
