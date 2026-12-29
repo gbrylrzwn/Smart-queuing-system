@@ -55,18 +55,19 @@ const shiftKey = (dateKey: string, days: number) => {
   return `${utc.getUTCFullYear()}-${nextMonth}-${nextDay}`;
 };
 
-const niceChartScale = (rawMax: number) => {
-  const maxValue = Math.max(1, Math.ceil(Number(rawMax) || 0));
-  const roughStep = maxValue / 4;
+const exactChartScale = (rawMax: number) => {
+  const max = Math.max(1, Math.round(Number(rawMax) || 0));
+  const ticks: number[] = [];
+  if (max <= 20) {
+    for (let value = 0; value <= max; value += 1) ticks.push(value);
+    return { max, ticks };
+  }
+  const roughStep = max / 5;
   const magnitude = 10 ** Math.floor(Math.log10(Math.max(roughStep, 1e-9)));
   const residual = roughStep / magnitude;
   const niceResidual = residual < 1.5 ? 1 : residual < 3 ? 2 : residual < 7 ? 5 : 10;
   const step = Math.max(1, Math.round(niceResidual * magnitude));
-  const max = Math.ceil(maxValue / step) * step;
-  const ticks: number[] = [];
-  for (let value = 0; value <= max; value += step) {
-    ticks.push(value);
-  }
+  for (let value = 0; value < max; value += step) ticks.push(value);
   if (ticks[ticks.length - 1] !== max) ticks.push(max);
   return { max, ticks };
 };
@@ -120,8 +121,9 @@ const TrafficPanel: React.FC = () => {
   const periodVisitors = stats.days.reduce((sum, day) => sum + day.uniqueVisitors, 0);
   const rangeMobile = stats.days.reduce((sum, day) => sum + day.mobileVisitors, 0);
   const rangeDesktop = stats.days.reduce((sum, day) => sum + day.desktopVisitors, 0);
-  const maxBar = Math.max(1, ...stats.days.map((day) => Math.max(day.uniqueVisitors, day.mobileVisitors, day.desktopVisitors)));
-  const chartScale = niceChartScale(maxBar);
+  const maxBar = Math.max(0, ...stats.days.map((day) => Math.max(day.mobileVisitors, day.desktopVisitors)));
+  const chartScale = exactChartScale(maxBar);
+  const chartPlotHeight = chartScale.max <= 20 ? Math.max(160, chartScale.max * 16) : 160;
   const deviceTotal = Math.max(1, rangeMobile + rangeDesktop);
   const mobileShare = Math.round((rangeMobile / deviceTotal) * 100);
 
@@ -134,34 +136,15 @@ const TrafficPanel: React.FC = () => {
   return (
     <div className="space-y-6">
       <form
-        className="bg-white rounded-3xl border border-gray-100 shadow-xs p-4 sm:p-5 flex flex-col lg:flex-row lg:items-end gap-3"
+        className="bg-white rounded-3xl border border-gray-100 shadow-xs p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 gap-3"
         onSubmit={(event) => event.preventDefault()}
       >
-        <label className="text-[11px] font-black text-gray-600 flex-1">מתאריך
+        <label className="text-[11px] font-black text-gray-600">מתאריך
           <input type="date" value={from} max={to || today} onChange={(event) => event.target.value && setFrom(event.target.value)} className="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold" dir="ltr" />
         </label>
-        <label className="text-[11px] font-black text-gray-600 flex-1">עד תאריך
+        <label className="text-[11px] font-black text-gray-600">עד תאריך
           <input type="date" value={to} min={from} max={today} onChange={(event) => event.target.value && setTo(event.target.value)} className="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold" dir="ltr" />
         </label>
-        <div className="flex flex-wrap gap-2">
-          {[
-            { id: 7, label: '7 ימים' },
-            { id: 14, label: '14 ימים' },
-            { id: 30, label: '30 ימים' },
-          ].map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              onClick={() => {
-                setTo(today);
-                setFrom(shiftKey(today, 1 - preset.id));
-              }}
-              className="min-h-9 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-black cursor-pointer"
-            >
-              {preset.label}
-            </button>
-          ))}
-        </div>
       </form>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {cards.map((card) => (
@@ -225,7 +208,7 @@ const TrafficPanel: React.FC = () => {
         </div>
         <div className="overflow-x-auto">
           <div className="min-w-[640px] flex items-stretch gap-2 pt-3 pb-2">
-            <div className="relative h-40 w-11 shrink-0" aria-hidden="true">
+            <div className="relative w-11 shrink-0" style={{ height: chartPlotHeight }} aria-hidden="true">
               {chartScale.ticks.map((tick) => (
                 <span
                   key={tick}
@@ -238,7 +221,7 @@ const TrafficPanel: React.FC = () => {
               ))}
             </div>
             <div className="min-w-0 flex-1">
-              <div className="relative h-40">
+              <div className="relative" style={{ height: chartPlotHeight }}>
                 <div className="pointer-events-none absolute inset-0" aria-hidden="true">
                   {chartScale.ticks.map((tick) => (
                     <div
