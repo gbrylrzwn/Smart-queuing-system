@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import Navbar from '../components/layout/Navbar';
 import { showConfirm, showToast } from '../components/common/GlobalAlertModal';
+import StarRating from '../components/common/StarRating';
 
 const MyAppointments: React.FC = () => {
   const navigate = useNavigate();
@@ -13,6 +14,10 @@ const MyAppointments: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState<boolean>(false);
   const [appToCancel, setAppToCancel] = useState<any | null>(null);
+  const [appToReview, setAppToReview] = useState<any | null>(null);
+  const [reviewRating, setReviewRating] = useState<number>(0);
+  const [reviewComment, setReviewComment] = useState<string>('');
+  const [reviewSubmitting, setReviewSubmitting] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<'active' | 'history'>('active');
 
   const fetchMyAppointments = async (silent = false) => {
@@ -76,6 +81,48 @@ const MyAppointments: React.FC = () => {
 
   const handleDeleteCard = (appointmentId: number) => {
     setAppointments((prev) => prev.filter((item) => item.id !== appointmentId));
+  };
+
+  const openReviewModal = (appointment: any) => {
+    setAppToReview(appointment);
+    setReviewRating(0);
+    setReviewComment('');
+  };
+
+  const closeReviewModal = () => {
+    if (reviewSubmitting) return;
+    setAppToReview(null);
+    setReviewRating(0);
+    setReviewComment('');
+  };
+
+  const handleSubmitReview = async () => {
+    if (!appToReview) return;
+    if (reviewRating < 1 || reviewRating > 5) {
+      showToast('יש לבחור דירוג בין 1 ל-5 כוכבים.');
+      return;
+    }
+
+    try {
+      setReviewSubmitting(true);
+      const response = await axiosClient.post('/reviews', {
+        appointmentId: appToReview.id,
+        rating: reviewRating,
+        comment: reviewComment.trim() || undefined,
+      });
+      const savedReview = response.data?.review || { rating: reviewRating, comment: reviewComment.trim() || null };
+      setAppointments((prev) => prev.map((item) => (
+        item.id === appToReview.id ? { ...item, review: savedReview } : item
+      )));
+      setAppToReview(null);
+      setReviewRating(0);
+      setReviewComment('');
+      showToast('תודה! הדירוג שלך נשמר בהצלחה.');
+    } catch (err: any) {
+      showToast(err.response?.data?.error || 'לא הצלחנו לשמור את הדירוג.');
+    } finally {
+      setReviewSubmitting(false);
+    }
   };
 
   const handleClearHistory = async () => {
@@ -347,7 +394,24 @@ const MyAppointments: React.FC = () => {
                     </div>
 
                     {isHistory && (
-                      <div className="mt-4 pt-2.5 border-t border-gray-100 flex items-center justify-end w-full">
+                      <div className="mt-4 pt-2.5 border-t border-gray-100 flex items-center justify-between gap-2 w-full">
+                        <div className="flex items-center">
+                          {app.status === 'PAID' && app.review?.rating ? (
+                            <div className="flex items-center gap-2">
+                              <StarRating value={Number(app.review.rating)} size="sm" />
+                              <span className="text-[10px] font-black text-amber-600">{Number(app.review.rating)} כוכבים</span>
+                            </div>
+                          ) : app.status === 'PAID' ? (
+                            <button
+                              type="button"
+                              disabled={actionLoading || reviewSubmitting}
+                              onClick={() => openReviewModal(app)}
+                              className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 border border-amber-100 text-amber-700 text-[10px] font-black rounded-xl transition-all active:scale-95 cursor-pointer disabled:opacity-40"
+                            >
+                              דרג שירות
+                            </button>
+                          ) : null}
+                        </div>
                         <button type="button" disabled={actionLoading} onClick={() => handleDeleteCard(app.id)} className="px-3 py-1.5 bg-red-50 hover:bg-red-100 border border-red-100 text-red-600 text-[10px] font-black rounded-xl transition-all active:scale-95 flex items-center gap-1 shadow-3xs cursor-pointer disabled:opacity-40">
                           🗑️ מחק כרטיס מהמסך
                         </button>
@@ -377,6 +441,39 @@ const MyAppointments: React.FC = () => {
             <div className="mt-5 flex gap-3 justify-end">
               <button onClick={() => setAppToCancel(null)} className="px-4 py-2 text-xs font-bold text-gray-500 hover:bg-gray-50 rounded-xl">הישאר</button>
               <button onClick={handleCancelConfirm} disabled={actionLoading} className="px-4 py-2 text-xs font-black text-white bg-red-600 hover:bg-red-700 rounded-xl shadow-md disabled:opacity-50">כן, בטל תור</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {appToReview && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50 animate-fade-in" dir="rtl">
+          <div className="bg-white rounded-3xl p-6 max-w-sm w-full border border-gray-100 shadow-xl text-right">
+            <h3 className="text-sm font-black text-gray-900">דרג שירות</h3>
+            <p className="text-xs text-gray-400 mt-1">
+              {appToReview.business?.name} · {appToReview.service?.name}
+            </p>
+            <div className="mt-5">
+              <StarRating value={reviewRating} onChange={setReviewRating} />
+              <p className="text-[11px] text-gray-400 font-semibold text-center mt-2">
+                {reviewRating > 0 ? `${reviewRating} מתוך 5 כוכבים` : 'בחרו בין כוכב אחד לחמישה'}
+              </p>
+            </div>
+            <label className="block mt-4 text-right">
+              <span className="text-[11px] font-bold text-gray-500">הערה (אופציונלי)</span>
+              <textarea
+                value={reviewComment}
+                onChange={(e) => setReviewComment(e.target.value.slice(0, 500))}
+                rows={3}
+                placeholder="ספרו בקצרה איך היה השירות..."
+                className="mt-1.5 w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-medium text-gray-800 text-right focus:outline-none focus:ring-2 focus:ring-amber-300 resize-none"
+              />
+            </label>
+            <div className="mt-5 flex gap-3 justify-end">
+              <button type="button" onClick={closeReviewModal} disabled={reviewSubmitting} className="px-4 py-2 text-xs font-bold text-gray-500 hover:bg-gray-50 rounded-xl disabled:opacity-40">ביטול</button>
+              <button type="button" onClick={handleSubmitReview} disabled={reviewSubmitting || reviewRating < 1} className="px-4 py-2 text-xs font-black text-white bg-gray-900 hover:bg-gray-800 rounded-xl shadow-md disabled:opacity-40">
+                {reviewSubmitting ? 'שומר...' : 'שלח דירוג'}
+              </button>
             </div>
           </div>
         </div>

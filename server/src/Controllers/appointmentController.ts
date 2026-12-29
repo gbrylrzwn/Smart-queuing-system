@@ -1075,6 +1075,13 @@ export class AppointmentController {
                 durationMinutes: true,
               },
             },
+            review: {
+              select: {
+                id: true,
+                rating: true,
+                comment: true,
+              },
+            },
           },
           orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
           take: 100,
@@ -1101,6 +1108,13 @@ export class AppointmentController {
                 name: true,
                 price: true,
                 durationMinutes: true,
+              },
+            },
+            review: {
+              select: {
+                id: true,
+                rating: true,
+                comment: true,
               },
             },
           },

@@ -124,7 +124,9 @@ export function ensureRuntimeColumns(): Promise<void> {
         `CREATE INDEX IF NOT EXISTS "PlatformPayment_status_idx" ON "PlatformPayment" ("status")`,
         `CREATE INDEX IF NOT EXISTS "ClientNote_businessId_clientId_createdAt_idx" ON "ClientNote" ("businessId", "clientId", "createdAt")`,
         `CREATE INDEX IF NOT EXISTS "SignedForm_businessId_clientId_signedAt_idx" ON "SignedForm" ("businessId", "clientId", "signedAt")`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS "Review_appointmentId_key" ON "Review" ("appointmentId")`,
         `CREATE INDEX IF NOT EXISTS "Review_businessId_createdAt_idx" ON "Review" ("businessId", "createdAt")`,
+        `CREATE INDEX IF NOT EXISTS "Review_clientId_idx" ON "Review" ("clientId")`,
         `CREATE INDEX IF NOT EXISTS "Invoice_businessId_issuedAt_idx" ON "Invoice" ("businessId", "issuedAt")`,
         `CREATE INDEX IF NOT EXISTS "Invoice_businessId_appointmentId_idx" ON "Invoice" ("businessId", "appointmentId")`,
       ];

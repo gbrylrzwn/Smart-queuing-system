@@ -23,6 +23,7 @@ import {
 } from '../Services/platformBillingService';
 import { serializeReceipt } from '../Services/digitalReceiptService';
 import { CloudinaryService } from '../Services/cloudinaryService';
+import { attachReviewStats } from './reviewController';
 import { ensureRuntimeColumns } from '../Services/schemaEnsure';
 import { NotificationService } from '../Services/notificationService';
 import { notifySuperAdmins } from '../Services/adminNotificationService';
@@ -172,7 +173,8 @@ export class BusinessController {
           return safeMember;
         });
       }
-      res.status(200).json({ business: publicBusiness });
+      const [businessWithRatings] = await attachReviewStats([publicBusiness]);
+      res.status(200).json({ business: businessWithRatings });
     } catch (error) {
       next(error); // העברה בטוחה ל-Middleware המרכזי
     }
@@ -352,8 +354,9 @@ export class BusinessController {
         ...business,
         contactPhone: String(contactPhone || '').trim() || String(owner?.phone || '').trim() || null,
       }));
+      const businessesWithRatings = await attachReviewStats(publicBusinesses);
 
-      res.status(200).json({ businesses: publicBusinesses });
+      res.status(200).json({ businesses: businessesWithRatings });
     } catch (error) {
       next(error);
     }
@@ -1164,6 +1167,8 @@ export class BusinessController {
       longitude: number | null;
       createdAt: Date;
       updatedAt: Date;
+      averageRating: number | null;
+      totalReviews: number;
     }>;
     favoriteIds: number[];
   }> {
@@ -1191,10 +1196,11 @@ export class BusinessController {
     const favorites = rows
       .map((row) => row.business)
       .filter((business): business is NonNullable<typeof business> => Boolean(business));
+    const favoritesWithRatings = await attachReviewStats(favorites);
 
     return {
-      favorites,
-      favoriteIds: favorites.map((business) => business.id),
+      favorites: favoritesWithRatings,
+      favoriteIds: favoritesWithRatings.map((business) => business.id),
     };
   }
 

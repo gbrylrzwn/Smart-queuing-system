@@ -82,6 +82,8 @@ export interface Business {
   hasKioskAddon?: boolean;
   kioskDisplayPin?: string | null;
   displayAccessEnabled?: boolean;
+  averageRating?: number | null;
+  totalReviews?: number;
 }
 
 /**

@@ -5,6 +5,7 @@ import { Business, BusinessCategory } from '../types';
 import Navbar from '../components/layout/Navbar';
 import { forgetCachedBusiness, readFavoriteIds, writeCachedFavoriteIds } from '../utils/favoriteCache';
 import { showToast } from '../components/common/GlobalAlertModal';
+import BusinessRating from '../components/common/BusinessRating';
 
 const normalizeFavoriteBusinesses = (payload: { favorites?: unknown } | null | undefined): Business[] => {
   const raw = payload?.favorites;
@@ -187,6 +188,7 @@ const Favorites: React.FC = () => {
                         <h4 className="text-base font-black text-gray-900 group-hover:text-blue-600 transition-colors">
                           {b.name}
                         </h4>
+                        <BusinessRating averageRating={b.averageRating} totalReviews={b.totalReviews} className="mt-1.5" />
                         <p className="text-xs text-gray-400 font-semibold mt-1 flex items-center gap-1">
                           <span>📍</span> <span>{b.address}</span>
                         </p>

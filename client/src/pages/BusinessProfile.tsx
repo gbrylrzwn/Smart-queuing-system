@@ -6,6 +6,7 @@ import Navbar from '../components/layout/Navbar';
 import { useAuth } from '../context/AuthContext';
 import { showToast } from '../components/common/GlobalAlertModal';
 import { formatHebrewFullDate } from '../utils/hebrewCalendar';
+import BusinessRating from '../components/common/BusinessRating';
 
 const displayClock = (value?: string) => (String(value || '').trim() === '24:00' ? '00:00' : String(value || ''));
 
@@ -603,6 +604,9 @@ const BusinessProfile: React.FC = () => {
 
             <div className="pt-10 pb-4 text-center bg-white border-b border-gray-100">
                 <h1 className="text-xl font-black text-gray-900">{business.name}</h1>
+                <div className="mt-1.5 flex justify-center">
+                    <BusinessRating averageRating={business.averageRating} totalReviews={business.totalReviews} />
+                </div>
                 <p className="text-gray-400 text-xs mt-0.5"> {business.address}</p>
                 {business.contactPhone && (
                     <a

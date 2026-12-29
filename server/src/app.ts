@@ -30,6 +30,7 @@ import staffRoutes from './Routes/staffRoutes';
 import queueRoutes from './Routes/queueRoutes';
 import analyticsRoutes from './Routes/analyticsRoutes';
 import receiptRoutes from './Routes/receiptRoutes';
+import reviewRoutes from './Routes/reviewRoutes';
 
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
@@ -216,6 +217,7 @@ app.use('/api/staff', staffRoutes);
 app.use('/api/queue', queueRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/receipts', receiptRoutes);
+app.use('/api/reviews', reviewRoutes);
 
 app.use('/api', (_req: Request, res: Response) => {
   res.status(404).json({ error: 'הנתיב המבוקש לא נמצא.' });

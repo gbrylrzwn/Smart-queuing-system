@@ -6,6 +6,7 @@ import Navbar from '../components/layout/Navbar';
 import { useAuth } from '../context/AuthContext';
 import { forgetCachedBusiness, readFavoriteIds, writeCachedFavoriteIds } from '../utils/favoriteCache';
 import { showToast } from '../components/common/GlobalAlertModal';
+import BusinessRating from '../components/common/BusinessRating';
 
 const idsFromFavoriteRecords = (favorites: unknown): number[] => {
   if (!Array.isArray(favorites)) return [];
@@ -733,6 +734,7 @@ const Home: React.FC = () => {
                         <h3 className="text-base font-black text-gray-900 group-hover:text-blue-700 transition-colors">
                           {b.name}
                         </h3>
+                        <BusinessRating averageRating={b.averageRating} totalReviews={b.totalReviews} className="mt-1.5" />
                         <p className="text-xs text-gray-600 font-semibold mt-1 flex items-center gap-1.5 flex-wrap">
                           <svg className="w-3.5 h-3.5 text-slate-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                             <path strokeLinecap="round" strokeLinejoin="round" d="M12 21s-6-5.686-6-10a6 6 0 1112 0c0 4.314-6 10-6 10z" />
