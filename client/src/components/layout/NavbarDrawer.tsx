@@ -23,7 +23,7 @@ interface NavbarDrawerProps {
 type DrawerIconName =
     | 'home' | 'grid' | 'history' | 'calendar' | 'services' | 'users' | 'sliders'
     | 'subscription' | 'invoice' | 'assistant' | 'businesses' | 'chart' | 'billing'
-    | 'traffic' | 'support' | 'links' | 'about' | 'privacy' | 'settings';
+    | 'traffic' | 'support' | 'links' | 'about' | 'privacy' | 'settings' | 'star';
 
 const adminTabFromPath = (pathname: string, search: string) => {
     if (pathname !== '/admin') return '';
@@ -100,6 +100,9 @@ const DrawerGlyph: React.FC<{ name: DrawerIconName; className?: string }> = ({ n
     }
     if (name === 'chart') {
         return <svg {...common}><path d="M3 3v18h18" /><path d="M7 14l4-4 3 3 5-6" /></svg>;
+    }
+    if (name === 'star') {
+        return <svg {...common}><path d="M12 3.5l2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.8 6.7 19.6l1-5.8L3.5 9.7l5.9-.9L12 3.5z" /></svg>;
     }
     if (name === 'billing') {
         return <svg {...common}><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M2 10h20" /></svg>;
@@ -463,6 +466,7 @@ const NavbarDrawer: React.FC<NavbarDrawerProps> = ({ open, onClose, user, suppor
                                     <DrawerGroup title="דוחות וחשבוניות">
                                         <DrawerNavButton label="אנליטיקה ודוחות" icon="chart" active={path === '/financial-analytics'} onClick={() => go('/financial-analytics')} />
                                         <DrawerNavButton label="חשבוניות וקבלות" icon="invoice" active={path === '/business-invoices'} onClick={() => go('/business-invoices')} />
+                                        <DrawerNavButton label="ביקורות לקוחות" icon="star" active={path === '/business-reviews'} onClick={() => go('/business-reviews')} />
                                     </DrawerGroup>
                                     <DrawerGroup title="מנוי, כספים וכלים">
                                         <DrawerNavButton

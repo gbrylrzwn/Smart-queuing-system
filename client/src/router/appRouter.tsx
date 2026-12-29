@@ -36,6 +36,7 @@ const KioskCheckIn = lazy(() => import('../pages/KioskCheckIn'));
 const Dashboard = lazy(() => import('../pages/Dashboard'));
 const CreateBusiness = lazy(() => import('../pages/CreateBusiness'));
 const BusinessHome = lazy(() => import('../pages/BusinessHome'));
+const BusinessReviews = lazy(() => import('../pages/BusinessReviews'));
 const BusinessHistory = lazy(() => import('../pages/BusinessHistory'));
 const FinancialDashboard = lazy(() => import('../pages/FinancialDashboard'));
 const BusinessInvoices = lazy(() => import('../pages/BusinessInvoices'));
@@ -243,6 +244,7 @@ const AppRouterContent: React.FC<{ shellAssistant: boolean }> = ({ shellAssistan
               <Route path="/business-checkout" element={<ErrorBoundary scopeName="קופת תשלום" resetKey={pathname}><BusinessCheckout /></ErrorBoundary>} />
               <Route path="/create-business" element={<ErrorBoundary scopeName="הקמת עסק" resetKey={pathname}><CreateBusiness /></ErrorBoundary>} />
               <Route path="/business-home" element={<ErrorBoundary scopeName="לוח הבקרה העסקי" resetKey={pathname}><BusinessHome /></ErrorBoundary>} />
+              <Route path="/business-reviews" element={<ErrorBoundary scopeName="ביקורות לקוחות" resetKey={pathname}><BusinessReviews /></ErrorBoundary>} />
               <Route path="/business-history" element={<ErrorBoundary scopeName="היסטוריית תורים" resetKey={pathname}><BusinessHistory /></ErrorBoundary>} />
               <Route path="/financial-analytics" element={<ErrorBoundary scopeName="דוחות פיננסיים" resetKey={pathname}><FinancialDashboard /></ErrorBoundary>} />
             </Route>

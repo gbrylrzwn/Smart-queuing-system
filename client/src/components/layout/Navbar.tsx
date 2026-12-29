@@ -33,6 +33,7 @@ const Navbar: React.FC<NavbarProps> = ({ minimal = false }) => {
         '/business-checkout',
         '/business-invoices',
         '/financial-analytics',
+        '/business-reviews',
         '/create-business',
         '/profile',
     ];

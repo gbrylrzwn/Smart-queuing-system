@@ -38,6 +38,7 @@ const OWNER_LINKS: OwnerLink[] = [
 const REPORT_LINKS = [
     { href: '/financial-analytics', label: 'אנליטיקה ודוחות' },
     { href: '/business-invoices', label: 'חשבוניות וקבלות' },
+    { href: '/business-reviews', label: 'ביקורות לקוחות' },
 ];
 
 const linkClass = (active: boolean) =>
