@@ -55,6 +55,22 @@ const shiftKey = (dateKey: string, days: number) => {
   return `${utc.getUTCFullYear()}-${nextMonth}-${nextDay}`;
 };
 
+const niceChartScale = (rawMax: number) => {
+  const maxValue = Math.max(1, Math.ceil(Number(rawMax) || 0));
+  const roughStep = maxValue / 4;
+  const magnitude = 10 ** Math.floor(Math.log10(Math.max(roughStep, 1e-9)));
+  const residual = roughStep / magnitude;
+  const niceResidual = residual < 1.5 ? 1 : residual < 3 ? 2 : residual < 7 ? 5 : 10;
+  const step = Math.max(1, Math.round(niceResidual * magnitude));
+  const max = Math.ceil(maxValue / step) * step;
+  const ticks: number[] = [];
+  for (let value = 0; value <= max; value += step) {
+    ticks.push(value);
+  }
+  if (ticks[ticks.length - 1] !== max) ticks.push(max);
+  return { max, ticks };
+};
+
 const TrafficPanel: React.FC = () => {
   const today = jerusalemToday();
   const [from, setFrom] = useState(() => shiftKey(jerusalemToday(), -13));
@@ -105,6 +121,7 @@ const TrafficPanel: React.FC = () => {
   const rangeMobile = stats.days.reduce((sum, day) => sum + day.mobileVisitors, 0);
   const rangeDesktop = stats.days.reduce((sum, day) => sum + day.desktopVisitors, 0);
   const maxBar = Math.max(1, ...stats.days.map((day) => Math.max(day.uniqueVisitors, day.mobileVisitors, day.desktopVisitors)));
+  const chartScale = niceChartScale(maxBar);
   const deviceTotal = Math.max(1, rangeMobile + rangeDesktop);
   const mobileShare = Math.round((rangeMobile / deviceTotal) * 100);
 
@@ -207,26 +224,57 @@ const TrafficPanel: React.FC = () => {
           </div>
         </div>
         <div className="overflow-x-auto">
-          <div className="min-w-[640px] h-48 flex items-end gap-2">
-            {stats.days.map((day) => (
-              <div key={day.date} className="flex-1 flex flex-col items-center gap-2 min-w-0">
-                <div className="w-full h-36 flex items-end justify-center gap-1">
-                  <div className="h-full flex items-end" title={`${formatDay(day.date)}: ${formatCount(day.mobileVisitors)} מובייל`}>
+          <div className="min-w-[640px] flex items-stretch gap-2 pt-3 pb-2">
+            <div className="relative h-40 w-11 shrink-0" aria-hidden="true">
+              {chartScale.ticks.map((tick) => (
+                <span
+                  key={tick}
+                  className="absolute inset-x-0 -translate-y-1/2 text-left text-[10px] font-bold text-gray-400 tabular-nums"
+                  style={{ top: `${100 - (tick / chartScale.max) * 100}%` }}
+                  dir="ltr"
+                >
+                  {formatCount(tick)}
+                </span>
+              ))}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="relative h-40">
+                <div className="pointer-events-none absolute inset-0" aria-hidden="true">
+                  {chartScale.ticks.map((tick) => (
                     <div
-                      className="w-2.5 sm:w-3 rounded-t-md bg-fuchsia-500"
-                      style={{ height: `${day.mobileVisitors > 0 ? Math.max(8, (day.mobileVisitors / maxBar) * 100) : 0}%` }}
+                      key={tick}
+                      className="absolute inset-x-0 border-t border-slate-100"
+                      style={{ bottom: `${(tick / chartScale.max) * 100}%` }}
                     />
-                  </div>
-                  <div className="h-full flex items-end" title={`${formatDay(day.date)}: ${formatCount(day.desktopVisitors)} מחשב`}>
-                    <div
-                      className="w-2.5 sm:w-3 rounded-t-md bg-slate-700"
-                      style={{ height: `${day.desktopVisitors > 0 ? Math.max(8, (day.desktopVisitors / maxBar) * 100) : 0}%` }}
-                    />
-                  </div>
+                  ))}
                 </div>
-                <span className="text-[10px] font-bold text-gray-400 whitespace-nowrap">{formatDay(day.date)}</span>
+                <div className="relative z-10 flex h-full items-end gap-2">
+                  {stats.days.map((day) => (
+                    <div key={day.date} className="flex h-full min-w-0 flex-1 items-end justify-center gap-1">
+                      <div className="flex h-full items-end" title={`${formatDay(day.date)}: ${formatCount(day.mobileVisitors)} מובייל`}>
+                        <div
+                          className="w-2.5 sm:w-3 rounded-t-md bg-fuchsia-500"
+                          style={{ height: `${(day.mobileVisitors / chartScale.max) * 100}%` }}
+                        />
+                      </div>
+                      <div className="flex h-full items-end" title={`${formatDay(day.date)}: ${formatCount(day.desktopVisitors)} מחשב`}>
+                        <div
+                          className="w-2.5 sm:w-3 rounded-t-md bg-slate-700"
+                          style={{ height: `${(day.desktopVisitors / chartScale.max) * 100}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
-            ))}
+              <div className="mt-2 flex gap-2">
+                {stats.days.map((day) => (
+                  <span key={day.date} className="min-w-0 flex-1 text-center text-[10px] font-bold text-gray-400 whitespace-nowrap">
+                    {formatDay(day.date)}
+                  </span>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
       </div>
