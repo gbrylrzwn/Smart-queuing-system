@@ -121,7 +121,7 @@ const TrafficPanel: React.FC = () => {
   const periodVisitors = stats.days.reduce((sum, day) => sum + day.uniqueVisitors, 0);
   const rangeMobile = stats.days.reduce((sum, day) => sum + day.mobileVisitors, 0);
   const rangeDesktop = stats.days.reduce((sum, day) => sum + day.desktopVisitors, 0);
-  const maxBar = Math.max(0, ...stats.days.map((day) => Math.max(day.mobileVisitors, day.desktopVisitors)));
+  const maxBar = Math.max(0, ...stats.days.map((day) => day.mobileVisitors + day.desktopVisitors));
   const chartScale = exactChartScale(maxBar);
   const chartPlotHeight = chartScale.max <= 20 ? Math.max(160, chartScale.max * 16) : 160;
   const deviceTotal = Math.max(1, rangeMobile + rangeDesktop);
@@ -232,22 +232,34 @@ const TrafficPanel: React.FC = () => {
                   ))}
                 </div>
                 <div className="relative z-10 flex h-full items-end gap-2">
-                  {stats.days.map((day) => (
-                    <div key={day.date} className="flex h-full min-w-0 flex-1 items-end justify-center gap-1">
-                      <div className="flex h-full items-end" title={`${formatDay(day.date)}: ${formatCount(day.mobileVisitors)} מובייל`}>
+                  {stats.days.map((day) => {
+                    const dayTotal = day.mobileVisitors + day.desktopVisitors;
+                    return (
+                      <div
+                        key={day.date}
+                        className="flex h-full min-w-0 flex-1 items-end justify-center"
+                        title={`${formatDay(day.date)}: ${formatCount(dayTotal)} מבקרים ייחודיים (${formatCount(day.mobileVisitors)} מובייל, ${formatCount(day.desktopVisitors)} מחשב)`}
+                      >
                         <div
-                          className="w-2.5 sm:w-3 rounded-t-md bg-fuchsia-500"
-                          style={{ height: `${(day.mobileVisitors / chartScale.max) * 100}%` }}
-                        />
+                          className="flex w-3 sm:w-4 flex-col justify-end overflow-hidden rounded-t-md"
+                          style={{ height: `${(dayTotal / chartScale.max) * 100}%` }}
+                        >
+                          {day.mobileVisitors > 0 ? (
+                            <div
+                              className="w-full bg-fuchsia-500"
+                              style={{ height: `${(day.mobileVisitors / dayTotal) * 100}%` }}
+                            />
+                          ) : null}
+                          {day.desktopVisitors > 0 ? (
+                            <div
+                              className="w-full bg-slate-700"
+                              style={{ height: `${(day.desktopVisitors / dayTotal) * 100}%` }}
+                            />
+                          ) : null}
+                        </div>
                       </div>
-                      <div className="flex h-full items-end" title={`${formatDay(day.date)}: ${formatCount(day.desktopVisitors)} מחשב`}>
-                        <div
-                          className="w-2.5 sm:w-3 rounded-t-md bg-slate-700"
-                          style={{ height: `${(day.desktopVisitors / chartScale.max) * 100}%` }}
-                        />
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
               <div className="mt-2 flex gap-2">
