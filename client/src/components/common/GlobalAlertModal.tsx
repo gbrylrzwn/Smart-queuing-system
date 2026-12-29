@@ -6,15 +6,8 @@ interface ToastItem {
   type: 'success' | 'error' | 'info';
 }
 
-interface ConfirmState {
-  isOpen: boolean;
-  title: string;
-  message: string;
-  confirmText: string;
-  cancelText: string;
-  isDanger: boolean;
-  resolve?: (value: boolean) => void;
-}
+export { showConfirm, useConfirm } from '../ConfirmDialog';
+export type { ConfirmOptions } from '../ConfirmDialog';
 
 export const showToast = (message?: unknown): void => {
   const text = message == null ? '' : String(message);
@@ -22,39 +15,8 @@ export const showToast = (message?: unknown): void => {
   window.dispatchEvent(new CustomEvent('smartqueue-alert', { detail: text }));
 };
 
-export const showConfirm = (options: {
-  title?: string;
-  message: string;
-  confirmText?: string;
-  cancelText?: string;
-  isDanger?: boolean;
-}): Promise<boolean> => {
-  return new Promise((resolve) => {
-    window.dispatchEvent(
-      new CustomEvent('smartqueue-confirm', {
-        detail: {
-          title: options.title || 'אישור פעולה',
-          message: options.message,
-          confirmText: options.confirmText || 'כן, המשך',
-          cancelText: options.cancelText || 'ביטול',
-          isDanger: options.isDanger ?? false,
-          resolve,
-        },
-      })
-    );
-  });
-};
-
 export const GlobalAlertModal: React.FC = () => {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [confirmState, setConfirmState] = useState<ConfirmState>({
-    isOpen: false,
-    title: '',
-    message: '',
-    confirmText: 'אישור',
-    cancelText: 'ביטול',
-    isDanger: false,
-  });
 
   useEffect(() => {
     const handleAlert = (event: Event) => {
@@ -75,23 +37,11 @@ export const GlobalAlertModal: React.FC = () => {
       }, 4000);
     };
 
-    const handleConfirm = (event: Event) => {
-      const detail = (event as CustomEvent<Omit<ConfirmState, 'isOpen'>>).detail;
-      setConfirmState({ isOpen: true, ...detail });
-    };
-
     window.addEventListener('smartqueue-alert', handleAlert);
-    window.addEventListener('smartqueue-confirm', handleConfirm);
     return () => {
       window.removeEventListener('smartqueue-alert', handleAlert);
-      window.removeEventListener('smartqueue-confirm', handleConfirm);
     };
   }, []);
-
-  const handleConfirmChoice = (choice: boolean) => {
-    if (confirmState.resolve) confirmState.resolve(choice);
-    setConfirmState((prev) => ({ ...prev, isOpen: false, resolve: undefined }));
-  };
 
   const styleMap = {
     success: { icon: '✅', border: 'border-emerald-200 bg-white text-slate-800', bar: 'bg-emerald-500' },
@@ -130,52 +80,6 @@ export const GlobalAlertModal: React.FC = () => {
               </div>
             );
           })}
-        </div>
-      )}
-
-      {confirmState.isOpen && (
-        <div
-          dir="rtl"
-          style={{ zIndex: 99999 }}
-          className="fixed inset-0 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4"
-          onClick={() => handleConfirmChoice(false)}
-        >
-          <div
-            className="bg-white rounded-3xl shadow-2xl border border-gray-100 max-w-md w-full p-7 text-center"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div
-              className={`w-14 h-14 mx-auto mb-4 rounded-2xl border flex items-center justify-center text-2xl ${
-                confirmState.isDanger
-                  ? 'bg-red-50 text-red-600 border-red-200'
-                  : 'bg-amber-50 text-amber-600 border-amber-200'
-              }`}
-            >
-              {confirmState.isDanger ? '🗑️' : '❓'}
-            </div>
-            <h3 className="text-lg font-extrabold text-gray-900 mb-2">{confirmState.title}</h3>
-            <p className="text-sm text-gray-600 leading-relaxed mb-6 whitespace-pre-line">
-              {confirmState.message}
-            </p>
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => handleConfirmChoice(false)}
-                className="py-2.5 px-4 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-sm"
-              >
-                {confirmState.cancelText}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleConfirmChoice(true)}
-                className={`py-2.5 px-4 rounded-xl text-white font-bold text-sm shadow-md ${
-                  confirmState.isDanger ? 'bg-red-600 hover:bg-red-700' : 'bg-blue-600 hover:bg-blue-700'
-                }`}
-              >
-                {confirmState.confirmText}
-              </button>
-            </div>
-          </div>
         </div>
       )}
     </>

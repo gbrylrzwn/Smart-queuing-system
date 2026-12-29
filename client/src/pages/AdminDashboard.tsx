@@ -546,7 +546,14 @@ const AdminDashboard: React.FC = () => {
     };
 
     const deleteSupportThread = async (businessId: number) => {
-        if (!window.confirm('למחוק את שרשור הפנייה הזה? השיחה תוסר ממרכז התמיכה.')) return;
+        const ok = await showConfirm({
+            title: 'מחיקת שיחת תמיכה',
+            message: 'למחוק את שרשור הפנייה הזה? השיחה תוסר ממרכז התמיכה.',
+            confirmText: 'אישור',
+            cancelText: 'ביטול',
+            isDanger: true,
+        });
+        if (!ok) return;
         try {
             const res = await axiosClient.delete(`/admin/support/businesses/${businessId}`);
             if (selectedBusinessId === businessId) {
@@ -562,7 +569,14 @@ const AdminDashboard: React.FC = () => {
     };
 
     const deleteLegacyAlert = async (id: number) => {
-        if (!window.confirm('למחוק את הפנייה הישנה מהארכיון?')) return;
+        const ok = await showConfirm({
+            title: 'מחיקת פנייה מהארכיון',
+            message: 'למחוק את הפנייה הישנה מהארכיון?',
+            confirmText: 'אישור',
+            cancelText: 'ביטול',
+            isDanger: true,
+        });
+        if (!ok) return;
         try {
             await axiosClient.delete(`/admin/support/alerts/${id}`);
             setSupportMessages((prev) => prev.filter((item) => item.id !== id));

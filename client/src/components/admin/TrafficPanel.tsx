@@ -136,14 +136,14 @@ const TrafficPanel: React.FC = () => {
   return (
     <div className="space-y-6">
       <form
-        className="bg-white rounded-3xl border border-gray-100 shadow-xs p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 gap-3"
+        className="bg-white rounded-3xl border border-gray-100 shadow-xs p-4 sm:p-5 flex flex-wrap items-end justify-start gap-4"
         onSubmit={(event) => event.preventDefault()}
       >
-        <label className="text-[11px] font-black text-gray-600">מתאריך
-          <input type="date" value={from} max={to || today} onChange={(event) => event.target.value && setFrom(event.target.value)} className="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold" dir="ltr" />
+        <label className="text-[11px] font-black text-gray-600 w-full max-w-[220px]">מתאריך
+          <input type="date" value={from} max={to || today} onChange={(event) => event.target.value && setFrom(event.target.value)} className="mt-1 w-full max-w-[220px] px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold" dir="ltr" />
         </label>
-        <label className="text-[11px] font-black text-gray-600">עד תאריך
-          <input type="date" value={to} min={from} max={today} onChange={(event) => event.target.value && setTo(event.target.value)} className="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold" dir="ltr" />
+        <label className="text-[11px] font-black text-gray-600 w-full max-w-[220px]">עד תאריך
+          <input type="date" value={to} min={from} max={today} onChange={(event) => event.target.value && setTo(event.target.value)} className="mt-1 w-full max-w-[220px] px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold" dir="ltr" />
         </label>
       </form>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
