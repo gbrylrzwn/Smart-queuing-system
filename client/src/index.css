@@ -88,3 +88,14 @@ img, video, canvas, svg {
 .sq-btn:hover {
   transform: translateY(-1px);
 }
+
+/* שדה תאריך ריק: מסתיר את תבנית dd/mm/yyyy כדי להציג טקסט מנחה בעברית */
+.activity-date-empty,
+.activity-date-empty::-webkit-datetime-edit,
+.activity-date-empty::-webkit-datetime-edit-fields-wrapper,
+.activity-date-empty::-webkit-datetime-edit-text,
+.activity-date-empty::-webkit-datetime-edit-month-field,
+.activity-date-empty::-webkit-datetime-edit-day-field,
+.activity-date-empty::-webkit-datetime-edit-year-field {
+  color: transparent;
+}

@@ -134,16 +134,53 @@ async function syncDerivedActivity(): Promise<void> {
   }
 }
 
-const dayStart = (value: string) => {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-  const date = new Date(`${value}T00:00:00`);
+const JERUSALEM_TZ = 'Asia/Jerusalem';
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Wall-clock instant in Asia/Jerusalem as an absolute Date. */
+const jerusalemWallInstant = (dateKey: string, hour: number, minute: number, second: number): Date | null => {
+  if (!ISO_DATE.test(dateKey)) return null;
+  const [year, month, day] = dateKey.split('-').map(Number);
+  if (!year || !month || !day) return null;
+  const utcGuess = Date.UTC(year, month - 1, day, hour, minute, second);
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: JERUSALEM_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+  const observedAsUtc = (instant: number): number => {
+    const parts = formatter.formatToParts(new Date(instant));
+    const pick = (type: string) => Number(parts.find((part) => part.type === type)?.value || '0');
+    let wallHour = pick('hour');
+    if (wallHour === 24) wallHour = 0;
+    return Date.UTC(pick('year'), pick('month') - 1, pick('day'), wallHour, pick('minute'), pick('second'));
+  };
+  let guess = utcGuess - (observedAsUtc(utcGuess) - utcGuess);
+  const drift = observedAsUtc(guess) - utcGuess;
+  if (drift !== 0) guess -= drift;
+  const date = new Date(guess);
   return Number.isNaN(date.getTime()) ? null : date;
 };
 
+const dayStart = (value: string) => jerusalemWallInstant(value, 0, 0, 0);
+
 const dayEnd = (value: string) => {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-  const date = new Date(`${value}T23:59:59.999`);
-  return Number.isNaN(date.getTime()) ? null : date;
+  const endSecond = jerusalemWallInstant(value, 23, 59, 59);
+  return endSecond ? new Date(endSecond.getTime() + 999) : null;
+};
+
+const uniquePositiveIds = (ids: unknown): number[] => {
+  if (!Array.isArray(ids)) return [];
+  return Array.from(new Set(
+    ids
+      .map((value) => Number(value))
+      .filter((id) => Number.isInteger(id) && id > 0),
+  ));
 };
 
 export async function listPlatformActivity(filters: { q?: string; from?: string; to?: string; trash?: boolean }) {
@@ -217,9 +254,29 @@ export async function restorePlatformActivity(id: number) {
   });
 }
 
+export async function restorePlatformActivityMany(ids: unknown) {
+  const uniqueIds = uniquePositiveIds(ids);
+  if (uniqueIds.length === 0) return 0;
+  const result = await prisma.platformActivityLog.updateMany({
+    where: { id: { in: uniqueIds }, dismissed: false, isDeleted: true },
+    data: { isDeleted: false, deletedAt: null },
+  });
+  return result.count;
+}
+
 export async function purgeTrashedPlatformActivity() {
   const result = await prisma.platformActivityLog.updateMany({
     where: { isDeleted: true, dismissed: false },
+    data: { dismissed: true, isDeleted: false, deletedAt: null },
+  });
+  return result.count;
+}
+
+export async function purgeTrashedPlatformActivityMany(ids: unknown) {
+  const uniqueIds = uniquePositiveIds(ids);
+  if (uniqueIds.length === 0) return 0;
+  const result = await prisma.platformActivityLog.updateMany({
+    where: { id: { in: uniqueIds }, isDeleted: true, dismissed: false },
     data: { dismissed: true, isDeleted: false, deletedAt: null },
   });
   return result.count;

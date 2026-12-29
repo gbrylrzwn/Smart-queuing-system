@@ -41,7 +41,7 @@ import {
 } from '../Utils/supportDesk';
 import { resolveIncomingSupportImage, SupportImageError, supportTextError } from '../Utils/supportImage';
 import { bankAccountError, bankBranchError, mobilePhoneError } from '../Utils/inputValidation';
-import { listPlatformActivity, purgeTrashedPlatformActivity, recordPlatformActivity, restorePlatformActivity, trashAllPlatformActivity, trashPlatformActivity } from '../Services/activityLog';
+import { listPlatformActivity, purgeTrashedPlatformActivity, purgeTrashedPlatformActivityMany, recordPlatformActivity, restorePlatformActivity, restorePlatformActivityMany, trashAllPlatformActivity, trashPlatformActivity } from '../Services/activityLog';
 import { SmsService } from '../Services/smsService';
 import {
   buildExpenseMonthView,
@@ -1473,6 +1473,44 @@ export class AdminController {
       if (!AdminController.verifySuperAdmin(req, res)) return;
       const removed = await purgeTrashedPlatformActivity();
       res.status(200).json({ message: 'סל המחזור רוקן לצמיתות.', removed });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async restoreSelectedActivity(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
+      if (ids.length === 0) {
+        res.status(400).json({ error: 'יש לבחור לפחות רשומה אחת לשחזור.' });
+        return;
+      }
+      const restored = await restorePlatformActivityMany(ids);
+      if (!restored) {
+        res.status(404).json({ error: 'הרשומות שנבחרו לא נמצאו בסל המחזור.' });
+        return;
+      }
+      res.status(200).json({ message: restored === 1 ? 'הרשומה שוחזרה להיסטוריה.' : `${restored} רשומות שוחזרו להיסטוריה.`, restored });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  public static async purgeSelectedActivityTrash(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!AdminController.verifySuperAdmin(req, res)) return;
+      const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
+      if (ids.length === 0) {
+        res.status(400).json({ error: 'יש לבחור לפחות רשומה אחת למחיקה.' });
+        return;
+      }
+      const removed = await purgeTrashedPlatformActivityMany(ids);
+      if (!removed) {
+        res.status(404).json({ error: 'הרשומות שנבחרו לא נמצאו בסל המחזור.' });
+        return;
+      }
+      res.status(200).json({ message: removed === 1 ? 'הרשומה נמחקה לצמיתות.' : `${removed} רשומות נמחקו לצמיתות.`, removed });
     } catch (error) {
       next(error);
     }

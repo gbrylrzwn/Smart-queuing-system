@@ -26,6 +26,8 @@ router.delete('/support/alerts/:id', authMiddleware, roleMiddleware(['SUPER_ADMI
 router.get('/activity', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.getActivityHistory);
 router.delete('/activity', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.clearActivityHistory);
 router.delete('/activity/trash', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.purgeActivityTrash);
+router.post('/activity/trash/restore-selected', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.restoreSelectedActivity);
+router.post('/activity/trash/purge-selected', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.purgeSelectedActivityTrash);
 router.post('/activity/:id/restore', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.restoreActivityEntry);
 router.delete('/activity/:id', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.deleteActivityEntry);
 router.get('/sms-provider-alert', authMiddleware, roleMiddleware(['SUPER_ADMIN']), AdminController.getSmsProviderAlert);

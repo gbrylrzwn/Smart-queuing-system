@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
@@ -187,6 +187,52 @@ const jerusalemDateKey = (value?: string | null) => {
     }).format(date);
 };
 
+const ActivityDateField: React.FC<{
+    value: string;
+    onChange: (value: string) => void;
+    placeholder: string;
+    min?: string;
+    max?: string;
+}> = ({ value, onChange, placeholder, min, max }) => {
+    const inputRef = useRef<HTMLInputElement>(null);
+    const openPicker = () => {
+        const input = inputRef.current;
+        if (!input) return;
+        try {
+            const picker = input as HTMLInputElement & { showPicker?: () => void };
+            if (typeof picker.showPicker === 'function') {
+                picker.showPicker();
+                return;
+            }
+        } catch {
+            // Some browsers reject showPicker outside a direct gesture; focusing still opens the native control.
+        }
+        input.focus();
+    };
+
+    return (
+        <div className="relative mt-1">
+            <input
+                ref={inputRef}
+                type="date"
+                value={value}
+                min={min}
+                max={max}
+                aria-label={placeholder}
+                onChange={(event) => onChange(event.target.value)}
+                onClick={openPicker}
+                className={`w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold cursor-pointer bg-white ${value ? '' : 'activity-date-empty'}`}
+                dir="ltr"
+            />
+            {!value && (
+                <span className="pointer-events-none absolute inset-y-0 right-3 left-8 flex items-center text-xs font-bold text-gray-400">
+                    {placeholder}
+                </span>
+            )}
+        </div>
+    );
+};
+
 const calendarDaysUntil = (value?: string | null) => {
     const key = jerusalemDateKey(value);
     const today = jerusalemDateKey(new Date().toISOString());
@@ -263,6 +309,7 @@ const AdminDashboard: React.FC = () => {
     const [activityTrashOpen, setActivityTrashOpen] = useState(false);
     const [activityTrashRows, setActivityTrashRows] = useState<any[]>([]);
     const [activityTrashLoading, setActivityTrashLoading] = useState(false);
+    const [selectedTrashIds, setSelectedTrashIds] = useState<number[]>([]);
     const [smsProviderAlert, setSmsProviderAlert] = useState(false);
     const [resettingSmsAlert, setResettingSmsAlert] = useState(false);
     const [replyDraft, setReplyDraft] = useState<string>('');
@@ -335,7 +382,7 @@ const AdminDashboard: React.FC = () => {
     useEffect(() => {
         if (user?.role !== 'SUPER_ADMIN' || activeTab !== 'HISTORY') return;
         loadActivity();
-    }, [user?.role, activeTab]);
+    }, [user?.role, activeTab, activityFrom, activityTo]);
 
     useEffect(() => {
         if (user?.role !== 'SUPER_ADMIN' || activeTab !== 'SUPPORT') return;
@@ -530,6 +577,7 @@ const AdminDashboard: React.FC = () => {
         const res = await axiosClient.get('/admin/activity', { params: { trash: '1' } });
         const events = Array.isArray(res.data?.events) ? res.data.events : [];
         setActivityTrashRows(events);
+        setSelectedTrashIds((prev) => prev.filter((id) => events.some((row: any) => row.id === id)));
         return events;
     };
 
@@ -555,6 +603,7 @@ const AdminDashboard: React.FC = () => {
 
     const openActivityTrash = async () => {
         setActivityTrashOpen(true);
+        setSelectedTrashIds([]);
         setActivityTrashLoading(true);
         try {
             await loadActivityTrash();
@@ -563,6 +612,23 @@ const AdminDashboard: React.FC = () => {
         } finally {
             setActivityTrashLoading(false);
         }
+    };
+
+    const closeActivityTrash = () => {
+        setActivityTrashOpen(false);
+        setSelectedTrashIds([]);
+    };
+
+    const toggleTrashRow = (id: number) => {
+        setSelectedTrashIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+    };
+
+    const toggleAllTrashRows = () => {
+        setSelectedTrashIds((prev) => (
+            activityTrashRows.length > 0 && prev.length === activityTrashRows.length
+                ? []
+                : activityTrashRows.map((row) => row.id)
+        ));
     };
 
     const confirmHistoryDelete = (message: string) => showConfirm({
@@ -595,10 +661,48 @@ const AdminDashboard: React.FC = () => {
     const restoreActivity = async (id: number) => {
         try {
             await axiosClient.post(`/admin/activity/${id}/restore`);
+            setSelectedTrashIds((prev) => prev.filter((item) => item !== id));
             showToast('הרשומה שוחזרה להיסטוריה.');
             await loadActivity();
         } catch (err: any) {
             showToast(err.response?.data?.error || 'שחזור הרשומה נכשל.');
+        }
+    };
+
+    const restoreSelectedActivity = async () => {
+        if (selectedTrashIds.length === 0) return;
+        try {
+            setClearingActivity(true);
+            const res = await axiosClient.post('/admin/activity/trash/restore-selected', { ids: selectedTrashIds });
+            setSelectedTrashIds([]);
+            showToast(res.data?.message || 'הרשומות שנבחרו שוחזרו להיסטוריה.');
+            await loadActivity();
+        } catch (err: any) {
+            showToast(err.response?.data?.error || 'שחזור הרשומות שנבחרו נכשל.');
+        } finally {
+            setClearingActivity(false);
+        }
+    };
+
+    const purgeSelectedActivity = async () => {
+        if (selectedTrashIds.length === 0) return;
+        const count = selectedTrashIds.length;
+        const ok = await confirmHistoryDelete(
+            count === 1
+                ? 'למחוק לצמיתות את הרשומה שנבחרה? לא ניתן לשחזר אותה אחר כך.'
+                : `למחוק לצמיתות את ${count} הרשומות שנבחרו? לא ניתן לשחזר אותן אחר כך.`,
+        );
+        if (!ok) return;
+        try {
+            setClearingActivity(true);
+            const res = await axiosClient.post('/admin/activity/trash/purge-selected', { ids: selectedTrashIds });
+            setSelectedTrashIds([]);
+            showToast(res.data?.message || 'הרשומות שנבחרו נמחקו לצמיתות.');
+            await loadActivityTrash();
+        } catch (err: any) {
+            showToast(err.response?.data?.error || 'מחיקת הרשומות שנבחרו נכשלה.');
+        } finally {
+            setClearingActivity(false);
         }
     };
 
@@ -631,6 +735,7 @@ const AdminDashboard: React.FC = () => {
             setClearingActivity(true);
             const res = await axiosClient.delete('/admin/activity/trash');
             setActivityTrashRows([]);
+            setSelectedTrashIds([]);
             showToast(res.data?.message || 'סל המחזור רוקן.');
         } catch (err: any) {
             showToast(err.response?.data?.error || 'ריקון הסל נכשל.');
@@ -2038,10 +2143,20 @@ const AdminDashboard: React.FC = () => {
                                     className="lg:col-span-2 px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-bold"
                                 />
                                 <label className="text-[11px] font-black text-gray-600">מתאריך
-                                    <input type="date" value={activityFrom} onChange={(event) => setActivityFrom(event.target.value)} className="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold" dir="ltr" />
+                                    <ActivityDateField
+                                        value={activityFrom}
+                                        onChange={setActivityFrom}
+                                        placeholder="בחר תאריך התחלה"
+                                        max={activityTo || undefined}
+                                    />
                                 </label>
                                 <label className="text-[11px] font-black text-gray-600">עד תאריך
-                                    <input type="date" value={activityTo} onChange={(event) => setActivityTo(event.target.value)} className="mt-1 w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold" dir="ltr" />
+                                    <ActivityDateField
+                                        value={activityTo}
+                                        onChange={setActivityTo}
+                                        placeholder="בחר תאריך סיום"
+                                        min={activityFrom || undefined}
+                                    />
                                 </label>
                                 <button type="submit" className="self-end min-h-9 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-black rounded-xl transition-all duration-200 cursor-pointer">
                                     {activityLoading ? 'טוען...' : 'הצג היסטוריה'}
@@ -2106,15 +2221,25 @@ const AdminDashboard: React.FC = () => {
                 </div>
             </div>
             {activityTrashOpen && (
-                <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={() => setActivityTrashOpen(false)}>
+                <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={closeActivityTrash}>
                     <div className="bg-white w-full max-w-5xl max-h-[88vh] rounded-3xl border border-gray-100 shadow-xl overflow-hidden flex flex-col" onClick={(event) => event.stopPropagation()} dir="rtl">
                         <div className="p-4 sm:p-5 border-b border-gray-100 flex flex-wrap items-center justify-between gap-3">
                             <div>
                                 <h2 className="text-sm font-black text-gray-900">{`סל מחזור (${activityTrashRows.length})`}</h2>
-                                <p className="text-[11px] text-gray-500 mt-1">אפשר לשחזר כל רשומה, או לרוקן את הסל לצמיתות.</p>
+                                <p className="text-[11px] text-gray-500 mt-1">אפשר לסמן רשומות לשחזור או למחיקה מרוכזת, לשחזר שורה בודדת, או לרוקן את הסל לצמיתות.</p>
                             </div>
-                            <div className="flex items-center gap-2">
-                                <button type="button" onClick={() => setActivityTrashOpen(false)} className="px-3 py-1.5 bg-slate-100 text-slate-800 rounded-xl text-[11px] font-black cursor-pointer">
+                            <div className="flex flex-wrap items-center gap-2">
+                                {selectedTrashIds.length > 0 ? (
+                                    <>
+                                        <button type="button" onClick={restoreSelectedActivity} disabled={clearingActivity} className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 text-white rounded-xl text-[11px] font-black cursor-pointer">
+                                            {`שחזר נבחרים (${selectedTrashIds.length})`}
+                                        </button>
+                                        <button type="button" onClick={purgeSelectedActivity} disabled={clearingActivity} className="px-3 py-1.5 bg-red-600 hover:bg-red-700 disabled:bg-gray-300 text-white rounded-xl text-[11px] font-black cursor-pointer">
+                                            {`מחק נבחרים לצמיתות (${selectedTrashIds.length})`}
+                                        </button>
+                                    </>
+                                ) : null}
+                                <button type="button" onClick={closeActivityTrash} className="px-3 py-1.5 bg-slate-100 text-slate-800 rounded-xl text-[11px] font-black cursor-pointer">
                                     חזרה להיסטוריה
                                 </button>
                                 {activityTrashRows.length > 0 ? (
@@ -2128,6 +2253,18 @@ const AdminDashboard: React.FC = () => {
                             <table className="w-full min-w-[760px] text-right text-xs">
                                 <thead className="bg-gray-50 text-gray-500 font-black">
                                     <tr>
+                                        <th className="py-3 px-4 w-12">
+                                            <label className="inline-flex items-center gap-2 cursor-pointer">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={activityTrashRows.length > 0 && selectedTrashIds.length === activityTrashRows.length}
+                                                    onChange={toggleAllTrashRows}
+                                                    disabled={activityTrashRows.length === 0}
+                                                    aria-label="בחר הכול"
+                                                />
+                                                <span>בחר הכול</span>
+                                            </label>
+                                        </th>
                                         <th className="py-3 px-4">מועד</th>
                                         <th className="py-3 px-4">סוג</th>
                                         <th className="py-3 px-4">אירוע</th>
@@ -2137,11 +2274,19 @@ const AdminDashboard: React.FC = () => {
                                 </thead>
                                 <tbody className="divide-y divide-gray-100">
                                     {activityTrashLoading ? (
-                                        <tr><td colSpan={5} className="py-8 px-4 text-gray-400">טוען את סל המחזור...</td></tr>
+                                        <tr><td colSpan={6} className="py-8 px-4 text-gray-400">טוען את סל המחזור...</td></tr>
                                     ) : activityTrashRows.length === 0 ? (
-                                        <tr><td colSpan={5} className="py-8 px-4 text-gray-400">סל המחזור ריק.</td></tr>
+                                        <tr><td colSpan={6} className="py-8 px-4 text-gray-400">סל המחזור ריק.</td></tr>
                                     ) : activityTrashRows.map((row) => (
-                                        <tr key={row.id}>
+                                        <tr key={row.id} className={selectedTrashIds.includes(row.id) ? 'bg-blue-50/60' : undefined}>
+                                            <td className="py-3 px-4">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={selectedTrashIds.includes(row.id)}
+                                                    onChange={() => toggleTrashRow(row.id)}
+                                                    aria-label={`בחירת רשומה ${row.title || row.id}`}
+                                                />
+                                            </td>
                                             <td className="py-3 px-4 font-bold text-gray-700">
                                                 <span dir="ltr" className="inline-block">{row.occurredAt ? new Date(row.occurredAt).toLocaleString('he-IL') : ''}</span>
                                             </td>
