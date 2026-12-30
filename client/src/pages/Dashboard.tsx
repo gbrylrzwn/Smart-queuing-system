@@ -1306,7 +1306,7 @@ const Dashboard: React.FC = () => {
                         </div>
                         <div
                             hidden={activeSection !== 'staff'}
-                            className="max-w-4xl mx-auto space-y-6 text-right"
+                            className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start text-right"
                             dir="rtl"
                         >
                             <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 text-right animate-fade-in" dir="rtl">
