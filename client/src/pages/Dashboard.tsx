@@ -1306,7 +1306,7 @@ const Dashboard: React.FC = () => {
                         </div>
                         <div
                             hidden={activeSection !== 'staff'}
-                            className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch text-right"
+                            className={`${activeSection === 'staff' ? 'grid' : 'hidden'} grid-cols-1 lg:grid-cols-2 gap-6 items-stretch text-right`}
                             dir="rtl"
                         >
                             <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 text-right animate-fade-in h-full flex flex-col justify-between" dir="rtl">
@@ -2079,7 +2079,7 @@ const ServicesPanel: React.FC<{ myBusiness: any, setMyBusiness: any }> = ({ myBu
                         </button>
                     ))}
                 </div>
-                <button type="submit" disabled={loading} className="w-full min-h-9 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 text-white text-xs font-black rounded-xl shadow-sm transition-all duration-200 text-center cursor-pointer">
+                <button type="submit" disabled={loading} className="w-full sm:w-auto sm:min-w-[220px] sm:px-8 mx-auto block min-h-9 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 text-white text-xs font-black rounded-xl shadow-sm transition-all duration-200 text-center cursor-pointer">
                     {editingServiceId ? 'עדכן ושמור שינויים' : 'הוסף שירות למחירון'}
                 </button>
                 {editingServiceId && (
