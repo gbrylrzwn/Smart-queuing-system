@@ -2180,7 +2180,7 @@ const WorkingHoursPanel: React.FC<{ myBusiness: any; setMyBusiness: any; onStaff
                 ))}
             </div>
             </div>
-            <button onClick={handleSaveHours} disabled={loading} className="w-full mt-auto pt-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-sm text-center">שמור שעות פעילות העסק</button>
+            <button onClick={handleSaveHours} disabled={loading} className="w-full sm:w-auto sm:min-w-[220px] sm:px-8 mx-auto block mt-auto py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-sm text-center">שמור שעות פעילות העסק</button>
         </div>
     );
 };
