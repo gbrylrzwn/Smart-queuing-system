@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import axiosClient from '../../api/axiosClient';
 
 type TrafficDay = {
@@ -79,6 +79,8 @@ const TrafficPanel: React.FC = () => {
   const [stats, setStats] = useState<TrafficStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [chartScrollMode, setChartScrollMode] = useState(false);
+  const chartScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -101,6 +103,10 @@ const TrafficPanel: React.FC = () => {
       cancelled = true;
     };
   }, [from, to]);
+
+  useEffect(() => {
+    if (chartScrollRef.current) chartScrollRef.current.scrollLeft = 0;
+  }, [chartScrollMode, from, to]);
 
   if (loading) {
     return (
@@ -201,26 +207,53 @@ const TrafficPanel: React.FC = () => {
       <div className="bg-white rounded-3xl border border-gray-100 shadow-xs p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <h2 className="text-sm font-black text-gray-900">מגמה יומית לפי הטווח שנבחר</h2>
-          <div className="flex items-center gap-3 text-[11px] font-bold text-gray-500">
-            <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-fuchsia-500" /> מובייל</span>
-            <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-slate-700" /> מחשב</span>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-3 text-[11px] font-bold text-gray-500">
+              <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-fuchsia-500" /> מובייל</span>
+              <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-slate-700" /> מחשב</span>
+            </div>
+            <div className="inline-flex rounded-xl border border-gray-200 bg-gray-50 p-0.5" role="group" aria-label="מצב תצוגת הגרף">
+              <button
+                type="button"
+                onClick={() => setChartScrollMode(false)}
+                aria-pressed={!chartScrollMode}
+                className={`px-2.5 py-1.5 rounded-[10px] text-[11px] font-black transition-colors ${
+                  chartScrollMode ? 'text-gray-500 hover:text-gray-700' : 'bg-white text-gray-900 shadow-xs'
+                }`}
+              >
+                מותאם למסך
+              </button>
+              <button
+                type="button"
+                onClick={() => setChartScrollMode(true)}
+                aria-pressed={chartScrollMode}
+                className={`px-2.5 py-1.5 rounded-[10px] text-[11px] font-black transition-colors ${
+                  chartScrollMode ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-500 hover:text-gray-700'
+                }`}
+              >
+                גלילה אופקית
+              </button>
+            </div>
           </div>
         </div>
-        <div className="overflow-x-auto">
-          <div className="min-w-[640px] flex items-stretch gap-2 pt-3 pb-2">
-            <div className="relative w-11 shrink-0" style={{ height: chartPlotHeight }} aria-hidden="true">
-              {chartScale.ticks.map((tick) => (
-                <span
-                  key={tick}
-                  className="absolute inset-x-0 -translate-y-1/2 text-left text-[10px] font-bold text-gray-400 tabular-nums"
-                  style={{ top: `${100 - (tick / chartScale.max) * 100}%` }}
-                  dir="ltr"
-                >
-                  {formatCount(tick)}
-                </span>
-              ))}
-            </div>
-            <div className="min-w-0 flex-1">
+        <div className="flex items-stretch gap-2 pt-3 pb-2">
+          <div className="relative w-11 shrink-0" style={{ height: chartPlotHeight }} aria-hidden="true">
+            {chartScale.ticks.map((tick) => (
+              <span
+                key={tick}
+                className="absolute inset-x-0 -translate-y-1/2 text-left text-[10px] font-bold text-gray-400 tabular-nums"
+                style={{ top: `${100 - (tick / chartScale.max) * 100}%` }}
+                dir="ltr"
+              >
+                {formatCount(tick)}
+              </span>
+            ))}
+          </div>
+          <div
+            ref={chartScrollRef}
+            className={`min-w-0 flex-1 ${chartScrollMode ? 'overflow-x-auto scroll-smooth overscroll-x-contain' : 'overflow-x-hidden'}`}
+          >
+            <div className={chartScrollMode ? 'w-max min-w-full' : 'w-full'}>
               <div className="relative" style={{ height: chartPlotHeight }}>
                 <div className="pointer-events-none absolute inset-0" aria-hidden="true">
                   {chartScale.ticks.map((tick) => (
@@ -231,17 +264,17 @@ const TrafficPanel: React.FC = () => {
                     />
                   ))}
                 </div>
-                <div className="relative z-10 flex h-full items-end gap-2">
+                <div className={`relative z-10 flex h-full items-end ${chartScrollMode ? 'gap-2' : 'gap-1 sm:gap-2'}`}>
                   {stats.days.map((day) => {
                     const dayTotal = day.mobileVisitors + day.desktopVisitors;
                     return (
                       <div
                         key={day.date}
-                        className="flex h-full min-w-0 flex-1 items-end justify-center"
+                        className={`flex h-full items-end justify-center ${chartScrollMode ? 'w-14 shrink-0' : 'min-w-0 flex-1'}`}
                         title={`${formatDay(day.date)}: ${formatCount(dayTotal)} מבקרים ייחודיים (${formatCount(day.mobileVisitors)} מובייל, ${formatCount(day.desktopVisitors)} מחשב)`}
                       >
                         <div
-                          className="flex w-3 sm:w-4 flex-col justify-end overflow-hidden rounded-t-md"
+                          className={`flex flex-col justify-end overflow-hidden rounded-t-md ${chartScrollMode ? 'w-6' : 'w-3 sm:w-4'}`}
                           style={{ height: `${(dayTotal / chartScale.max) * 100}%` }}
                         >
                           {day.mobileVisitors > 0 ? (
@@ -262,9 +295,14 @@ const TrafficPanel: React.FC = () => {
                   })}
                 </div>
               </div>
-              <div className="mt-2 flex gap-2">
+              <div className={`mt-2 flex ${chartScrollMode ? 'gap-2' : 'gap-1 sm:gap-2'}`}>
                 {stats.days.map((day) => (
-                  <span key={day.date} className="min-w-0 flex-1 text-center text-[10px] font-bold text-gray-400 whitespace-nowrap">
+                  <span
+                    key={day.date}
+                    className={`text-center text-[10px] font-bold text-gray-400 whitespace-nowrap ${
+                      chartScrollMode ? 'w-14 shrink-0' : 'min-w-0 flex-1 overflow-hidden'
+                    }`}
+                  >
                     {formatDay(day.date)}
                   </span>
                 ))}

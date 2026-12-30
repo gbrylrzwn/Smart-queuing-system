@@ -1045,7 +1045,7 @@ const BusinessProfile: React.FC = () => {
                             </div>
                         </div>
                         <div className="flex flex-col gap-2.5 w-full max-w-[260px] pt-4">
-                            <button onClick={handleFinalBook} disabled={bookingLoading} className="w-full py-3 bg-red-500 hover:bg-red-600 text-white text-sm font-bold rounded-full shadow-lg text-center cursor-pointer">{bookingLoading ? 'משריין מקום...' : 'לסיום וקביעת התור'}</button>
+                            <button onClick={handleFinalBook} disabled={bookingLoading} className="w-full py-3 bg-teal-600 hover:bg-teal-700 text-white text-sm font-bold rounded-full shadow-lg text-center cursor-pointer">{bookingLoading ? 'משריין מקום...' : 'לסיום וקביעת התור'}</button>
                         </div>
                     </div>
                 )}
