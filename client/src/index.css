@@ -114,13 +114,13 @@ img, video, canvas, svg {
   background: #334155;
 }
 
-/* שדה תאריך ריק: מסתיר את תבנית dd/mm/yyyy כדי להציג טקסט מנחה בעברית */
-.activity-date-empty,
-.activity-date-empty::-webkit-datetime-edit,
-.activity-date-empty::-webkit-datetime-edit-fields-wrapper,
-.activity-date-empty::-webkit-datetime-edit-text,
-.activity-date-empty::-webkit-datetime-edit-month-field,
-.activity-date-empty::-webkit-datetime-edit-day-field,
-.activity-date-empty::-webkit-datetime-edit-year-field {
+/* שדה תאריך בהיסטוריית פעילות: מסתיר את תצוגת הדפדפן כדי להציג תאריך ברור או טקסט מנחה */
+.activity-date-field,
+.activity-date-field::-webkit-datetime-edit,
+.activity-date-field::-webkit-datetime-edit-fields-wrapper,
+.activity-date-field::-webkit-datetime-edit-text,
+.activity-date-field::-webkit-datetime-edit-month-field,
+.activity-date-field::-webkit-datetime-edit-day-field,
+.activity-date-field::-webkit-datetime-edit-year-field {
   color: transparent;
 }

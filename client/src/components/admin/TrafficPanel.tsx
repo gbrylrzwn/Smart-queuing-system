@@ -180,7 +180,7 @@ const TrafficPanel: React.FC = () => {
         }
       })
       .catch((err: { response?: { data?: { error?: string } } }) => {
-        if (!cancelled) setError(err.response?.data?.error || 'לא הצלחנו לטעון את נתוני התנועה.');
+        if (!cancelled) setError(err.response?.data?.error || 'לא הצלחנו לטעון את סטטיסטיקת תנועת המבקרים.');
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -216,7 +216,7 @@ const TrafficPanel: React.FC = () => {
   if (loading) {
     return (
       <div className="bg-white rounded-3xl border border-gray-100 shadow-xs p-8 text-center text-sm font-bold text-slate-500">
-        טוען נתוני תנועה...
+        טוען סטטיסטיקת תנועת מבקרים...
       </div>
     );
   }
@@ -224,7 +224,7 @@ const TrafficPanel: React.FC = () => {
   if (error || !stats) {
     return (
       <div className="bg-white rounded-3xl border border-red-100 shadow-xs p-8 text-center text-sm font-bold text-red-600">
-        {error || 'לא הצלחנו לטעון את נתוני התנועה.'}
+        {error || 'לא הצלחנו לטעון את סטטיסטיקת תנועת המבקרים.'}
       </div>
     );
   }
@@ -246,6 +246,10 @@ const TrafficPanel: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      <div className="bg-white rounded-3xl border border-gray-100 shadow-xs p-4 sm:p-5">
+        <h2 className="text-sm font-black text-gray-900">סטטיסטיקת תנועת מבקרים</h2>
+        <p className="text-[11px] text-gray-500 mt-1">נתוני גלישה כלליים ותיעוד ביקורים מצטבר, לפי הטווח שנבחר.</p>
+      </div>
       <form
         className="bg-white rounded-3xl border border-gray-100 shadow-xs p-4 sm:p-5 flex flex-wrap items-end justify-start gap-4"
         onSubmit={(event) => event.preventDefault()}
@@ -484,7 +488,7 @@ const TrafficPanel: React.FC = () => {
 
       <div className="bg-white rounded-3xl border border-gray-100 shadow-xs overflow-hidden" dir="rtl">
         <div className="px-4 sm:px-6 py-4 border-b border-gray-100">
-          <h2 className="text-sm font-black text-gray-900">רשימת מבקרים</h2>
+          <h2 className="text-sm font-black text-gray-900">תיעוד ביקורים מצטבר</h2>
           <p className="text-[11px] text-gray-500 mt-1">כל מבקר מופיע פעם אחת, עם פרטי זיהוי, מיקום משוער, ביקורים וצפיות לפי שעון ישראל.</p>
         </div>
         <div className="overflow-x-auto">

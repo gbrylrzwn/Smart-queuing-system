@@ -28,9 +28,9 @@ const ADMIN_NAV_GROUPS: { id: AdminNavGroupId; label: string; items: AdminNavIte
     },
     {
         id: 'analytics',
-        label: 'אנליטיקה ומעקב',
+        label: 'אנליטיקה וסטטיסטיקה',
         items: [
-            { kind: 'tab', tab: 'TRAFFIC', label: 'תנועת מבקרים', icon: 'traffic' },
+            { kind: 'tab', tab: 'TRAFFIC', label: 'סטטיסטיקת תנועת מבקרים', icon: 'traffic' },
             { kind: 'tab', tab: 'HISTORY', label: 'היסטוריית פעילות מערכת', icon: 'history' },
         ],
     },

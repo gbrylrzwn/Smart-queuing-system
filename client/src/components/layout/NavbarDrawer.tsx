@@ -490,7 +490,7 @@ const NavbarDrawer: React.FC<NavbarDrawerProps> = ({ open, onClose, user, suppor
                                         <DrawerNavButton label="גבייה ותשלומים" icon="billing" active={path === '/admin/billing'} onClick={() => go('/admin/billing')} />
                                     </DrawerGroup>
                                     <DrawerGroup title="בקרה ואנליטיקה">
-                                        <DrawerNavButton label="תנועת מבקרים" icon="traffic" active={adminTab === 'traffic'} onClick={() => go('/admin?tab=traffic')} />
+                                        <DrawerNavButton label="סטטיסטיקת תנועת מבקרים" icon="traffic" active={adminTab === 'traffic'} onClick={() => go('/admin?tab=traffic')} />
                                         <DrawerNavButton label="היסטוריית פעילות מערכת" icon="history" active={adminTab === 'history'} onClick={() => go('/admin?tab=history')} />
                                     </DrawerGroup>
                                     <DrawerGroup title="תמיכה ותשתיות">

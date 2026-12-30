@@ -134,8 +134,8 @@ const ADMIN_TAB_COPY: Record<AdminTab, { title: string; subtitle: string }> = {
         subtitle: 'מעקב הכנסות שנגבו בפועל, קיזוז עלויות הודעות יוצאות וחישוב רווח נקי לפי עסק וחודש.',
     },
     TRAFFIC: {
-        title: 'תנועת מבקרים באתר',
-        subtitle: 'מבקרים ייחודיים ופילוח מכשירים, כולל גולשים שלא נרשמו, ואחוז המרה להרשמה.',
+        title: 'סטטיסטיקת תנועת מבקרים',
+        subtitle: 'נתוני גלישה כלליים ותיעוד ביקורים מצטבר, כולל גולשים שלא נרשמו.',
     },
     HISTORY: {
         title: 'היסטוריית פעילות מערכת',
@@ -187,6 +187,19 @@ const jerusalemDateKey = (value?: string | null) => {
     }).format(date);
 };
 
+const jerusalemTodayKey = () => jerusalemDateKey(new Date().toISOString());
+
+const jerusalemMonthStartKey = () => {
+    const today = jerusalemTodayKey();
+    return today.length >= 7 ? `${today.slice(0, 7)}-01` : '';
+};
+
+const formatActivityDateLabel = (value: string) => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!match) return '';
+    return `${match[3]}.${match[2]}.${match[1]}`;
+};
+
 const ActivityDateField: React.FC<{
     value: string;
     onChange: (value: string) => void;
@@ -195,6 +208,7 @@ const ActivityDateField: React.FC<{
     max?: string;
 }> = ({ value, onChange, placeholder, min, max }) => {
     const inputRef = useRef<HTMLInputElement>(null);
+    const displayLabel = formatActivityDateLabel(value);
     const openPicker = () => {
         const input = inputRef.current;
         if (!input) return;
@@ -218,17 +232,15 @@ const ActivityDateField: React.FC<{
                 value={value}
                 min={min}
                 max={max}
-                aria-label={placeholder}
+                aria-label={displayLabel || placeholder}
                 onChange={(event) => onChange(event.target.value)}
                 onClick={openPicker}
-                className={`w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold cursor-pointer bg-white ${value ? '' : 'activity-date-empty'}`}
+                className="activity-date-field w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-bold cursor-pointer bg-white"
                 dir="ltr"
             />
-            {!value && (
-                <span className="pointer-events-none absolute inset-y-0 right-3 left-8 flex items-center text-xs font-bold text-gray-400">
-                    {placeholder}
-                </span>
-            )}
+            <span className={`pointer-events-none absolute inset-y-0 right-3 left-8 flex items-center text-xs font-bold ${displayLabel ? 'text-gray-800' : 'text-gray-400'}`}>
+                {displayLabel || placeholder}
+            </span>
         </div>
     );
 };
@@ -302,8 +314,8 @@ const AdminDashboard: React.FC = () => {
     const [selectedLegacyId, setSelectedLegacyId] = useState<number | null>(null);
     const [activityRows, setActivityRows] = useState<any[]>([]);
     const [activityQuery, setActivityQuery] = useState('');
-    const [activityFrom, setActivityFrom] = useState('');
-    const [activityTo, setActivityTo] = useState('');
+    const [activityFrom, setActivityFrom] = useState(jerusalemMonthStartKey);
+    const [activityTo, setActivityTo] = useState(jerusalemTodayKey);
     const [activityLoading, setActivityLoading] = useState(false);
     const [clearingActivity, setClearingActivity] = useState(false);
     const [activityTrashOpen, setActivityTrashOpen] = useState(false);
