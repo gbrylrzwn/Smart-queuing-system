@@ -1306,10 +1306,11 @@ const Dashboard: React.FC = () => {
                         </div>
                         <div
                             hidden={activeSection !== 'staff'}
-                            className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start text-right"
+                            className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch text-right"
                             dir="rtl"
                         >
-                            <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 text-right animate-fade-in" dir="rtl">
+                            <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 text-right animate-fade-in h-full flex flex-col justify-between" dir="rtl">
+                                <div>
                                 <h3 className="text-base font-black text-gray-900 mb-1.5 text-right">
                                     {editingStaffId ? '📝 עריכת פרטי עובד' : '👤 ניהול צוות עובדים'}
                                 </h3>
@@ -1458,6 +1459,7 @@ const Dashboard: React.FC = () => {
                                             </div>
                                         ))
                                     )}
+                                </div>
                                 </div>
                             </div>
 
@@ -2155,7 +2157,8 @@ const WorkingHoursPanel: React.FC<{ myBusiness: any; setMyBusiness: any; onStaff
     if (!hoursList || hoursList.length === 0) return null;
 
     return (
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 text-right" dir="rtl">
+        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 text-right h-full flex flex-col justify-between" dir="rtl">
+            <div>
             <h3 className="text-base font-black text-gray-900 mb-1.5 text-right">📅 שעות פעילות העסק</h3>
             <p className="text-[11px] text-gray-400 font-medium mb-3 text-right">הגדר את שעות הפתיחה והסגירה הכלליות (הפסקות מוגדרות ברמת כל עובד)</p>
             <div className="space-y-3 max-h-64 overflow-y-auto pr-1">
@@ -2176,7 +2179,8 @@ const WorkingHoursPanel: React.FC<{ myBusiness: any; setMyBusiness: any; onStaff
                     </div>
                 ))}
             </div>
-            <button onClick={handleSaveHours} disabled={loading} className="w-full mt-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-sm text-center">שמור שעות פעילות העסק</button>
+            </div>
+            <button onClick={handleSaveHours} disabled={loading} className="w-full mt-auto pt-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-sm text-center">שמור שעות פעילות העסק</button>
         </div>
     );
 };
