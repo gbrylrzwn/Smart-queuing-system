@@ -89,6 +89,31 @@ img, video, canvas, svg {
   transform: translateY(-1px);
 }
 
+/* פס גלילה אופקי גלוי לגרף המגמה היומית במצב גלילה */
+.traffic-chart-scroll {
+  scrollbar-width: auto;
+  scrollbar-color: #475569 #e2e8f0;
+}
+
+.traffic-chart-scroll::-webkit-scrollbar {
+  height: 12px;
+}
+
+.traffic-chart-scroll::-webkit-scrollbar-track {
+  background: #e2e8f0;
+  border-radius: 999px;
+}
+
+.traffic-chart-scroll::-webkit-scrollbar-thumb {
+  background: #475569;
+  border-radius: 999px;
+  border: 2px solid #e2e8f0;
+}
+
+.traffic-chart-scroll::-webkit-scrollbar-thumb:hover {
+  background: #334155;
+}
+
 /* שדה תאריך ריק: מסתיר את תבנית dd/mm/yyyy כדי להציג טקסט מנחה בעברית */
 .activity-date-empty,
 .activity-date-empty::-webkit-datetime-edit,

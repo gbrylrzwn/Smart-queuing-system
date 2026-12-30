@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import axiosClient from '../../api/axiosClient';
 
 type TrafficDay = {
@@ -72,6 +73,22 @@ const exactChartScale = (rawMax: number) => {
   return { max, ticks };
 };
 
+const getChartScrollMetrics = (element: HTMLDivElement) => {
+  const maxScroll = Math.max(0, element.scrollWidth - element.clientWidth);
+  if (maxScroll <= 1) return { maxScroll: 0, offsetFromLeft: 0 };
+  const rtl = getComputedStyle(element).direction === 'rtl';
+  let offsetFromLeft = element.scrollLeft;
+  if (rtl) {
+    offsetFromLeft = element.scrollLeft < 0
+      ? maxScroll + element.scrollLeft
+      : maxScroll - element.scrollLeft;
+  }
+  return {
+    maxScroll,
+    offsetFromLeft: Math.min(maxScroll, Math.max(0, offsetFromLeft)),
+  };
+};
+
 const TrafficPanel: React.FC = () => {
   const today = jerusalemToday();
   const [from, setFrom] = useState(() => shiftKey(jerusalemToday(), -13));
@@ -80,7 +97,31 @@ const TrafficPanel: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [chartScrollMode, setChartScrollMode] = useState(false);
+  const [canScrollChartLeft, setCanScrollChartLeft] = useState(false);
+  const [canScrollChartRight, setCanScrollChartRight] = useState(false);
   const chartScrollRef = useRef<HTMLDivElement | null>(null);
+
+  const updateChartScrollState = useCallback(() => {
+    const element = chartScrollRef.current;
+    if (!element || !chartScrollMode) {
+      setCanScrollChartLeft(false);
+      setCanScrollChartRight(false);
+      return;
+    }
+    const { maxScroll, offsetFromLeft } = getChartScrollMetrics(element);
+    setCanScrollChartLeft(offsetFromLeft > 1);
+    setCanScrollChartRight(offsetFromLeft < maxScroll - 1);
+  }, [chartScrollMode]);
+
+  const scrollChart = (direction: 'left' | 'right') => {
+    const element = chartScrollRef.current;
+    if (!element) return;
+    const amount = Math.max(168, Math.round(element.clientWidth * 0.65));
+    element.scrollBy({
+      left: direction === 'left' ? -amount : amount,
+      behavior: 'smooth',
+    });
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -105,8 +146,27 @@ const TrafficPanel: React.FC = () => {
   }, [from, to]);
 
   useEffect(() => {
-    if (chartScrollRef.current) chartScrollRef.current.scrollLeft = 0;
-  }, [chartScrollMode, from, to]);
+    const element = chartScrollRef.current;
+    if (!element) return;
+    if (chartScrollMode) element.scrollLeft = 0;
+    updateChartScrollState();
+  }, [chartScrollMode, from, to, stats, loading, updateChartScrollState]);
+
+  useEffect(() => {
+    const element = chartScrollRef.current;
+    if (!element || !chartScrollMode) return;
+    const handleScroll = () => updateChartScrollState();
+    element.addEventListener('scroll', handleScroll, { passive: true });
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleScroll) : null;
+    observer?.observe(element);
+    window.addEventListener('resize', handleScroll);
+    handleScroll();
+    return () => {
+      element.removeEventListener('scroll', handleScroll);
+      observer?.disconnect();
+      window.removeEventListener('resize', handleScroll);
+    };
+  }, [chartScrollMode, stats, loading, updateChartScrollState]);
 
   if (loading) {
     return (
@@ -249,63 +309,89 @@ const TrafficPanel: React.FC = () => {
               </span>
             ))}
           </div>
-          <div
-            ref={chartScrollRef}
-            className={`min-w-0 flex-1 ${chartScrollMode ? 'overflow-x-auto scroll-smooth overscroll-x-contain' : 'overflow-x-hidden'}`}
-          >
-            <div className={chartScrollMode ? 'w-max min-w-full' : 'w-full'}>
-              <div className="relative" style={{ height: chartPlotHeight }}>
-                <div className="pointer-events-none absolute inset-0" aria-hidden="true">
-                  {chartScale.ticks.map((tick) => (
-                    <div
-                      key={tick}
-                      className="absolute inset-x-0 border-t border-slate-100"
-                      style={{ bottom: `${(tick / chartScale.max) * 100}%` }}
-                    />
+          <div className="relative min-w-0 flex-1">
+            {chartScrollMode ? (
+              <>
+                <button
+                  type="button"
+                  aria-label="גלול שמאלה"
+                  disabled={!canScrollChartLeft}
+                  onClick={() => scrollChart('left')}
+                  className="absolute left-1 top-[42%] z-20 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-700 shadow-sm transition-colors hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-35"
+                >
+                  <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="גלול ימינה"
+                  disabled={!canScrollChartRight}
+                  onClick={() => scrollChart('right')}
+                  className="absolute right-1 top-[42%] z-20 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 bg-white/95 text-slate-700 shadow-sm transition-colors hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-35"
+                >
+                  <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </>
+            ) : null}
+            <div
+              ref={chartScrollRef}
+              onScroll={chartScrollMode ? updateChartScrollState : undefined}
+              className={`min-w-0 ${chartScrollMode ? 'traffic-chart-scroll overflow-x-scroll overflow-y-hidden scroll-smooth overscroll-x-contain pb-1' : 'overflow-x-hidden overflow-y-hidden'}`}
+            >
+              <div className={chartScrollMode ? 'w-max min-w-full' : 'w-full'}>
+                <div className={`relative ${chartScrollMode ? 'w-max min-w-full' : ''}`} style={{ height: chartPlotHeight }}>
+                  <div className="pointer-events-none absolute inset-0" aria-hidden="true">
+                    {chartScale.ticks.map((tick) => (
+                      <div
+                        key={tick}
+                        className="absolute inset-x-0 border-t border-slate-100"
+                        style={{ bottom: `${(tick / chartScale.max) * 100}%` }}
+                      />
+                    ))}
+                  </div>
+                  <div className={`relative z-10 flex h-full items-end ${chartScrollMode ? 'w-max gap-2' : 'gap-1 sm:gap-2'}`}>
+                    {stats.days.map((day) => {
+                      const dayTotal = day.mobileVisitors + day.desktopVisitors;
+                      return (
+                        <div
+                          key={day.date}
+                          data-chart-day={day.date}
+                          className={`flex h-full items-end justify-center ${chartScrollMode ? 'w-14 shrink-0' : 'min-w-0 flex-1'}`}
+                          title={`${formatDay(day.date)}: ${formatCount(dayTotal)} מבקרים ייחודיים (${formatCount(day.mobileVisitors)} מובייל, ${formatCount(day.desktopVisitors)} מחשב)`}
+                        >
+                          <div
+                            className={`flex flex-col justify-end overflow-hidden rounded-t-md ${chartScrollMode ? 'w-6' : 'w-3 sm:w-4'}`}
+                            style={{ height: `${(dayTotal / chartScale.max) * 100}%` }}
+                          >
+                            {day.mobileVisitors > 0 ? (
+                              <div
+                                className="w-full bg-fuchsia-500"
+                                style={{ height: `${(day.mobileVisitors / dayTotal) * 100}%` }}
+                              />
+                            ) : null}
+                            {day.desktopVisitors > 0 ? (
+                              <div
+                                className="w-full bg-slate-700"
+                                style={{ height: `${(day.desktopVisitors / dayTotal) * 100}%` }}
+                              />
+                            ) : null}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className={`mt-2 flex ${chartScrollMode ? 'w-max gap-2' : 'gap-1 sm:gap-2'}`}>
+                  {stats.days.map((day) => (
+                    <span
+                      key={day.date}
+                      className={`text-center text-[10px] font-bold text-gray-400 whitespace-nowrap ${
+                        chartScrollMode ? 'w-14 shrink-0 overflow-hidden' : 'min-w-0 flex-1 overflow-hidden'
+                      }`}
+                    >
+                      {formatDay(day.date)}
+                    </span>
                   ))}
                 </div>
-                <div className={`relative z-10 flex h-full items-end ${chartScrollMode ? 'gap-2' : 'gap-1 sm:gap-2'}`}>
-                  {stats.days.map((day) => {
-                    const dayTotal = day.mobileVisitors + day.desktopVisitors;
-                    return (
-                      <div
-                        key={day.date}
-                        className={`flex h-full items-end justify-center ${chartScrollMode ? 'w-14 shrink-0' : 'min-w-0 flex-1'}`}
-                        title={`${formatDay(day.date)}: ${formatCount(dayTotal)} מבקרים ייחודיים (${formatCount(day.mobileVisitors)} מובייל, ${formatCount(day.desktopVisitors)} מחשב)`}
-                      >
-                        <div
-                          className={`flex flex-col justify-end overflow-hidden rounded-t-md ${chartScrollMode ? 'w-6' : 'w-3 sm:w-4'}`}
-                          style={{ height: `${(dayTotal / chartScale.max) * 100}%` }}
-                        >
-                          {day.mobileVisitors > 0 ? (
-                            <div
-                              className="w-full bg-fuchsia-500"
-                              style={{ height: `${(day.mobileVisitors / dayTotal) * 100}%` }}
-                            />
-                          ) : null}
-                          {day.desktopVisitors > 0 ? (
-                            <div
-                              className="w-full bg-slate-700"
-                              style={{ height: `${(day.desktopVisitors / dayTotal) * 100}%` }}
-                            />
-                          ) : null}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-              <div className={`mt-2 flex ${chartScrollMode ? 'gap-2' : 'gap-1 sm:gap-2'}`}>
-                {stats.days.map((day) => (
-                  <span
-                    key={day.date}
-                    className={`text-center text-[10px] font-bold text-gray-400 whitespace-nowrap ${
-                      chartScrollMode ? 'w-14 shrink-0' : 'min-w-0 flex-1 overflow-hidden'
-                    }`}
-                  >
-                    {formatDay(day.date)}
-                  </span>
-                ))}
               </div>
             </div>
           </div>
