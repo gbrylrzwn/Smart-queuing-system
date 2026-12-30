@@ -1417,7 +1417,7 @@ const Dashboard: React.FC = () => {
                                         </div>
                                     )}
 
-                                    <button type="submit" disabled={isAddingStaff} className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-sm text-center">
+                                    <button type="submit" disabled={isAddingStaff} className="w-full sm:w-auto sm:min-w-[220px] sm:px-8 mx-auto block py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-sm text-center">
                                         {editingStaffId ? 'עדכן איש צוות' : 'הוסף עובד לצוות'}
                                     </button>
                                     {editingStaffId && (

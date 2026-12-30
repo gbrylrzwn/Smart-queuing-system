@@ -98,6 +98,23 @@ export function ensureRuntimeColumns(): Promise<void> {
         `ALTER TABLE "DailySiteMetric" ADD COLUMN IF NOT EXISTS "desktopVisitors" INTEGER NOT NULL DEFAULT 0`,
         `ALTER TABLE "SupportMessage" ADD COLUMN IF NOT EXISTS "imageUrl" TEXT`,
         `CREATE UNIQUE INDEX IF NOT EXISTS "DailySiteMetric_date_key" ON "DailySiteMetric" ("date")`,
+        `CREATE TABLE IF NOT EXISTS "SiteVisitor" (
+          "id" SERIAL PRIMARY KEY,
+          "visitorId" TEXT NOT NULL,
+          "userId" INTEGER,
+          "deviceType" TEXT NOT NULL,
+          "location" TEXT,
+          "visitCount" INTEGER NOT NULL DEFAULT 1,
+          "pageViews" INTEGER NOT NULL DEFAULT 1,
+          "firstVisitAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          "lastVisitAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )`,
+        `ALTER TABLE "SiteVisitor" ADD COLUMN IF NOT EXISTS "userId" INTEGER`,
+        `ALTER TABLE "SiteVisitor" ADD COLUMN IF NOT EXISTS "location" TEXT`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS "SiteVisitor_visitorId_key" ON "SiteVisitor" ("visitorId")`,
+        `CREATE INDEX IF NOT EXISTS "SiteVisitor_lastVisitAt_idx" ON "SiteVisitor" ("lastVisitAt")`,
+        `CREATE INDEX IF NOT EXISTS "SiteVisitor_visitCount_idx" ON "SiteVisitor" ("visitCount")`,
+        `CREATE INDEX IF NOT EXISTS "SiteVisitor_userId_idx" ON "SiteVisitor" ("userId")`,
         `CREATE TABLE IF NOT EXISTS "AdminAuthorizedPhone" (
           "id" TEXT PRIMARY KEY,
           "phoneLocal" TEXT NOT NULL,

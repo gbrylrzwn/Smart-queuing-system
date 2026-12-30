@@ -12,6 +12,19 @@ type TrafficDay = {
   conversionRate: number;
 };
 
+type SiteVisitorRow = {
+  id: number;
+  userId: number | null;
+  name: string | null;
+  phone: string | null;
+  deviceType: string;
+  location: string | null;
+  visitCount: number;
+  pageViews: number;
+  firstVisitAt: string;
+  lastVisitAt: string;
+};
+
 type TrafficStats = {
   todayUniqueVisitors: number;
   todayPageViews: number;
@@ -21,9 +34,12 @@ type TrafficStats = {
   last30DaysMobileVisitors: number;
   last30DaysDesktopVisitors: number;
   totalUniqueVisitors: number;
+  totalVisits: number;
+  totalPageViews: number;
   conversionRate: number;
   periodRegistrations: number;
   days: TrafficDay[];
+  visitors: SiteVisitorRow[];
 };
 
 const formatCount = (value: number) => Number(value || 0).toLocaleString('he-IL');
@@ -40,6 +56,35 @@ const formatDay = (dateKey: string) => {
     timeZone: 'UTC',
   });
 };
+
+const formatVisitDate = (value: string) => {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString('he-IL', {
+    timeZone: 'Asia/Jerusalem',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+};
+
+const visitorIdentity = (visitor: SiteVisitorRow) => {
+  if (visitor.userId && (visitor.name || visitor.phone)) {
+    return {
+      title: visitor.name || 'משתמש מחובר',
+      detail: visitor.phone || '',
+    };
+  }
+  return {
+    title: `אורח אנונימי #${visitor.id}`,
+    detail: '',
+  };
+};
+
+const deviceLabel = (deviceType: string) => (deviceType === 'MOBILE' ? 'מובייל' : 'מחשב');
 
 const jerusalemToday = () => new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Jerusalem',
@@ -194,9 +239,9 @@ const TrafficPanel: React.FC = () => {
   const mobileShare = Math.round((rangeMobile / deviceTotal) * 100);
 
   const cards = [
-    { label: 'מבקרים היום', value: formatCount(stats.todayUniqueVisitors), hint: 'ייחודיים לפי יום ירושלים', tone: 'text-indigo-600' },
-    { label: 'מבקרים בטווח', value: formatCount(periodVisitors), hint: 'סכום ייחודיים יומיים בטווח שנבחר', tone: 'text-violet-600' },
-    { label: 'סה״כ מבקרים מצטבר', value: formatCount(stats.totalUniqueVisitors), hint: 'סכום המבקרים הייחודיים היומיים', tone: 'text-slate-900' },
+    { label: 'סך מבקרים ייחודיים', value: formatCount(stats.totalUniqueVisitors), hint: 'כל מבקר נספר פעם אחת, גם אם חזר בימים אחרים', tone: 'text-indigo-600' },
+    { label: 'סך ביקורים', value: formatCount(stats.totalVisits), hint: 'סך הכניסות לאתר של כל המבקרים', tone: 'text-violet-600' },
+    { label: 'סך צפיות', value: formatCount(stats.totalPageViews), hint: 'סך הצפיות בדפים של כל המבקרים', tone: 'text-slate-900' },
   ];
 
   return (
@@ -246,7 +291,7 @@ const TrafficPanel: React.FC = () => {
             <div className="h-full bg-slate-700" style={{ width: `${rangeMobile + rangeDesktop > 0 ? 100 - mobileShare : 0}%` }} />
           </div>
           <p className="text-[11px] text-gray-500 mt-2">
-            המבקרים הייחודיים בטווח, לפי המכשיר שממנו נכנסו לראשונה באותו יום.
+            מבקרים חדשים בטווח, לפי המכשיר שממנו נכנסו בפעם הראשונה.
           </p>
         </div>
 
@@ -256,10 +301,10 @@ const TrafficPanel: React.FC = () => {
             <span dir="ltr" className="inline-block">{formatPercent(stats.conversionRate)}</span>
           </p>
           <p className="text-[11px] text-gray-500 mt-1 leading-relaxed">
-            {formatCount(stats.periodRegistrations)} נרשמים חדשים (לקוחות ובעלי עסקים) מול {formatCount(periodVisitors)} מבקרים ייחודיים בטווח שנבחר.
+            {formatCount(stats.periodRegistrations)} נרשמים חדשים (לקוחות ובעלי עסקים) מול {formatCount(periodVisitors)} מבקרים חדשים בטווח שנבחר.
           </p>
           <p className="text-[11px] text-gray-400 mt-3 leading-relaxed">
-            גולש שחוזר ביום אחר נספר שוב בסיכום החודשי והמצטבר. בתוך אותו יום הוא נספר פעם אחת, לפי המכשיר שממנו נכנס לראשונה.
+            כל מבקר נספר פעם אחת בלבד, גם אם חזר לאתר בימים אחרים. ביקורים וצפיות נוספים נספרים בכרטיסי המבקר.
           </p>
         </div>
       </div>
@@ -356,7 +401,7 @@ const TrafficPanel: React.FC = () => {
                           key={day.date}
                           data-chart-day={day.date}
                           className={`flex h-full items-end justify-center ${chartScrollMode ? 'w-14 shrink-0' : 'min-w-0 flex-1'}`}
-                          title={`${formatDay(day.date)}: ${formatCount(dayTotal)} מבקרים ייחודיים (${formatCount(day.mobileVisitors)} מובייל, ${formatCount(day.desktopVisitors)} מחשב)`}
+                          title={`${formatDay(day.date)}: ${formatCount(dayTotal)} מבקרים חדשים (${formatCount(day.mobileVisitors)} מובייל, ${formatCount(day.desktopVisitors)} מחשב)`}
                         >
                           <div
                             className={`flex flex-col justify-end overflow-hidden rounded-t-md ${chartScrollMode ? 'w-6' : 'w-3 sm:w-4'}`}
@@ -404,7 +449,7 @@ const TrafficPanel: React.FC = () => {
             <thead className="bg-gray-50 text-gray-500">
               <tr>
                 <th className="py-3 px-4 font-black">תאריך</th>
-                <th className="py-3 px-4 font-black">מבקרים ייחודיים</th>
+                <th className="py-3 px-4 font-black">מבקרים חדשים</th>
                 <th className="py-3 px-4 font-black">מובייל</th>
                 <th className="py-3 px-4 font-black">מחשב</th>
                 <th className="py-3 px-4 font-black">נרשמים</th>
@@ -432,6 +477,63 @@ const TrafficPanel: React.FC = () => {
                   </td>
                 </tr>
               ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-3xl border border-gray-100 shadow-xs overflow-hidden" dir="rtl">
+        <div className="px-4 sm:px-6 py-4 border-b border-gray-100">
+          <h2 className="text-sm font-black text-gray-900">רשימת מבקרים</h2>
+          <p className="text-[11px] text-gray-500 mt-1">כל מבקר מופיע פעם אחת, עם פרטי זיהוי, מיקום משוער, ביקורים וצפיות לפי שעון ישראל.</p>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[860px] text-right text-xs">
+            <thead className="bg-gray-50 text-gray-500">
+              <tr>
+                <th className="py-3 px-4 font-black">פרטי מבקר</th>
+                <th className="py-3 px-4 font-black">מיקום משוער</th>
+                <th className="py-3 px-4 font-black">סוג מכשיר</th>
+                <th className="py-3 px-4 font-black">מספר ביקורים</th>
+                <th className="py-3 px-4 font-black">סך צפיות</th>
+                <th className="py-3 px-4 font-black">ביקור ראשון</th>
+                <th className="py-3 px-4 font-black">ביקור אחרון</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(stats.visitors || []).length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-8 px-4 text-center font-bold text-gray-400">
+                    עדיין אין מבקרים רשומים.
+                  </td>
+                </tr>
+              ) : (
+                (stats.visitors || []).map((visitor) => {
+                  const identity = visitorIdentity(visitor);
+                  return (
+                    <tr key={visitor.id} className="border-t border-gray-100">
+                      <td className="py-3.5 px-4">
+                        <p className="font-black text-indigo-600">{identity.title}</p>
+                        {identity.detail ? (
+                          <p className="mt-0.5 font-bold text-gray-500">
+                            <span dir="ltr" className="inline-block">{identity.detail}</span>
+                          </p>
+                        ) : null}
+                      </td>
+                      <td className="py-3.5 px-4 font-bold text-gray-700">{visitor.location || 'לא זמין'}</td>
+                      <td className="py-3.5 px-4 font-bold text-gray-700">{deviceLabel(visitor.deviceType)}</td>
+                      <td className="py-3.5 px-4 font-bold text-violet-600">
+                        <span dir="ltr" className="inline-block">{formatCount(visitor.visitCount)}</span>
+                      </td>
+                      <td className="py-3.5 px-4 font-bold text-slate-800">
+                        <span dir="ltr" className="inline-block">{formatCount(visitor.pageViews)}</span>
+                      </td>
+                      <td className="py-3.5 px-4 font-bold text-gray-700">{formatVisitDate(visitor.firstVisitAt)}</td>
+                      <td className="py-3.5 px-4 font-bold text-gray-700">{formatVisitDate(visitor.lastVisitAt)}</td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>

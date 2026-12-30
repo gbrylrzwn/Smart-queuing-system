@@ -1,17 +1,11 @@
+import type { IncomingHttpHeaders } from 'http';
 import prisma from '../Config/db';
-import { BoundedCache } from '../Utils/boundedCache';
 
 const JERUSALEM = 'Asia/Jerusalem';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const BOT_UA = /bot|crawler|spider|headless/i;
 const MOBILE_UA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i;
-
-/** מזהה מבקר יומי נשמר רק בזיכרון התהליך, כדי לא לשמור UUID במסד הנתונים. */
-const seenVisitors = new BoundedCache<string, true>({
-  maxEntries: 10_000,
-  defaultTtlMs: DAY_MS,
-  jitterRatio: 0,
-});
+const VISITOR_LIST_LIMIT = 500;
 
 export function jerusalemDateKey(date = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', {
@@ -70,45 +64,169 @@ export function isMobileUserAgent(userAgent: string): boolean {
   return MOBILE_UA.test(userAgent);
 }
 
+function isUniqueConstraintError(error: unknown): boolean {
+  return Boolean(error && typeof error === 'object' && 'code' in error && (error as { code?: string }).code === 'P2002');
+}
+
+function headerValue(headers: IncomingHttpHeaders | undefined, name: string): string {
+  if (!headers) return '';
+  const raw = headers[name] ?? headers[name.toLowerCase()];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return String(value || '').trim();
+}
+
+function decodeHeaderText(value: string): string {
+  try {
+    return decodeURIComponent(value.replace(/\+/g, ' '));
+  } catch {
+    return value;
+  }
+}
+
+function sanitizePlace(value: string): string {
+  return decodeHeaderText(value)
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+}
+
+function countryLabel(codeOrName: string): string {
+  const cleaned = sanitizePlace(codeOrName);
+  if (!cleaned || cleaned.toUpperCase() === 'XX' || cleaned.toUpperCase() === 'T1') return '';
+  if (/^[A-Za-z]{2}$/.test(cleaned)) {
+    try {
+      return new Intl.DisplayNames(['he'], { type: 'region' }).of(cleaned.toUpperCase()) || cleaned.toUpperCase();
+    } catch {
+      return cleaned.toUpperCase();
+    }
+  }
+  return cleaned;
+}
+
 /**
- * מעלה צפייה ב-1, ומבקר ייחודי ב-1 רק בפעם הראשונה של אותו visitorId באותו יום.
- * הנתיב מאומת אצל הקורא ואינו נשמר, כדי שהטבלה תישאר שורה אחת ליום.
+ * מיקום משוער מכותרות פרוקסי בלבד. כתובת IP גולמית לא נשמרת.
+ * אם הכותרות חסרות או לא תקינות, מוחזר null בלי לזרוק שגיאה.
  */
-export async function recordDailyVisit(visitorId: string, userAgent: string): Promise<void> {
+export function extractApproxLocation(headers?: IncomingHttpHeaders): string | null {
+  try {
+    const city = sanitizePlace(
+      headerValue(headers, 'x-vercel-ip-city') ||
+        headerValue(headers, 'cf-ipcity') ||
+        headerValue(headers, 'x-appengine-city') ||
+        headerValue(headers, 'cloudfront-viewer-city'),
+    );
+    const country = countryLabel(
+      headerValue(headers, 'x-vercel-ip-country') ||
+        headerValue(headers, 'cf-ipcountry') ||
+        headerValue(headers, 'x-appengine-country') ||
+        headerValue(headers, 'cloudfront-viewer-country'),
+    );
+    // קוראים את כותרת הפרוקסי כדי לזהות שיש שרשרת רשת, בלי לשמור את ה-IP עצמו.
+    void headerValue(headers, 'x-forwarded-for');
+    if (city && country) return `${city}, ${country}`.slice(0, 120);
+    if (city) return city;
+    if (country) return country;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveExistingUserId(userId?: number | null): Promise<number | null> {
+  const id = Number(userId);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  const user = await prisma.user.findUnique({
+    where: { id },
+    select: { id: true, role: true },
+  });
+  if (!user || user.role === 'SUPER_ADMIN') return null;
+  return user.id;
+}
+
+async function incrementDailyMetric(options: {
+  date: string;
+  isNewVisitor: boolean;
+  mobile: boolean;
+}): Promise<void> {
+  const { date, isNewVisitor, mobile } = options;
+  await prisma.dailySiteMetric.upsert({
+    where: { date },
+    create: {
+      date,
+      uniqueVisitors: isNewVisitor ? 1 : 0,
+      pageViews: 1,
+      mobileVisitors: isNewVisitor && mobile ? 1 : 0,
+      desktopVisitors: isNewVisitor && !mobile ? 1 : 0,
+    },
+    update: {
+      pageViews: { increment: 1 },
+      ...(isNewVisitor
+        ? {
+            uniqueVisitors: { increment: 1 },
+            ...(mobile ? { mobileVisitors: { increment: 1 } } : { desktopVisitors: { increment: 1 } }),
+          }
+        : {}),
+    },
+  });
+}
+
+/**
+ * רושם צפייה או ביקור של מבקר.
+ * מבקר חדש נוצר פעם אחת. מבקר קיים מעדכן מונים בלבד, גם אם חזר ביום אחר.
+ */
+export async function recordDailyVisit(
+  visitorId: string,
+  userAgent: string,
+  isNewVisit = true,
+  extras?: { userId?: number | null; location?: string | null },
+): Promise<void> {
   if (isBotUserAgent(userAgent)) return;
 
   const date = jerusalemDateKey();
-  const cacheKey = `${date}:${visitorId}`;
-  const alreadySeen = seenVisitors.get(cacheKey) === true;
-  if (!alreadySeen) {
-    seenVisitors.set(cacheKey, true, DAY_MS);
-  }
   const mobile = isMobileUserAgent(userAgent);
+  const deviceType = mobile ? 'MOBILE' : 'DESKTOP';
+  const now = new Date();
+  const location = extras?.location ? String(extras.location).slice(0, 120) : null;
+  const linkedUserId = await resolveExistingUserId(extras?.userId);
 
-  try {
-    await prisma.dailySiteMetric.upsert({
-      where: { date },
-      create: {
-        date,
-        uniqueVisitors: alreadySeen ? 0 : 1,
-        pageViews: 1,
-        mobileVisitors: !alreadySeen && mobile ? 1 : 0,
-        desktopVisitors: !alreadySeen && !mobile ? 1 : 0,
-      },
-      update: {
-        pageViews: { increment: 1 },
-        ...(alreadySeen
-          ? {}
-          : {
-              uniqueVisitors: { increment: 1 },
-              ...(mobile ? { mobileVisitors: { increment: 1 } } : { desktopVisitors: { increment: 1 } }),
-            }),
-      },
-    });
-  } catch (error) {
-    if (!alreadySeen) seenVisitors.delete(cacheKey);
-    throw error;
+  const existing = await prisma.siteVisitor.findUnique({
+    where: { visitorId },
+    select: { id: true },
+  });
+
+  if (!existing) {
+    try {
+      await prisma.siteVisitor.create({
+        data: {
+          visitorId,
+          userId: linkedUserId,
+          deviceType,
+          location,
+          visitCount: 1,
+          pageViews: 1,
+          firstVisitAt: now,
+          lastVisitAt: now,
+        },
+      });
+      await incrementDailyMetric({ date, isNewVisitor: true, mobile });
+      return;
+    } catch (error) {
+      if (!isUniqueConstraintError(error)) throw error;
+    }
   }
+
+  await prisma.siteVisitor.update({
+    where: { visitorId },
+    data: {
+      pageViews: { increment: 1 },
+      lastVisitAt: now,
+      ...(isNewVisit ? { visitCount: { increment: 1 } } : {}),
+      ...(location ? { location } : {}),
+      ...(linkedUserId ? { userId: linkedUserId } : {}),
+    },
+  });
+  await incrementDailyMetric({ date, isNewVisitor: false, mobile });
 }
 
 export type TrafficDayStat = {
@@ -121,6 +239,19 @@ export type TrafficDayStat = {
   conversionRate: number;
 };
 
+export type SiteVisitorRow = {
+  id: number;
+  userId: number | null;
+  name: string | null;
+  phone: string | null;
+  deviceType: string;
+  location: string | null;
+  visitCount: number;
+  pageViews: number;
+  firstVisitAt: string;
+  lastVisitAt: string;
+};
+
 export type TrafficStats = {
   todayUniqueVisitors: number;
   todayPageViews: number;
@@ -130,9 +261,12 @@ export type TrafficStats = {
   last30DaysMobileVisitors: number;
   last30DaysDesktopVisitors: number;
   totalUniqueVisitors: number;
+  totalVisits: number;
+  totalPageViews: number;
   conversionRate: number;
   periodRegistrations: number;
   days: TrafficDayStat[];
+  visitors: SiteVisitorRow[];
 };
 
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
@@ -164,12 +298,28 @@ export async function loadTrafficStats(range?: { from?: string; to?: string }): 
     cursor = shiftDateKey(cursor, 1);
   }
 
-  const [rows, total, signups] = await Promise.all([
+  const [rows, visitorTotals, visitorRows, signups] = await Promise.all([
     prisma.dailySiteMetric.findMany({
       where: { date: { gte: start < start30 ? start : start30, lte: end > today ? end : today } },
     }),
-    prisma.dailySiteMetric.aggregate({
-      _sum: { uniqueVisitors: true },
+    prisma.siteVisitor.aggregate({
+      _count: { id: true },
+      _sum: { visitCount: true, pageViews: true },
+    }),
+    prisma.siteVisitor.findMany({
+      orderBy: [{ lastVisitAt: 'desc' }, { id: 'desc' }],
+      take: VISITOR_LIST_LIMIT,
+      select: {
+        id: true,
+        userId: true,
+        deviceType: true,
+        location: true,
+        visitCount: true,
+        pageViews: true,
+        firstVisitAt: true,
+        lastVisitAt: true,
+        user: { select: { name: true, phone: true } },
+      },
     }),
     prisma.user.findMany({
       where: {
@@ -222,6 +372,7 @@ export async function loadTrafficStats(range?: { from?: string; to?: string }): 
 
   const periodVisitors = days.reduce((sum, day) => sum + day.uniqueVisitors, 0);
   const periodRegistrations = days.reduce((sum, day) => sum + day.registrations, 0);
+  const totalUniqueVisitors = visitorTotals._count.id || 0;
 
   return {
     todayUniqueVisitors: todayRow?.uniqueVisitors || 0,
@@ -231,9 +382,23 @@ export async function loadTrafficStats(range?: { from?: string; to?: string }): 
     last30DaysUniqueVisitors,
     last30DaysMobileVisitors,
     last30DaysDesktopVisitors,
-    totalUniqueVisitors: total._sum.uniqueVisitors || 0,
+    totalUniqueVisitors,
+    totalVisits: visitorTotals._sum.visitCount || 0,
+    totalPageViews: visitorTotals._sum.pageViews || 0,
     conversionRate: conversionRate(periodRegistrations, periodVisitors),
     periodRegistrations,
     days,
+    visitors: visitorRows.map((row) => ({
+      id: row.id,
+      userId: row.userId,
+      name: row.user?.name || null,
+      phone: row.user?.phone || null,
+      deviceType: row.deviceType,
+      location: row.location,
+      visitCount: row.visitCount,
+      pageViews: row.pageViews,
+      firstVisitAt: row.firstVisitAt.toISOString(),
+      lastVisitAt: row.lastVisitAt.toISOString(),
+    })),
   };
 }

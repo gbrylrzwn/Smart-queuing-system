@@ -6,7 +6,7 @@ const router = Router();
 
 const visitLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 120,
+  max: 400,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'יותר מדי דיווחי כניסה נשלחו מכתובת זו. נסה שוב מאוחר יותר.' },

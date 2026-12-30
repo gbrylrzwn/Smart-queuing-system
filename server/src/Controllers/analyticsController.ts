@@ -1,7 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
-import { recordDailyVisit } from '../Services/siteTraffic';
+import { extractApproxLocation, recordDailyVisit } from '../Services/siteTraffic';
 import { loadUserAccess } from '../Services/userAccessCache';
+import { readAuthCookie } from '../Utils/authSession';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -9,31 +10,41 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * מזהה קריאה של מנהל מערכת מחובר. טוקן חסר או לא תקין נשאר דיווח אנונימי.
  * התפקיד נבדק גם מול המסד, כדי שטוקן ישן אחרי העברת בעלות לא ידלג על ספירה של משתמש רגיל.
  */
-async function isSuperAdminCaller(req: Request): Promise<boolean> {
+function readCallerToken(req: Request): string {
   const header = req.headers.authorization;
-  if (!header || !header.startsWith('Bearer ')) return false;
+  if (header && header.startsWith('Bearer ')) return header.slice('Bearer '.length).trim();
+  return readAuthCookie(req) || '';
+}
+
+async function decodeCaller(req: Request): Promise<{ userId: number; role: string } | null> {
+  const token = readCallerToken(req);
   const secret = process.env.JWT_SECRET;
-  if (!secret) return false;
+  if (!token || !secret) return null;
 
   try {
-    const decoded = jwt.verify(header.slice('Bearer '.length).trim(), secret) as {
+    const decoded = jwt.verify(token, secret) as {
       role?: string;
       userId?: number;
       id?: number;
     };
-    if (String(decoded.role || '') !== 'SUPER_ADMIN') return false;
     const userId = Number(decoded.userId || decoded.id);
-    if (!Number.isInteger(userId) || userId <= 0) return false;
+    if (!Number.isInteger(userId) || userId <= 0) return null;
     const access = await loadUserAccess(userId);
-    return access.exists && access.role === 'SUPER_ADMIN';
+    if (!access.exists) return null;
+    return { userId, role: String(access.role || decoded.role || '') };
   } catch {
-    return false;
+    return null;
   }
+}
+
+async function isSuperAdminCaller(req: Request): Promise<boolean> {
+  const caller = await decodeCaller(req);
+  return Boolean(caller && caller.role === 'SUPER_ADMIN');
 }
 
 /**
  * POST /api/analytics/visit
- * דיווח כניסה אנונימי. בוטים ומנהל מערכת (SUPER_ADMIN) לא נספרים — לא כביקור ולא כצפייה בדף.
+ * דיווח כניסה או צפייה אנונימיים. בוטים ומנהל מערכת (SUPER_ADMIN) לא נספרים.
  */
 export const recordVisit = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
@@ -53,7 +64,12 @@ export const recordVisit = async (req: Request, res: Response, next: NextFunctio
       return;
     }
 
-    await recordDailyVisit(visitorId, String(req.headers['user-agent'] || ''));
+    const isNewVisit = req.body?.isNewVisit !== false;
+    const caller = await decodeCaller(req);
+    await recordDailyVisit(visitorId, String(req.headers['user-agent'] || ''), isNewVisit, {
+      userId: caller && caller.role !== 'SUPER_ADMIN' ? caller.userId : null,
+      location: extractApproxLocation(req.headers),
+    });
     res.status(204).end();
   } catch (error) {
     next(error);

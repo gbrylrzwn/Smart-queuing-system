@@ -1931,7 +1931,7 @@ export class AdminController {
 
   /**
    * GET /api/admin/traffic-stats
-   * מבקרים ייחודיים, צפיות ואחוז המרה להרשמה.
+   * מבקרים ייחודיים, ביקורים, צפיות, רשימת מבקרים ואחוז המרה להרשמה.
    */
   public static async getTrafficStats(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {

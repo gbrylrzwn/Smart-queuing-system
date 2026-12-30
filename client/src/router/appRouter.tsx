@@ -9,6 +9,7 @@ import ProtectedRoute from '../components/auth/ProtectedRoute';
 import { AI_OPEN_EVENT } from '../components/common/assistantEvents';
 import { SmartQueueLogo } from '../components/common/SmartQueueLogo';
 import { ErrorBoundary } from '../components/common/ErrorBoundary';
+import { trackSiteVisit } from '../utils/siteVisit';
 
 const SmartQueueAssistant = lazy(() =>
   import('../components/common/SmartQueueAssistant').then((module) => ({
@@ -141,6 +142,10 @@ const AppRouterContent: React.FC<{ shellAssistant: boolean }> = ({ shellAssistan
   const [isMaintenanceMode, setIsMaintenanceMode] = useState<boolean>(false);
   const [isLaunchFreeze, setIsLaunchFreeze] = useState<boolean>(false);
   const [assistantRequested, setAssistantRequested] = useState(false);
+
+  useEffect(() => {
+    trackSiteVisit(pathname);
+  }, [pathname, user?.id, user?.role]);
 
   useEffect(() => {
     let active = true;

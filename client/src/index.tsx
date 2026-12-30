@@ -4,7 +4,6 @@ import AppRouter from './router/appRouter';
 import { AuthProvider } from './context/AuthContext';
 import { GlobalAlertModal } from './components/common/GlobalAlertModal';
 import { ConfirmProvider, showConfirm } from './components/ConfirmDialog';
-import { trackSiteVisit } from './utils/siteVisit';
 import './index.css';
 
 Object.defineProperty(window, 'alert', {
@@ -34,8 +33,6 @@ const rootElement = document.getElementById('root');
 if (!rootElement) {
   throw new Error('Failed to find the root element. Application cannot mount.');
 }
-
-trackSiteVisit();
 
 ReactDOM.createRoot(rootElement).render(
   <AuthProvider>

@@ -5,7 +5,6 @@ import { ConfirmProvider } from './components/ConfirmDialog';
 import { InstallPromptBanner } from './components/common/InstallPromptBanner';
 import { SmartQueueAssistant } from './components/common/SmartQueueAssistant';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
-import { trackSiteVisit } from './utils/siteVisit';
 
 
 const App: React.FC = () => {
@@ -53,9 +52,6 @@ const App: React.FC = () => {
     }
   }, []);
 
-  useEffect(() => {
-    trackSiteVisit();
-  }, []);
   return (
     <ErrorBoundary scopeName="האפליקציה" fullScreen>
       <ConfirmProvider>

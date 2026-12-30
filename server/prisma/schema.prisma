@@ -66,6 +66,7 @@ model User {
   waitlist         Waitlist[]
     staffProfile     Staff?         @relation("StaffUserAccount")
   supportMessages  SupportMessage[] @relation("SupportMessageSender")
+  siteVisitors     SiteVisitor[]
 
   @@index([role, createdAt])
   @@index([isBlocked])
@@ -674,7 +675,7 @@ model SystemExpense {
   @@index([isRecurring])
 }
 
-// מדדי תנועה יומיים מצטברים. מבקר ייחודי נספר פעם ביום, בלי לשמור מזהה לכל גולש.
+// מדדי תנועה יומיים מצטברים. מבקר ייחודי נספר פעם אחת בלבד, גם אם חזר בימים אחרים.
 model DailySiteMetric {
   id              Int      @id @default(autoincrement())
   date            String   @unique // פורמט YYYY-MM-DD (אזור זמן Asia/Jerusalem)
@@ -684,5 +685,23 @@ model DailySiteMetric {
   desktopVisitors Int      @default(0)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
+}
+
+// מבקר קבוע לפי מזהה דפדפן. כל visitorId נשמר פעם אחת, עם ספירת ביקורים וצפיות מצטברת.
+model SiteVisitor {
+  id           Int      @id @default(autoincrement())
+  visitorId    String   @unique
+  userId       Int?
+  user         User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  deviceType   String
+  location     String?
+  visitCount   Int      @default(1)
+  pageViews    Int      @default(1)
+  firstVisitAt DateTime @default(now())
+  lastVisitAt  DateTime @default(now())
+
+  @@index([lastVisitAt])
+  @@index([visitCount])
+  @@index([userId])
 }
 
